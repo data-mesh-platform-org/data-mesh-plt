@@ -169,7 +169,8 @@ def test_keys_are_unique_identifiers_even_for_equal_table_names():
         SETTINGS,
     )
     keys = [t["key"] for p in plan.context["ports"]["outputs"] for t in p["tables"]]
-    assert keys == ["a__orders", "b__orders"]
+    # Same convention location: the second table is renamed after its port.
+    assert keys == ["a__orders", "b__b_orders"]
     assert all(k.isidentifier() for k in keys)
 
 
@@ -230,6 +231,8 @@ def test_repo_name_is_the_platforms_or_the_existing_one():
             "jane@x.com",
         ),
         ([{"username": "jane", "role": "owner"}], ""),
+        ([{"username": 'Jane "J" <jane@x.com>', "role": "owner"}], ""),
+        ([{"username": "jane@x.com" + chr(10) + "evil: 1", "role": "owner"}], ""),
         ([], ""),
     ],
 )
@@ -260,3 +263,26 @@ def test_platform_files_are_valid_odps_and_platform_yaml():
             "scaffold_ref": "v2.0.0",
         },
     }
+
+
+def test_a_suffixed_repository_gets_its_own_convention_schema():
+    """Two products with the same name share neither schema nor tables."""
+    plan = build_scaffold_plan(
+        _product(), PY, {}, {}, SETTINGS, repo="dp-riscos-exposicao-credito-1a2b3c4d"
+    )
+    table = plan.context["ports"]["outputs"][0]["tables"][0]
+    assert table["locations"]["dev"] == (
+        "dev.riscos_exposicao_credito_1a2b3c4d.exposicao_credito"
+    )
+
+
+def test_outputs_never_share_a_location():
+    outputs = [OutputPort("eventos"), OutputPort("b", C1, "1.0.0")]
+    snapshot = {"schema": [{"name": "eventos"}]}
+    plan = build_scaffold_plan(
+        _product(outputs=outputs), PY, {(C1, "1.0.0"): snapshot}, {}, SETTINGS
+    )
+    tables = [t for p in plan.context["ports"]["outputs"] for t in p["tables"]]
+    assert [t["name"] for t in tables] == ["eventos", "b_eventos"]
+    dev = [t["locations"]["dev"] for t in tables]
+    assert len(set(dev)) == 2
