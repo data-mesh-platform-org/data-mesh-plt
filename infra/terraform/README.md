@@ -174,23 +174,34 @@ terraform apply
 `terraform_remote_state` pulls the workspace URL/id, storage, connector and SP ids
 from the platform stack automatically — no manual wiring.
 
-## 4. Grant read access to all users (optional)
+## 4. Read access for all users
 
 The catalogs are owned by the `dmplt-admin` service principal, so by default human
-users do not see them (Unity Catalog only shows catalogs you have a privilege on).
-To give **every account user** read access (`USE_CATALOG` + `USE_SCHEMA` + `SELECT`,
-inherited by all schemas/tables) on every catalog, run the routine from
-`data_plane/`:
+users would not see them (Unity Catalog only shows catalogs you have a privilege on).
+`modules/unity_catalog` grants **every account user** read access (`USE_CATALOG` +
+`USE_SCHEMA` + `SELECT`, inherited by all schemas/tables) on every catalog, in the same
+authoritative `databricks_grants` as the other principals, so `data_plane`'s apply
+keeps it and never reverts it. (It used to be a manual script; an apply would have
+removed what the script granted.)
 
-```bash
-cd data_plane
-bash grant-read-all-users.sh
-```
+## 5. Product deploy identity (GitHub OIDC)
 
-It authenticates as `dmplt-admin` (the catalog owner, using its credentials from the
-platform stack), discovers the catalogs from `terraform output`, and grants read to
-the built-in `account users` group. Additive and idempotent — re-running is safe and
-never removes other grants. Requires `az` (logged in), the Databricks CLI and `jq`.
+Product repositories deploy their Databricks Asset Bundles to the `dev` catalog as
+`dmplt-deploy-dev`, a Databricks-managed service principal with no secret
+(`modules/deploy_identity`, applied with `data_plane`):
+
+- Its federation policy accepts GitHub Actions OIDC tokens whose
+  `repository_owner_id` is `data-mesh-platform-org`'s id (`359737315`), for the
+  audience `https://github.com/data-mesh-platform-org`, which the reusable workflows in
+  `dmplt-gh-workflows` v2 request.
+- It is a workspace user with `USE_CATALOG` and `CREATE_SCHEMA` on `dev` only; it owns
+  the schemas products create there.
+
+Apply order: `data_plane` (the principal; `terraform output deploy_dev_client_id`),
+then `github_org` (publishes that id as the organization variable
+`DATABRICKS_DEV_CLIENT_ID`). Rollback: `terraform destroy -target` the
+`module.deploy_identity_dev` resources and drop the `dev` entry of
+`deploy_principals`; products' deploys then fail with a message naming the variable.
 
 ## Steady state
 

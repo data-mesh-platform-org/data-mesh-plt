@@ -14,6 +14,11 @@ variable "catalog_owner" {
   type        = string
   description = "Principal (application/client id of dmplt-admin) that owns the catalogs."
 }
+variable "deploy_principals" {
+  type        = map(string)
+  default     = {}
+  description = "Catalog key (dev/pre/pro) to the application id of the principal products deploy as there."
+}
 variable "devops_principal" {
   type        = string
   description = "Principal (application/client id of dmplt-devops) granted automation privileges."
