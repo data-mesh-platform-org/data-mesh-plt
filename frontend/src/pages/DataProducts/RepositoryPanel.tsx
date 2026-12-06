@@ -11,13 +11,17 @@ const LANGUAGE: Record<Implementation['language'], string> = { python: 'Python',
 const ENGINE: Record<NonNullable<Implementation['engine']>, string> = { pyspark: 'PySpark', polars: 'Polars' }
 const TEMPLATE: Record<NonNullable<Implementation['template']>, string> = { pipeline: 'Pipeline', 'ml-model': 'ML model' }
 
+// The platform pins the scaffold by commit; a tag shows as it is.
+const COMMIT = /^[0-9a-f]{40}$/
+
 /** "Python · PySpark · Pipeline · scaffold v2.0.0" */
 export function describeImplementation(impl: Implementation): string {
+  const ref = COMMIT.test(impl.scaffold_ref) ? impl.scaffold_ref.slice(0, 7) : impl.scaffold_ref
   return [
     LANGUAGE[impl.language],
     impl.engine && ENGINE[impl.engine],
     impl.template && TEMPLATE[impl.template],
-    `scaffold ${impl.scaffold_ref}`,
+    `scaffold ${ref}`,
   ]
     .filter(Boolean)
     .join(' · ')

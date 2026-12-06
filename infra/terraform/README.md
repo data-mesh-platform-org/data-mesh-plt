@@ -174,15 +174,21 @@ terraform apply
 `terraform_remote_state` pulls the workspace URL/id, storage, connector and SP ids
 from the platform stack automatically — no manual wiring.
 
-## 4. Read access for all users
+## 4. Read access for people
 
-The catalogs are owned by the `dmplt-admin` service principal, so by default human
-users would not see them (Unity Catalog only shows catalogs you have a privilege on).
-`modules/unity_catalog` grants **every account user** read access (`USE_CATALOG` +
-`USE_SCHEMA` + `SELECT`, inherited by all schemas/tables) on every catalog, in the same
-authoritative `databricks_grants` as the other principals, so `data_plane`'s apply
-keeps it and never reverts it. (It used to be a manual script; an apply would have
-removed what the script granted.)
+The catalogs are owned by the `dmplt-admin` service principal, so by default people
+would not see them (Unity Catalog only shows catalogs you have a privilege on).
+`data_plane` creates the account group **`dmplt-readers`** and grants it read
+(`USE_CATALOG` + `USE_SCHEMA` + `SELECT`, inherited by all schemas/tables) on every
+catalog, in the same authoritative `databricks_grants` as the other principals. List
+its members in `data_plane/terraform.tfvars` (not committed):
+
+```hcl
+reader_user_names = ["you@example.com"]
+```
+
+Not `account users`: that built-in group also holds every service principal, so the
+product deploy identity (below) would read `pre` and `pro`.
 
 ## 5. Product deploy identity (GitHub OIDC)
 
@@ -196,6 +202,11 @@ Product repositories deploy their Databricks Asset Bundles to the `dev` catalog 
   `dmplt-gh-workflows` v2 request.
 - It is a workspace user with `USE_CATALOG` and `CREATE_SCHEMA` on `dev` only; it owns
   the schemas products create there.
+- It may create clusters only through the policy `dmplt-product-jobs` (job clusters,
+  allowed runtimes and node types, at most 2 workers), which the Scala template's job
+  cluster looks up by name.
+- `github_org`'s `scaffolds_ref` must be a commit SHA of `dmplt-tech-scaffolds`: the
+  templates run inside the backend, and a tag can be moved.
 
 Apply order: `data_plane` (the principal; `terraform output deploy_dev_client_id`),
 then `github_org` (publishes that id as the organization variable

@@ -1,4 +1,5 @@
-# Every variable has a default; override only what differs.
+# github_org and platform_repository have defaults; scaffolds_ref is required.
 # github_org          = "data-mesh-platform-org"
 # platform_repository = "data-mesh-plt"
-# scaffolds_ref       = "v2.0.0"
+# Required: the commit of the dmplt-tech-scaffolds tag to render.
+scaffolds_ref = "<git rev-parse v2.0.0^{commit} in dmplt-tech-scaffolds>"

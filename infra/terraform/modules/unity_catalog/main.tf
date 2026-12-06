@@ -56,11 +56,11 @@ resource "databricks_grants" "devops" {
     principal  = var.devops_principal
     privileges = ["USE_CATALOG", "USE_SCHEMA", "CREATE_SCHEMA"]
   }
-  # Every account user reads every catalog: inherited by each schema and table.
-  # Formerly applied by hand (data_plane/grant-read-all-users.sh), which every
-  # apply of this authoritative resource would have reverted.
+  # The readers group reads every catalog: inherited by each schema and table.
+  # Formerly "account users", applied by hand; that group also holds every
+  # service principal, the deploy identity included.
   grant {
-    principal  = "account users"
+    principal  = var.readers_group
     privileges = ["USE_CATALOG", "USE_SCHEMA", "SELECT"]
   }
   # databricks_grants is authoritative for the catalog: every principal's grant

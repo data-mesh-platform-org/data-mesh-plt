@@ -213,6 +213,14 @@ like `repo_url`:
 | `ports` | JSON: outputs `[{name, contract_id, version, tables: [{name, columns: [{name, logical_type, physical_type}]}], locations: {dev, pre, pro}}]`; inputs with a contract, the same shape; external inputs `{name, external: true}` |
 | `databricks_host` | Backend setting `DATABRICKS_HOST` |
 | `ci_workflows_repo` | `data-mesh-platform-org/dmplt-gh-workflows` |
+
+Every text value reaches cookiecutter escaped, as a Jinja string literal that renders
+to exactly itself (the renderer, `_verbatim`): cookiecutter evaluates each context
+value as an unsandboxed Jinja template, so a product name such as `{{ ... }}` would
+otherwise run code in the backend. Choice variables (`tier`, `engine`,
+`product_template`) pass as they are. The convention schema comes from the
+repository's name (`dp-` stripped), so a same-name product's suffixed repository gets
+its own schema; two outputs that would share a location get `<port>_<table>`.
 | `engine`, `template` (Python) | The modal |
 | `organization`, Scala and Spark versions (Scala) | The scaffold's defaults |
 
@@ -340,7 +348,13 @@ applies it, since the federation policy needs account admin):
   the workspace as a user.
 - Grants on the `dev` catalog: `USE_CATALOG`, `CREATE_SCHEMA`. It owns the schemas it
   creates, so it can create their tables.
-- Permission to create jobs on serverless compute.
+- Permission to create jobs on serverless compute (Python templates), and CAN_USE on
+  the cluster policy `dmplt-product-jobs` (job clusters only, allowed runtimes and node
+  types, at most 2 workers), which the Scala template's job cluster looks up by name.
+  The principal cannot create clusters any other way.
+- Read access for people goes to the account group `dmplt-readers` (members from the
+  `reader_user_names` variable), not to `account users`: that built-in group also
+  holds every service principal, so the deploy identity would read `pre` and `pro`.
 - `databricks_service_principal_federation_policy`: issuer
   `https://token.actions.githubusercontent.com`; audience
   `https://github.com/data-mesh-platform-org` (the workflows send it through
@@ -356,7 +370,9 @@ new organization replicates it and nothing drifts:
 1. The organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application id,
    not a secret) comes from the `data_plane` output.
 2. The `data-mesh-plt` repository variables `DATABRICKS_HOST` and `SCAFFOLDS_REF`,
-   which `cd.yml` passes to the backend.
+   which `cd.yml` passes to the backend. `SCAFFOLDS_REF` is a full commit SHA
+   (validated): the templates and hooks run in the backend, a tag can be moved, and tag
+   rulesets on private repositories need a paid plan.
 
 The GitHub App's new permission is the only manual step, because no Terraform provider
 manages an App's permissions. It is documented in `infra/terraform/README.md`.
@@ -410,7 +426,7 @@ Deploys to dev on every push to main
 | Failure | Handling |
 |---|---|
 | Scaffold tarball unreachable or the ref is missing | `502` "Could not read the scaffold at `<ref>`"; nothing created |
-| Rendering fails (a hook rejects the input) | `502` with the hook's first error line; nothing created |
+| Rendering fails (a hook rejects the input) | `502` naming the scaffold and ref; the hook's message is in the backend log (cookiecutter does not capture hook output); nothing created |
 | App lacks the Workflows permission | `502` naming the permission (GitHub answers `403` on workflow paths) |
 | Repository created, commit fails | `repo_url` kept, `implementation` `NULL`; Apply scaffold retries |
 | Repository already has code | `409` |

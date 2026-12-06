@@ -55,6 +55,14 @@ describe('RepositoryPanel', () => {
     expect(screen.getByText('Scala · scaffold v2.0.0')).toBeInTheDocument()
   })
 
+  it('shortens a scaffold pinned by commit', () => {
+    renderPanel({
+      repo_url: 'https://github.com/org/dp-sales-orders',
+      implementation: { language: 'scala', engine: null, template: null, scaffold_ref: '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b' },
+    })
+    expect(screen.getByText('Scala · scaffold 1a2b3c4')).toBeInTheDocument()
+  })
+
   it('shows no action on a retired product', () => {
     renderPanel({ repo_url: null, status: 'retired' })
     expect(screen.getByText('No repository yet.')).toBeInTheDocument()

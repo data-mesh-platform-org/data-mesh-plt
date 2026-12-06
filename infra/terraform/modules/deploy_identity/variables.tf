@@ -17,3 +17,27 @@ variable "audiences" {
   type        = list(string)
   description = "Token audiences the policy accepts; the reusable workflows request https://github.com/<org> through DATABRICKS_TOKEN_AUDIENCE."
 }
+
+variable "cluster_policy_name" {
+  type        = string
+  default     = "dmplt-product-jobs"
+  description = "Policy the product templates look up by name (Scala job clusters)."
+}
+
+variable "cluster_spark_versions" {
+  type        = list(string)
+  default     = ["17.3.x-scala2.13"]
+  description = "Databricks Runtimes product job clusters may run."
+}
+
+variable "cluster_node_types" {
+  type        = list(string)
+  default     = ["Standard_D4ads_v5"]
+  description = "Node types product job clusters may use; the first is the default."
+}
+
+variable "cluster_max_workers" {
+  type        = number
+  default     = 2
+  description = "Most workers a product job cluster may have."
+}
