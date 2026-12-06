@@ -243,6 +243,32 @@ class DataProductResponseModel(DataProductWriteModel):
     warnings: list[str] = []
 
 
+class RepositoryRequestModel(BaseModel):
+    """Which scaffold creates the product's repository. The aggregate checks the
+    combination (Python needs an engine and a template; Scala takes neither)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: str
+    engine: str | None = None
+    template: str | None = None
+
+
+class ConventionModel(BaseModel):
+    port: str
+    location: str
+
+
+class RepositoryPreviewModel(BaseModel):
+    """What Create repository will do, for the modal: no GitHub call."""
+
+    repo_name: str
+    tier: int
+    outputs: int
+    inputs: int
+    conventions: list[ConventionModel]
+
+
 class PortUsageResponseModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

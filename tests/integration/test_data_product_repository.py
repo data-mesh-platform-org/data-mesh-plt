@@ -449,3 +449,14 @@ async def test_implementation_round_trips(db, repo):
     await repo.set_implementation(saved.id, impl)
     assert (await repo.get_by_id(saved.id)).implementation == impl
     assert [p.implementation for p in await repo.list()] == [impl]
+
+
+async def test_get_version_yamls_reads_the_snapshots_that_exist(db):
+    contracts = PostgresDataContractRepository(db)
+    domain_id = await _domain(db)
+    cid = await _contract(db, domain_id, versions=("1.0.0", "1.1.0"))
+    other = await _contract(db, domain_id, title="Other", versions=("2.0.0",))
+    found = await contracts.get_version_yamls(
+        [(cid, "1.1.0"), (other, "2.0.0"), (cid, "9.9.9")]
+    )
+    assert found == {(cid, "1.1.0"): "y", (other, "2.0.0"): "y"}

@@ -155,3 +155,26 @@ async def test_stakeholder_list_is_one_query():
     db = _db()
     await PostgresStakeholderRepository(db).list_for_contract(uuid.uuid4())
     assert sum(_calls(db)) == 1
+
+
+# ── Scaffolds: the contract state of a product costs two queries ─────────────
+
+
+@pytest.mark.n1
+async def test_scaffold_contract_state_is_two_queries_whatever_the_ports(n1_guard):
+    from backend.domain.entities.data_product import InputPort, OutputPort
+    from backend.interface.routers.product_repository import load_contract_state
+
+    contracts = AsyncMock()
+    contracts.get_version_yamls.return_value = {}
+    contracts.list_by_ids.return_value = []
+    guard = n1_guard(contracts)
+    product = DataProduct(
+        name="P",
+        domain_id=uuid.uuid4(),
+        output_ports=[OutputPort(f"o{i}", uuid.uuid4(), "1.0.0") for i in range(20)],
+        input_ports=[InputPort(f"i{i}", uuid.uuid4(), "1.0.0") for i in range(20)],
+    )
+    await load_contract_state(product, contracts)
+    guard.assert_max_calls("get_version_yamls", max_calls=1)
+    guard.assert_max_calls("list_by_ids", max_calls=1)
