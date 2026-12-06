@@ -205,6 +205,22 @@ export interface ManagementPort extends Annotated {
 // Read-only: the referenced contract as it is now.
 export interface ContractSummary { title: string; status: DataContract['status']; version: string; domain: string }
 // Read-only: another product seen from a port (lineage).
+/** What Create repository will make of a product (GET .../repository/preview). */
+export interface RepositoryPreview {
+  repo_name: string
+  tier: number
+  outputs: number
+  inputs: number
+  /** Contracted outputs whose contract declares no Databricks server for dev. */
+  conventions: { port: string; location: string }[]
+}
+
+export interface RepositoryRequest {
+  language: Implementation['language']
+  engine: Implementation['engine']
+  template: Implementation['template']
+}
+
 export interface ProductRef { id: string; name: string; status: ProductStatus; domain?: string }
 
 /** The scaffold a product's repository was created from (platform-only, never in ODPS). */

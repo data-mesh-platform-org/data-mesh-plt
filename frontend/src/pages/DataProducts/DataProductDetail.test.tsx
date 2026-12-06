@@ -9,6 +9,9 @@ import {
 } from '../../hooks/useDataProducts'
 import { makeProduct } from '../../test/fixtures'
 
+// The repository panel has its own tests.
+vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProduct: vi.fn(),
   useUpdateDataProduct: vi.fn(),

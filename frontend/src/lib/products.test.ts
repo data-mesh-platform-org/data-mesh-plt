@@ -3,6 +3,7 @@ import {
   MANAGEMENT_CONTENTS,
   PRODUCT_STATUSES,
   PRODUCT_TYPES,
+  canManageRepository,
   isMajorMove,
   newerVersion,
   producersByContract,
@@ -13,7 +14,7 @@ import {
   switchInput,
   toInput,
 } from './products'
-import { makeInput, makeOutput, makeProduct } from '../test/fixtures'
+import { makeDomain, makeInput, makeOutput, makeProduct } from '../test/fixtures'
 import type { ContractSummary } from '../types'
 
 const v11: ContractSummary = { title: 'Orders', status: 'active', version: '1.1.0', domain: 'Sales' }
@@ -204,5 +205,29 @@ describe('producersByContract', () => {
     const producers = producersByContract([a, b])
     expect(producers.get('c1')).toEqual([{ id: 'pa', name: 'A', status: 'active' }])
     expect([...producers.keys()]).toEqual(['c1'])
+  })
+})
+
+describe('canManageRepository', () => {
+  const domains = [
+    makeDomain({ id: 'd1', owner_id: 'u1', members: [{ user_id: 'u2', username: 'bob', role: 'maintainer' }] }),
+  ]
+  const product = makeProduct({ domain_id: 'd1' })
+
+  it('lets admins and the domain owner and members manage the repository', () => {
+    expect(canManageRepository(product, domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(true)
+    expect(canManageRepository(product, domains, { id: 'u1', role: 'user' })).toBe(true)
+    expect(canManageRepository(product, domains, { id: 'u2', role: 'user' })).toBe(true)
+  })
+
+  it('refuses outsiders and signed-out users', () => {
+    expect(canManageRepository(product, domains, { id: 'u9', role: 'user' })).toBe(false)
+    expect(canManageRepository(product, domains, null)).toBe(false)
+  })
+
+  it('refuses deprecated and retired products, even to admins', () => {
+    for (const status of ['deprecated', 'retired'] as const) {
+      expect(canManageRepository(makeProduct({ domain_id: 'd1', status }), domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(false)
+    }
   })
 })

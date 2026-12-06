@@ -13,6 +13,9 @@ vi.mock('react-router-dom', async (importOriginal) => {
   return { ...mod, useNavigate: () => mockNavigate }
 })
 
+// The repository panel has its own tests.
+vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProduct: vi.fn(),
   useUpdateDataProduct: vi.fn(),

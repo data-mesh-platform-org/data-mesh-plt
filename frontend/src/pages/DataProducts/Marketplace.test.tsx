@@ -75,7 +75,7 @@ describe('Marketplace', () => {
     expect(within(exposure).getByText('Risk')).toBeInTheDocument()
     expect(within(exposure).getByText('Draft')).toBeInTheDocument()
     expect(within(exposure).getByText('1 output · 2 inputs')).toBeInTheDocument()
-    expect(within(exposure).getByText('Provisioning')).toBeInTheDocument()
+    expect(within(exposure).getByText('None')).toBeInTheDocument()
     expect(cardNames()).toEqual(['Orders', 'Exposure', 'Ledger'])
   })
 

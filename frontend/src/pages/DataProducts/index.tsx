@@ -16,7 +16,6 @@ import {
   FilterIcon,
   GridIcon,
   ListIcon,
-  PendingIcon,
   PlusIcon,
   ProductIcon,
   RepoIcon,
@@ -77,10 +76,10 @@ function RepoState({ url }: { url?: string | null }) {
       </a>
     )
   }
+  // Repositories are created from the product page, never on their own.
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-warn" title="The repository is still being provisioned">
-      <PendingIcon size={14} className="animate-spin [animation-duration:1.4s]" />
-      Provisioning
+    <span className="whitespace-nowrap text-xs text-tx3" title="No repository yet: create it from the product page">
+      None
     </span>
   )
 }
