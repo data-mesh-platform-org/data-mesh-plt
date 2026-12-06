@@ -52,7 +52,7 @@ Plan 3 builds exactly this, and the templates consume exactly this. The defaults
 | `ci_workflows_repo` | str | ✓ | ✓ | `data-mesh-platform-org/dmplt-gh-workflows` |
 | `ports` | dict | ✓ | ✓ | See below |
 | `engine` | choice `pyspark`, `polars` | ✓ | | |
-| `template` | choice `pipeline`, `ml-model` | ✓ | | Replaces `product_type` |
+| `product_template` | choice `pipeline`, `ml-model` | ✓ | | Replaces `product_type`; not `template`, which cookiecutter reserves for nested templates |
 | `python_version` | str | ✓ | | `3.12` |
 | `organization` | str | | ✓ | Root package, default `dmplt` |
 | `scala_version`, `spark_version`, `databricks_runtime_version` | str | | ✓ | v1 defaults kept |
@@ -247,8 +247,8 @@ For Polars, the same tests use `polars_type` and the Polars frame (`df.height ==
     - triggers on `push` to `main` with `paths-ignore: ["odps.yaml", ".dmplt/**"]`, and on `workflow_dispatch` with a boolean input `run` (default `false`);
     - same permissions;
     - `uses: …/databricks-bundle-deploy.yml@v2` with `stack: python`, `target: dev`, `run-job: ${{ inputs.run == true }}`, `job-key: {{cookiecutter.package_name}}_job`.
-- [ ] **Step 2: Hooks.** `post_gen_project.py` keeps the ML cleanup, keyed on `template != "ml-model"`, and prints one line: `Generated <repo_name>`. Delete the printed `git`/`gh` steps.
-- [ ] **Step 3: ML template.** `train.py` and `evaluate.py` keep their v1 behaviour. The model's predictions are written as the first output table through `main.run`, so the ML product also produces a contract table. Render with `--set template=ml-model`; `pytest` passes.
+- [ ] **Step 2: Hooks.** `post_gen_project.py` keeps the ML cleanup, keyed on `product_template != "ml-model"`, and prints one line: `Generated <repo_name>`. Delete the printed `git`/`gh` steps.
+- [ ] **Step 3: ML template.** `train.py` and `evaluate.py` keep their v1 behaviour. The model's predictions are written as the first output table through `main.run`, so the ML product also produces a contract table. Render with `--set product_template=ml-model`; `pytest` passes.
 - [ ] **Step 4: READMEs.**
   - The generated README explains:
     - the platform flow (the repository is created from the product page);

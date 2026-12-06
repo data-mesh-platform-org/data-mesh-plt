@@ -162,6 +162,7 @@ def test_platform_files_are_valid_odps_and_platform_yaml():
     - The schema convention is `f"{snake(domain)}_{snake(name)}"`, where `snake` is `slugify(...).replace("-", "_")`.
     - A table is named by its ODCS `schema[].name`, with columns `{name, logical_type: logicalType, required}`. Contracts with no `schema` objects fall back to the port-named table.
   - `template_dir` is `python-data-product` or `scala-data-product`.
+  - The context key for the Python template choice is `product_template` (cookiecutter reserves `template`); `Implementation.template` keeps its name.
   - `tier` in the context is `str(tier)`.
   - `repo_name` is `repo` when given, else `repo_name(product)`.
 - [ ] **Step 4: Run them; expect PASS.** `ruff check backend` passes, and complexity stays ≤ 15.

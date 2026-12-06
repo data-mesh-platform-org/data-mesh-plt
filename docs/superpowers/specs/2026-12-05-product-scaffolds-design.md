@@ -138,7 +138,8 @@ platform (next phase).
 
 | | Approach | Trade-off | Outcome |
 |---|---|---|---|
-| 1 | One service principal `dmplt-deploy-dev`, one federation policy, and a GitHub organization OIDC subject template `repository_owner` + `context` | No per-product step, well inside the 20-policies-per-principal cap; any organization repository whose job uses environment `dev` can deploy as it | **Chosen** |
+| 1 | One service principal `dmplt-deploy-dev`, one federation policy, and a GitHub organization OIDC subject template `repository_owner` + `context` | Restricts to jobs in environment `dev`, but templates are opt-in per repository (see Verified Facts): the platform would opt each repository in, and the App would need Actions: write | Replaced on 2026-12-06 |
+| 1b | One service principal `dmplt-deploy-dev`, one federation policy matching the token claim `repository_owner_id` (the organization's immutable id) | No GitHub setting and no extra App permission; any workflow of any organization repository can deploy to `dev`, where the principal can only reach the `dev` catalog | **Chosen by the owner, 2026-12-06** |
 | 2 | One policy per product repository on one principal | Per-repository subject, but at most 20 products, and the backend would need Databricks account-admin rights to add a policy per product | Rejected |
 | 3 | One principal per product | Real isolation, but the backend creates principals, policies and grants: account admin inside the backend | Later, with per-product isolation |
 | 4 | Entra ID federated credential with `azure/login` (as `infra.yml` does) | Proven here, but Entra also matches subjects exactly (20 per application) | Fallback if Databricks federation fails |
@@ -341,23 +342,20 @@ applies it, since the federation policy needs account admin):
   creates, so it can create their tables.
 - Permission to create jobs on serverless compute.
 - `databricks_service_principal_federation_policy`: issuer
-  `https://token.actions.githubusercontent.com`; audience as the CLI sends it (the
-  account ID by default; verify); subject
-  `repository_owner:data-mesh-platform-org:environment:dev`. The Databricks provider
-  is bumped from `~> 1.50` to a version that has this resource.
+  `https://token.actions.githubusercontent.com`; audience
+  `https://github.com/data-mesh-platform-org` (the workflows send it through
+  `DATABRICKS_TOKEN_AUDIENCE`); `subject_claim = "repository_owner_id"` and
+  `subject` = the organization's numeric id (`359737315`), which a renamed or
+  recreated organization cannot reuse. The Databricks provider is bumped from
+  `~> 1.50` to a version that has this resource.
 
 **GitHub, as Terraform** (new stack `infra/terraform/github_org`, provider
 `integrations/github`, applied manually like `data_plane`). Every setting is code, so a
 new organization replicates it and nothing drifts:
 
-1. `data-mesh-plt` stays on the default subject format. Its Azure federated
-   credentials match `repo:...` subjects, and an organization template would break
-   `infra.yml`. The organization template depends on this opt-out.
-2. The organization OIDC subject template is
-   `include_claim_keys: ["repository_owner", "context"]`.
-3. The organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application id,
+1. The organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application id,
    not a secret) comes from the `data_plane` output.
-4. The `data-mesh-plt` repository variables `DATABRICKS_HOST` and `SCAFFOLDS_REF`,
+2. The `data-mesh-plt` repository variables `DATABRICKS_HOST` and `SCAFFOLDS_REF`,
    which `cd.yml` passes to the backend.
 
 The GitHub App's new permission is the only manual step, because no Terraform provider
@@ -486,12 +484,31 @@ Recorded now so it is not forgotten (option C).
 6. Polars products write Unity Catalog tables.
 7. The product's tier is the strictest among its output contracts, and `4` without
    any.
-8. One deploy principal for `dev`, with an organization OIDC subject template.
+8. One deploy principal for `dev`, trusting the organization's `repository_owner_id`
+   (the owner chose it over an opt-in subject template on 2026-12-06).
 9. Deploy to `dev` on push to `main`; running the job stays manual. `dev` is shared
    and unprefixed; personal copies go to a `sandbox` target.
 10. The first team member with role `owner` gets failure notifications.
 11. The button is hidden on `deprecated` and `retired` products.
 12. `dp-risco-exposicao-credito` stays on `v1`, untouched.
+
+## Verified Facts (Plan 2, Task 1, 2026-12-06)
+
+- `databricks_service_principal_federation_policy` exists in the databricks
+  provider (checked on 1.146.0). `oidc_policy` is an object attribute with
+  `issuer`, `audiences`, `subject`, `subject_claim`, `jwks_json`, `jwks_uri`.
+  The GitHub settings resources exist in `integrations/github` 6.13.0.
+- **Audience.** On a workspace host the Go SDK (and so the CLI) asks GitHub for a
+  token whose audience is `DATABRICKS_TOKEN_AUDIENCE`, else the workspace's
+  advertised default, else the workspace token endpoint. It is not the account
+  ID by default. The workflows therefore set
+  `DATABRICKS_TOKEN_AUDIENCE: https://github.com/data-mesh-platform-org` and the
+  policy lists exactly that audience (the form of Databricks' own example).
+- **Organization OIDC templates are opt-in per repository.** An organization
+  template does not change the subject of existing or new repositories until
+  each one opts in through its repository-level setting. Every product
+  repository would need that call, which needs the App's **Actions: write**
+  permission.
 
 ## Risks to Verify Before Planning the Infra Tasks
 
@@ -500,9 +517,6 @@ Recorded now so it is not forgotten (option C).
 - The exact Terraform resource name and the first provider version that has it.
 - The audience the Databricks CLI requests with `github-oidc`, against the policy's
   default.
-- How a repository-level `use_default` interacts with an organization template. If it
-  does not keep `data-mesh-plt` on `repo:...` subjects, add Azure federated
-  credentials for the new format before switching.
 - Serverless jobs enabled on the workspace, and the entitlement the principal needs.
 - cookiecutter `extra_context` with dict variables (`ports`).
 
