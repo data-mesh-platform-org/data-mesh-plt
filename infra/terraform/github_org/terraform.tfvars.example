@@ -1,0 +1,4 @@
+# Every variable has a default; override only what differs.
+# github_org          = "data-mesh-platform-org"
+# platform_repository = "data-mesh-plt"
+# scaffolds_ref       = "v2.0.0"
