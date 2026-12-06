@@ -1,0 +1,4 @@
+{
+    "repo_name": "dp-sample-product",
+    "ports": {"outputs": [{"port": "one"}, {"port": "two"}], "inputs": []}
+}

@@ -4,11 +4,15 @@ import httpx
 from fastapi import Depends
 
 from backend.infra.config import (
+    CI_WORKFLOWS_REPO,
+    DATABRICKS_HOST,
     GITHUB_APP_CLIENT_ID,
     GITHUB_APP_INSTALLATION_ID,
     GITHUB_APP_KEY_VAULT_KEY_ID,
     GITHUB_REPO,
     GITHUB_TOKEN,
+    SCAFFOLDS_REF,
+    SCAFFOLDS_REPO,
 )
 from backend.infra.github_auth import build_github_auth
 from backend.infra.github_client import GitHubClient
@@ -27,6 +31,7 @@ from backend.infra.repositories.stakeholder_repository import (
     PostgresStakeholderRepository,
 )
 from backend.infra.repositories.user_repository import PostgresUserRepository
+from backend.infra.scaffold_renderer import ScaffoldRenderer
 from backend.use_cases.auth.login import LoginUseCase
 from backend.use_cases.auth.logout import LogoutUseCase
 from backend.use_cases.auth.refresh import RefreshUseCase
@@ -47,6 +52,7 @@ from backend.use_cases.data_product.save import (
     CreateDataProductUseCase,
     UpdateDataProductUseCase,
 )
+from backend.use_cases.data_product.scaffold import ScaffoldSettings
 from backend.use_cases.domain.add_member import AddDomainMemberUseCase
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.delete import DeleteDomainUseCase
@@ -82,6 +88,23 @@ def get_github_client() -> GitHubClient | None:
     if auth is None:
         return None
     return GitHubClient(repo=GITHUB_REPO, auth=auth)
+
+
+def get_scaffold_renderer(
+    github: GitHubClient | None = Depends(get_github_client),
+) -> ScaffoldRenderer | None:
+    """None when the GitHub integration is off: nothing can be scaffolded."""
+    if github is None:
+        return None
+    return ScaffoldRenderer(github, SCAFFOLDS_REPO, SCAFFOLDS_REF)
+
+
+def get_scaffold_settings() -> ScaffoldSettings:
+    return ScaffoldSettings(
+        databricks_host=DATABRICKS_HOST,
+        ci_workflows_repo=CI_WORKFLOWS_REPO,
+        scaffolds_ref=SCAFFOLDS_REF,
+    )
 
 
 # --- Repositories ---

@@ -25,6 +25,9 @@ dependencies = [
     "httpx>=0.27.0",
     "azure-identity>=1.19.0",
     "azure-keyvault-keys>=4.10.0",
+    # Renders dmplt-tech-scaffolds into product repositories; 2.x so dict
+    # context variables override cleanly (1.7 leaks Jinja into the output).
+    "cookiecutter>=2.6",
 ]
 
 [project.optional-dependencies]
