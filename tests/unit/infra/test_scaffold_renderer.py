@@ -37,7 +37,7 @@ async def test_renders_the_template_with_the_context():
         "fixture-template",
         {"repo_name": "dp-x-y", "ports": {"outputs": [], "inputs": []}},
     )
-    assert set(files) == {"ports.txt"}
+    assert set(files) == {"ports.txt", "description.txt", "tier.txt"}
     renderer._github.download_tarball.assert_awaited_once_with(
         "data-mesh-platform-org/dmplt-tech-scaffolds", "v2.0.0"
     )
@@ -76,3 +76,35 @@ async def test_a_failed_download_is_a_scaffold_error_naming_the_ref():
     renderer = ScaffoldRenderer(github, "acme/scaffolds", "v9")
     with pytest.raises(ScaffoldError, match="v9"):
         await renderer.render("fixture-template", {})
+
+
+# Free text from the platform (names, purposes, contract tables) must reach the
+# files verbatim: cookiecutter evaluates every context value as a Jinja template.
+TEMPLATE_TEXT = [
+    "{{ 7*7 }}",
+    "{{ lipsum.__globals__['os'].getpid() }}",
+    "Issue {#123}",
+    "{% if true %}x{% endif %}",
+    "Crédito \"EU\" \ ünïcode 🚀",
+]
+
+
+@pytest.mark.parametrize("text", TEMPLATE_TEXT)
+async def test_free_text_is_rendered_verbatim_never_evaluated(text):
+    files = await _renderer(_archive()).render(
+        "fixture-template",
+        {
+            "repo_name": "dp-x-y",
+            "description": text,
+            "ports": {"outputs": [{"port": text}], "inputs": []},
+        },
+    )
+    assert files["description.txt"].decode().rstrip("\n") == text
+    assert files["ports.txt"].decode().strip() == text
+
+
+async def test_a_choice_variable_takes_the_value_as_is():
+    files = await _renderer(_archive()).render(
+        "fixture-template", {"repo_name": "dp-x-y", "tier": "2"}
+    )
+    assert files["tier.txt"].decode().strip() == "2"

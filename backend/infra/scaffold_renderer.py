@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import tarfile
 import tempfile
@@ -29,6 +30,32 @@ logger = logging.getLogger(__name__)
 
 class ScaffoldError(RuntimeError):
     """The scaffold could not be read or rendered. Nothing was created on GitHub."""
+
+
+def _literal(text: str) -> str:
+    """A Jinja expression whose value is exactly `text`. Every character is
+    escaped, so nothing the platform's users wrote is ever read as template
+    syntax: cookiecutter renders each context value as a Jinja template."""
+    return "{{ '" + "".join(f"\\U{ord(c):08x}" for c in text) + "' }}"
+
+
+def _escaped(value: Any) -> Any:
+    if isinstance(value, str):
+        return _literal(value)
+    if isinstance(value, dict):
+        return {key: _escaped(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_escaped(item) for item in value]
+    return value
+
+
+def _verbatim(context: Mapping[str, Any], defaults: Mapping[str, Any]) -> dict:
+    """The context with every text value escaped, except choice variables (a
+    list in cookiecutter.json): cookiecutter matches those, never renders them."""
+    return {
+        key: value if isinstance(defaults.get(key), list) else _escaped(value)
+        for key, value in context.items()
+    }
 
 
 def _extract(archive: bytes, dest: Path, ref: str) -> Path:
@@ -54,6 +81,7 @@ def _render(
         template = _extract(archive, root / "src", ref) / template_dir
         if not (template / "cookiecutter.json").is_file():
             raise ScaffoldError(f"The scaffold at {ref} has no template {template_dir}")
+        defaults = json.loads((template / "cookiecutter.json").read_text("utf-8"))
         # Keep cookiecutter's replay and clone caches inside the temp dir.
         config = root / "cookiecutter.yaml"
         config.write_text(
@@ -70,7 +98,7 @@ def _render(
                 cookiecutter(
                     str(template),
                     no_input=True,
-                    extra_context=context,
+                    extra_context=_verbatim(context, defaults),
                     output_dir=str(root / "out"),
                     config_file=str(config),
                     accept_hooks=True,
