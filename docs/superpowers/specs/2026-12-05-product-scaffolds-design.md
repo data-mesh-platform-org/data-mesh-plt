@@ -346,15 +346,22 @@ applies it, since the federation policy needs account admin):
   `repository_owner:data-mesh-platform-org:environment:dev`. The Databricks provider
   is bumped from `~> 1.50` to a version that has this resource.
 
-**GitHub** (operator, once; documented in `infra/terraform/README.md`):
+**GitHub, as Terraform** (new stack `infra/terraform/github_org`, provider
+`integrations/github`, applied manually like `data_plane`). Every setting is code, so a
+new organization replicates it and nothing drifts:
 
-1. Keep `data-mesh-plt` on the default subject format first. Its Azure federated
+1. `data-mesh-plt` stays on the default subject format. Its Azure federated
    credentials match `repo:...` subjects, and an organization template would break
-   `infra.yml`.
-2. Set the organization OIDC subject template to
+   `infra.yml`. The organization template depends on this opt-out.
+2. The organization OIDC subject template is
    `include_claim_keys: ["repository_owner", "context"]`.
-3. Add the organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application
-   id, not a secret).
+3. The organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application id,
+   not a secret) comes from the `data_plane` output.
+4. The `data-mesh-plt` repository variables `DATABRICKS_HOST` and `SCAFFOLDS_REF`,
+   which `cd.yml` passes to the backend.
+
+The GitHub App's new permission is the only manual step, because no Terraform provider
+manages an App's permissions. It is documented in `infra/terraform/README.md`.
 
 **Backend settings** (from `cd.yml` variables, none secret): `DATABRICKS_HOST`,
 `SCAFFOLDS_REPO` (default `data-mesh-platform-org/dmplt-tech-scaffolds`),
@@ -418,9 +425,9 @@ Deploys to dev on every push to main
 
 1. `dmplt-tech-scaffolds` v2.0.0, its CI green.
 2. `dmplt-gh-workflows` v2.
-3. Terraform: the principal, the grants and the federation policy.
-4. GitHub: keep `data-mesh-plt` on the default subject, set the organization template,
-   add `DATABRICKS_DEV_CLIENT_ID`, accept the Workflows permission on the App.
+3. Terraform `data_plane`: the principal, the grants and the federation policy.
+4. Terraform `github_org`: the OIDC templates and the Actions variables. Then the one
+   manual step: accept the Workflows permission on the App.
 5. Platform release: migration, endpoint, UI, settings.
 6. End-to-end validation (below).
 
