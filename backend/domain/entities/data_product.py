@@ -61,6 +61,11 @@ def _empty(section: str) -> Any:
 
 _DEPRECATED_STATUSES = frozenset({"deprecated", RETIRED_PRODUCT})
 
+# The scaffolds a product's repository can be created from (dmplt-tech-scaffolds).
+LANGUAGES = ("python", "scala")
+ENGINES = ("pyspark", "polars")
+TEMPLATES = ("pipeline", "ml-model")
+
 
 class DataProductRuleError(Exception):
     """One or more product rules are broken. `messages` holds one line per rule,
@@ -69,6 +74,36 @@ class DataProductRuleError(Exception):
     def __init__(self, messages: list[str]):
         super().__init__("; ".join(messages))
         self.messages = messages
+
+
+@dataclass(frozen=True)
+class Implementation:
+    """The scaffold a product's repository was created from. Platform-only: ODPS
+    describes what a product promises, not how it is built, so this never
+    reaches the ODPS export."""
+
+    language: str
+    engine: str | None
+    template: str | None
+    scaffold_ref: str
+
+    def __post_init__(self) -> None:
+        if self.language == "python":
+            broken = []
+            if self.engine not in ENGINES:
+                broken.append("A Python product needs an engine: pyspark or polars")
+            if self.template not in TEMPLATES:
+                broken.append("A Python product needs a template: pipeline or ml-model")
+        elif self.language == "scala":
+            broken = (
+                ["A Scala product takes no engine or template"]
+                if self.engine is not None or self.template is not None
+                else []
+            )
+        else:
+            broken = ["Language must be python or scala"]
+        if broken:
+            raise DataProductRuleError(broken)
 
 
 @dataclass(frozen=True)
@@ -96,6 +131,7 @@ class ProductRef:
     id: uuid.UUID
     name: str
     status: str
+    domain: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,6 +216,7 @@ class DataProduct:
         id: uuid.UUID | None = None,
         domain: str = "",
         repo_url: str | None = None,
+        implementation: Implementation | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         **sections: Any,
@@ -202,6 +239,7 @@ class DataProduct:
         self.output_ports = tuple(output_ports)
         self.management_ports = tuple(management_ports)
         self.repo_url = repo_url
+        self.implementation = implementation
         self.created_at = created_at
         self.updated_at = updated_at
         broken = self._broken_rules()
@@ -227,6 +265,7 @@ class DataProduct:
             id=self.id,
             domain=self.domain,
             repo_url=self.repo_url,
+            implementation=self.implementation,
             created_at=self.created_at,
             updated_at=self.updated_at,
         )

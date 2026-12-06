@@ -197,6 +197,7 @@ class ProductRefModel(BaseModel):
     id: uuid.UUID
     name: str
     status: str
+    domain: str = ""
 
 
 class InputPortResponseModel(InputPortModel):
@@ -215,6 +216,17 @@ class ManagementPortResponseModel(ManagementPortModel):
     id: uuid.UUID
 
 
+class ImplementationModel(BaseModel):
+    """The scaffold the product's repository was created from (platform-only)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    language: str
+    engine: str | None
+    template: str | None
+    scaffold_ref: str
+
+
 class DataProductResponseModel(DataProductWriteModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -225,6 +237,7 @@ class DataProductResponseModel(DataProductWriteModel):
     output_ports: list[OutputPortResponseModel]
     management_ports: list[ManagementPortResponseModel] = []
     repo_url: str | None = None
+    implementation: ImplementationModel | None = None
     created_at: datetime
     updated_at: datetime
     warnings: list[str] = []

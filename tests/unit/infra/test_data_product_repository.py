@@ -1,3 +1,4 @@
+import json
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -101,3 +102,34 @@ async def test_output_only_message_names_every_output_only_field():
         "Only outputs can have a type, a description, input contracts,"
         " synonyms, a context or SBOM links"
     ]
+
+
+async def test_set_implementation_stores_the_four_keys():
+    from backend.domain.entities.data_product import Implementation
+
+    db = _db()
+    db.execute.return_value = "UPDATE 1"
+    pid = uuid.uuid4()
+    await PostgresDataProductRepository(db).set_implementation(
+        pid, Implementation("python", "pyspark", "pipeline", "v2.0.0")
+    )
+    sql, value, product_id = db.execute.call_args.args
+    assert "SET implementation = $1::jsonb WHERE id = $2" in sql
+    assert json.loads(value) == {
+        "language": "python",
+        "engine": "pyspark",
+        "template": "pipeline",
+        "scaffold_ref": "v2.0.0",
+    }
+    assert product_id == pid
+
+
+async def test_set_implementation_of_a_missing_product_raises():
+    from backend.domain.entities.data_product import Implementation
+
+    db = _db()
+    db.execute.return_value = "UPDATE 0"
+    with pytest.raises(ValueError, match="No data product"):
+        await PostgresDataProductRepository(db).set_implementation(
+            uuid.uuid4(), Implementation("scala", None, None, "v2.0.0")
+        )

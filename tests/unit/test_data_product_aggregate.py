@@ -302,3 +302,59 @@ def test_output_port_extras_compare_by_value():
     a = OutputPort("o", context={"instructions": "x"}, synonyms=({"synonym": "s"},))
     assert a == OutputPort("o", context={"instructions": "x"}, synonyms=({"synonym": "s"},))
     assert a != OutputPort("o")
+
+
+# --- Implementation: the scaffold a product's repository was created from -----
+
+from backend.domain.entities.data_product import Implementation  # noqa: E402
+
+
+def _impl_errors(*args) -> list[str]:
+    with pytest.raises(DataProductRuleError) as e:
+        Implementation(*args)
+    return e.value.messages
+
+
+def test_python_needs_engine_and_template():
+    assert _impl_errors("python", None, None, "v2.0.0") == [
+        "A Python product needs an engine: pyspark or polars",
+        "A Python product needs a template: pipeline or ml-model",
+    ]
+
+
+def test_python_refuses_an_unknown_engine_or_template():
+    assert _impl_errors("python", "duckdb", "notebook", "v2.0.0") == [
+        "A Python product needs an engine: pyspark or polars",
+        "A Python product needs a template: pipeline or ml-model",
+    ]
+
+
+def test_scala_takes_no_engine_or_template():
+    assert _impl_errors("scala", "pyspark", None, "v2.0.0") == [
+        "A Scala product takes no engine or template"
+    ]
+
+
+def test_unknown_language():
+    assert _impl_errors("rust", None, None, "v2.0.0") == [
+        "Language must be python or scala"
+    ]
+
+
+def test_valid_implementations():
+    assert Implementation("python", "polars", "ml-model", "v2.0.0").engine == "polars"
+    assert Implementation("scala", None, None, "v2.0.0").template is None
+
+
+def test_a_product_has_no_implementation_until_its_repository_is_scaffolded():
+    assert _product().implementation is None
+
+
+def test_revised_keeps_the_implementation():
+    impl = Implementation("scala", None, None, "v2.0.0")
+    assert _product(implementation=impl).revised(name="Other").implementation == impl
+
+
+def test_implementation_is_not_editable():
+    with pytest.raises(TypeError, match="implementation"):
+        _product().revised(implementation=None)

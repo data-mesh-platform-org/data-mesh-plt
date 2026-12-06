@@ -257,7 +257,7 @@ def test_deprecated_is_derived_in_the_response(admin_client, status, deprecated)
 
 
 def test_get_returns_input_lineage(admin_client):
-    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active")
+    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active", "Clientes")
     uc = _use(get_get_data_product_use_case)
     uc.execute.return_value = _product(
         input_ports=[
@@ -266,7 +266,7 @@ def test_get_returns_input_lineage(admin_client):
     )
     [port] = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()["input_ports"]
     assert port["produced_by"] == [
-        {"id": str(producer.id), "name": "Cadastro PF", "status": "active"}
+        {"id": str(producer.id), "name": "Cadastro PF", "status": "active", "domain": "Clientes"}
     ]
     assert port["contract"] is None
 

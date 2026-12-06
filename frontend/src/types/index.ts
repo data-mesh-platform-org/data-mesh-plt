@@ -205,7 +205,15 @@ export interface ManagementPort extends Annotated {
 // Read-only: the referenced contract as it is now.
 export interface ContractSummary { title: string; status: DataContract['status']; version: string; domain: string }
 // Read-only: another product seen from a port (lineage).
-export interface ProductRef { id: string; name: string; status: ProductStatus }
+export interface ProductRef { id: string; name: string; status: ProductStatus; domain?: string }
+
+/** The scaffold a product's repository was created from (platform-only, never in ODPS). */
+export interface Implementation {
+  language: 'python' | 'scala'
+  engine: 'pyspark' | 'polars' | null
+  template: 'pipeline' | 'ml-model' | null
+  scaffold_ref: string
+}
 
 export interface InputPort {
   id?: string
@@ -264,7 +272,8 @@ export interface DataProduct extends ProductSections {
   input_ports: InputPort[]
   output_ports: OutputPort[]
   management_ports: ManagementPort[]
-  repo_url?: string | null   // provisioned GitHub repo URL; null until backend provisions it
+  repo_url?: string | null   // the product's GitHub repository; null until created
+  implementation?: Implementation | null  // null until the repository is scaffolded
   created_at: string
   updated_at: string
   warnings?: string[]        // only on a successful write
