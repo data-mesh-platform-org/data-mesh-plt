@@ -54,7 +54,8 @@ stakeholders; Steward edits, Owner approves). The code drifted from it:
   governance and compliance). ODCS models it in `roles[].firstLevelApprovers` /
   `secondLevelApprovers`. One approver (the domain's Owner) for now.
 - **Access to the data itself** (request access to an output port, approved by
-  the owner, applied as a `GRANT` in Unity Catalog).
+  the owner, applied as a `GRANT` in Unity Catalog). Designed in
+  `2026-12-07-domain-identities-and-data-access-design.md`.
 - Comments on "Request changes", notifications, and the visibility of drafts in
   the central GitHub contracts repository (pushed on every save today).
 - Moving a contract to another domain: today's check covers only the current
