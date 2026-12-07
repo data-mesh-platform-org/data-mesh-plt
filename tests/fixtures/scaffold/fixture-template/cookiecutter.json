@@ -1,0 +1,6 @@
+{
+    "repo_name": "dp-sample-product",
+    "description": "A product",
+    "tier": ["3", "2", "1", "4"],
+    "ports": {"outputs": [{"port": "one"}, {"port": "two"}], "inputs": []}
+}

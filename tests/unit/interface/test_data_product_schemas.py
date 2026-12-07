@@ -88,3 +88,34 @@ def test_description_is_structured_and_defaults_to_empty_texts():
     assert (model.description.purpose, model.description.usage, model.description.limitations) == ("", "", "")
     with pytest.raises(ValidationError):
         DataProductWriteModel(**BASE, description="plain text")
+
+
+def test_the_response_carries_the_implementation():
+    import uuid
+    from datetime import datetime, timezone
+
+    from backend.domain.entities.data_product import (
+        DataProduct,
+        Implementation,
+        OutputPort,
+    )
+    from backend.interface.schemas.data_product import DataProductResponseModel
+
+    now = datetime.now(tz=timezone.utc)
+    product = DataProduct(
+        id=uuid.uuid4(),
+        name="Risk",
+        domain_id=uuid.uuid4(),
+        domain="Riscos",
+        output_ports=[OutputPort("out", id=uuid.uuid4())],
+        implementation=Implementation("scala", None, None, "v2.0.0"),
+        created_at=now,
+        updated_at=now,
+    )
+    body = DataProductResponseModel.model_validate(product).model_dump()
+    assert body["implementation"] == {
+        "language": "scala",
+        "engine": None,
+        "template": None,
+        "scaffold_ref": "v2.0.0",
+    }

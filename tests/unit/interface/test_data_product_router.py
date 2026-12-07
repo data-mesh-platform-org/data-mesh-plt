@@ -20,10 +20,10 @@ from backend.domain.entities.data_product import (
 from backend.domain.entities.user import User
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
-from backend.infra.github_client import RepoNameUnavailable
 from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
     get_create_data_product_use_case,
+    get_data_contract_repository,
     get_data_product_repository,
     get_delete_data_product_use_case,
     get_get_data_product_use_case,
@@ -257,7 +257,7 @@ def test_deprecated_is_derived_in_the_response(admin_client, status, deprecated)
 
 
 def test_get_returns_input_lineage(admin_client):
-    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active")
+    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active", "Clientes")
     uc = _use(get_get_data_product_use_case)
     uc.execute.return_value = _product(
         input_ports=[
@@ -266,7 +266,7 @@ def test_get_returns_input_lineage(admin_client):
     )
     [port] = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()["input_ports"]
     assert port["produced_by"] == [
-        {"id": str(producer.id), "name": "Cadastro PF", "status": "active"}
+        {"id": str(producer.id), "name": "Cadastro PF", "status": "active", "domain": "Clientes"}
     ]
     assert port["contract"] is None
 
@@ -334,103 +334,75 @@ def test_contract_ports_404_for_unknown_contract(admin_client):
     assert resp.json()["detail"] == "Data contract not found"
 
 
-# ── GitHub repository provisioning (warn-only) ───────────────────────────────
+# ── Repositories: created only from the product page; refreshed on update ───
 
 
-def test_repo_name_uses_the_products_domain(admin_client):
-    uc = _use(get_create_data_product_use_case)
-    uc.execute.return_value = SavedProduct(
-        _product(name="Exposição de Crédito", domain="Risco"), []
-    )
-    product_repo = _use(get_data_product_repository)
-    github = _github("acme/dp-risco-exposicao-de-credito")
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    assert resp.status_code == 201
-    assert github.create_product_repo.await_args.args[0] == "dp-risco-exposicao-de-credito"
-    product_repo.update_repo_url.assert_awaited_once_with(
-        PRODUCT_ID, "https://github.com/acme/dp-risco-exposicao-de-credito"
-    )
-    readme = github.push_scaffold.await_args.args[1]["README.md"]
-    assert "**Domain:** Risco" in readme
-    assert resp.json()["repo_url"] == "https://github.com/acme/dp-risco-exposicao-de-credito"
-
-
-def test_create_without_github_leaves_repo_url_empty(admin_client):
+def test_create_never_creates_a_repository(admin_client):
     _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
         _product(), []
     )
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    assert resp.json()["repo_url"] is None
-
-
-def test_create_swallows_github_errors(admin_client):
-    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
-        _product(), []
-    )
-    product_repo = _use(get_data_product_repository)
-    _github().create_product_repo.side_effect = RuntimeError("boom")
+    github = _github()
     resp = admin_client.post("/api/v1/data-products", json=BODY)
     assert resp.status_code == 201
     assert resp.json()["repo_url"] is None
-    product_repo.update_repo_url.assert_not_awaited()
-
-
-def test_create_retries_with_a_suffixed_name_when_the_name_is_taken(admin_client):
-    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
-        _product(), []
-    )
-    _use(get_data_product_repository)
-    suffixed = f"dp-marketing-orders-product-{PRODUCT_ID.hex[:8]}"
-    github = _github()
-    github.create_product_repo.side_effect = [
-        RepoNameUnavailable("archived repo holds the name"),
-        {"html_url": f"https://github.com/acme/{suffixed}", "full_name": f"acme/{suffixed}"},
-    ]
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    attempted = [c.args[0] for c in github.create_product_repo.await_args_list]
-    assert attempted == ["dp-marketing-orders-product", suffixed]
-    assert resp.json()["repo_url"] == f"https://github.com/acme/{suffixed}"
-
-
-def test_create_keeps_the_repo_url_when_the_scaffold_fails(admin_client):
-    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
-        _product(), []
-    )
-    product_repo = _use(get_data_product_repository)
-    github = _github()
-    github.push_scaffold.side_effect = RuntimeError("scaffold boom")
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    url = "https://github.com/acme/dp-marketing-orders-product"
-    product_repo.update_repo_url.assert_awaited_once_with(PRODUCT_ID, url)
-    assert resp.json()["repo_url"] == url
-
-
-def test_get_backfills_the_repo_when_missing(admin_client):
-    _use(get_get_data_product_use_case).execute.return_value = _product()
-    _use(get_data_product_repository)
-    github = _github()
-    resp = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}")
-    github.create_product_repo.assert_awaited_once()
-    assert resp.json()["repo_url"] == "https://github.com/acme/dp-marketing-orders-product"
-
-
-def test_get_skips_the_backfill_when_the_repo_exists(admin_client):
-    _use(get_get_data_product_use_case).execute.return_value = _product(
-        repo_url="https://github.com/acme/dp-existing"
-    )
-    github = _github()
-    admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}")
     github.create_product_repo.assert_not_awaited()
 
 
-def test_update_backfills_the_repo_when_missing(admin_client):
+def test_get_never_creates_a_repository(admin_client):
+    _use(get_get_data_product_use_case).execute.return_value = _product()
+    github = _github()
+    assert admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 200
+    github.create_product_repo.assert_not_awaited()
+
+
+def test_update_never_creates_a_repository(admin_client):
     _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
         _product(), []
     )
-    _use(get_data_product_repository)
+    _use(get_data_contract_repository)
     github = _github()
     admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
-    github.create_product_repo.assert_awaited_once()
+    github.create_product_repo.assert_not_awaited()
+    github.commit_files.assert_not_awaited()
+
+
+def _scaffolded(**kw):
+    from backend.domain.entities.data_product import Implementation
+
+    return _product(
+        repo_url="https://github.com/acme/dp-marketing-orders-product",
+        implementation=Implementation("python", "pyspark", "pipeline", "v2.0.0"),
+        **kw,
+    )
+
+
+def test_update_refreshes_the_platform_files_of_a_scaffolded_product(admin_client):
+    from types import SimpleNamespace
+
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _scaffolded(), []
+    )
+    contracts = _use(get_data_contract_repository)
+    contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=1)]
+    github = _github()
+    resp = admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+    assert resp.status_code == 200
+    full_name, files, message = github.commit_files.await_args.args
+    assert full_name == "acme/dp-marketing-orders-product"
+    assert set(files) == {"odps.yaml", ".dmplt/platform.yaml"}
+    assert b"tier: 1" in files[".dmplt/platform.yaml"]
+    assert message == f"chore: refresh platform files from product {PRODUCT_ID}"
+    assert github.commit_files.await_args.kwargs == {"replace": False}
+
+
+def test_update_survives_a_refresh_failure(admin_client):
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _scaffolded(), []
+    )
+    _use(get_data_contract_repository).list_by_ids.return_value = []
+    _github().commit_files.side_effect = RuntimeError("protected branch")
+    resp = admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+    assert resp.status_code == 200
 
 
 def test_delete_archives_the_repo(admin_client):
@@ -547,18 +519,6 @@ def test_response_echoes_sections_and_management_ports(admin_client):
     assert body["context"]["constraints"] == [{"constraint": "No PII joins", "id": None, "tags": [], "custom_properties": [], "authoritative_definitions": []}]
     assert body["management_ports"][0]["id"] == str(metrics.id)
     assert body["management_ports"][0]["type"] == "topic"
-
-
-def test_readme_and_repo_description_use_the_purpose(admin_client):
-    uc = _use(get_create_data_product_use_case)
-    uc.execute.return_value = SavedProduct(
-        _product(description={"purpose": "Credit exposure by client", "usage": "", "limitations": ""}), []
-    )
-    _use(get_data_product_repository)
-    github = _github()
-    admin_client.post("/api/v1/data-products", json=BODY)
-    assert github.create_product_repo.await_args.args[1] == "Credit exposure by client"
-    assert "Credit exposure by client" in github.push_scaffold.await_args.args[1]["README.md"]
 
 
 # ── ODPS plan 3: export ──────────────────────────────────────────────────────

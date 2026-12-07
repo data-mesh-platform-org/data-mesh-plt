@@ -12,11 +12,9 @@ import YamlModal from '../../components/ui/YamlModal'
 import Spinner from '../../components/ui/Spinner'
 import { DomainChip, StatusGlyph } from '../../components/ui/Glyphs'
 import {
-  ArrowUpRightIcon,
   ClockIcon,
   CodeFileIcon,
   EditIcon,
-  PendingIcon,
   ProductIcon,
   RepoIcon,
   SchemaIcon,
@@ -28,6 +26,7 @@ import DataProductForm from './DataProductForm'
 import ProductLineage from './ProductLineage'
 import { productFacts } from './ProductFacts'
 import SaveWarnings from './SaveWarnings'
+import RepositoryPanel from './RepositoryPanel'
 import type { DataProduct, DataProductInput } from '../../types'
 
 function formatDateTime(iso: string) {
@@ -145,25 +144,7 @@ function Rail({ product }: { product: DataProduct }) {
         </Panel>
       )}
       <Panel title="Repository" icon={<RepoIcon size={15} />}>
-        <div className="px-4 py-3.5 text-[12.5px]">
-          {product.repo_url ? (
-            <a
-              href={product.repo_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Open repository"
-              className="group inline-flex max-w-full items-center gap-1.5 break-all font-mono text-[11.5px] text-tx2 hover:text-tx"
-            >
-              {product.repo_url.replace(/^https?:\/\//, '')}
-              <ArrowUpRightIcon size={13} className="shrink-0 text-tx3 group-hover:text-tx" />
-            </a>
-          ) : (
-            <span className="inline-flex items-center gap-2 text-warn">
-              <PendingIcon size={14} className="animate-spin [animation-duration:1.4s]" />
-              Provisioning in progress
-            </span>
-          )}
-        </div>
+        <RepositoryPanel product={product} />
       </Panel>
       <Panel title="Details" icon={<ClockIcon size={15} />}>
         <ul className="px-4 py-1 text-[12.5px]">

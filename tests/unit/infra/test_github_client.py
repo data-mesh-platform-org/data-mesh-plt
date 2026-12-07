@@ -9,7 +9,9 @@ from backend.infra.github_client import (
     PLATFORM_TOPIC,
     ContractFile,
     GitHubClient,
+    MissingWorkflowsPermission,
     RepoNameUnavailable,
+    RepositoryArchived,
 )
 
 
@@ -204,36 +206,6 @@ async def test_create_product_repo_raises_on_other_failure(client):
             await client.create_product_repo("dp-x", "desc")
 
 
-async def test_push_scaffold_puts_each_file(client):
-    mock_http = AsyncMock()
-    mock_http.get = AsyncMock(return_value=_resp(404))  # no existing sha
-    mock_http.put = AsyncMock(return_value=_resp(201, {}))
-    with patch(
-        "backend.infra.github_client.httpx.AsyncClient",
-        return_value=_async_client_ctx(mock_http),
-    ):
-        await client.push_scaffold(
-            "acme/dp-x",
-            {"README.md": "hello", "pipeline/.gitkeep": ""},
-        )
-    assert mock_http.put.await_count == 2
-    urls = {call.args[0] for call in mock_http.put.await_args_list}
-    assert any(u.endswith("/contents/README.md") for u in urls)
-    assert any(u.endswith("/contents/pipeline/.gitkeep") for u in urls)
-
-
-async def test_push_scaffold_raises_on_failure(client):
-    mock_http = AsyncMock()
-    mock_http.get = AsyncMock(return_value=_resp(404))
-    mock_http.put = AsyncMock(return_value=_resp(500, {"message": "boom"}))
-    with patch(
-        "backend.infra.github_client.httpx.AsyncClient",
-        return_value=_async_client_ctx(mock_http),
-    ):
-        with pytest.raises(RuntimeError):
-            await client.push_scaffold("acme/dp-x", {"README.md": "hello"})
-
-
 async def test_archive_repo_patches_archived_true(client):
     mock_http = AsyncMock()
     mock_http.patch = AsyncMock(return_value=_resp(200, {"archived": True}))
@@ -410,3 +382,154 @@ async def test_archive_follows_a_transferred_repo_with_credentials():
         ("PATCH", "/repos/old-owner/dp-x", "Bearer ghs_x"),
         ("PATCH", "/repos/new-org/dp-x", "Bearer ghs_x"),
     ]
+
+
+# --- Scaffold support: tarball, tree, whole-tree commits ---------------------
+
+
+def _routes(table: dict[tuple[str, str], MagicMock]) -> AsyncMock:
+    """An httpx client whose get/post/patch answer by (method, URL suffix)."""
+    http = AsyncMock()
+
+    def answer(method):
+        async def call(url, **kwargs):
+            for (m, suffix), response in table.items():
+                if m == method and url.split("?")[0].endswith(suffix):
+                    return response
+            raise AssertionError(f"unexpected {method} {url}")
+
+        return call
+
+    for method in ("get", "post", "patch"):
+        setattr(http, method, AsyncMock(side_effect=answer(method)))
+    return http
+
+
+def _with(http):
+    return patch(
+        "backend.infra.github_client.httpx.AsyncClient",
+        return_value=_async_client_ctx(http),
+    )
+
+
+async def test_create_product_repo_initialises_the_repository(client):
+    http = _routes(
+        {
+            ("get", "/users/acme"): _resp(200, {"type": "Organization"}),
+            ("post", "/orgs/acme/repos"): _resp(
+                201, {"html_url": "https://github.com/acme/dp-x", "full_name": "acme/dp-x"}
+            ),
+        }
+    )
+    http.put = AsyncMock(return_value=_resp(200))
+    with _with(http):
+        await client.create_product_repo("dp-x", "desc")
+    assert http.post.await_args.kwargs["json"]["auto_init"] is True
+
+
+async def test_download_tarball_gets_the_ref(client):
+    archive = _resp(200)
+    archive.content = b"tar bytes"
+    http = _routes({("get", "/repos/acme/scaffolds/tarball/v2.0.0"): archive})
+    with _with(http):
+        assert await client.download_tarball("acme/scaffolds", "v2.0.0") == b"tar bytes"
+
+
+async def test_download_tarball_raises_on_a_missing_ref(client):
+    http = _routes({("get", "/tarball/v9"): _resp(404, {"message": "Not Found"})})
+    with _with(http), pytest.raises(RuntimeError, match="404"):
+        await client.download_tarball("acme/scaffolds", "v9")
+
+
+async def test_tree_paths_lists_the_blobs_of_head(client):
+    tree = {
+        "truncated": False,
+        "tree": [
+            {"path": "README.md", "type": "blob"},
+            {"path": "pipeline", "type": "tree"},
+            {"path": "pipeline/.gitkeep", "type": "blob"},
+        ],
+    }
+    http = _routes({("get", "/repos/acme/dp-x/git/trees/HEAD"): _resp(200, tree)})
+    with _with(http):
+        assert await client.tree_paths("acme/dp-x") == ["README.md", "pipeline/.gitkeep"]
+
+
+async def test_tree_paths_refuses_a_truncated_tree(client):
+    http = _routes({("get", "/git/trees/HEAD"): _resp(200, {"truncated": True, "tree": []})})
+    with _with(http), pytest.raises(RuntimeError, match="truncated"):
+        await client.tree_paths("acme/dp-x")
+
+
+def _commit_routes(new_tree="TREE1", overrides=None):
+    table = {
+        ("get", "/repos/acme/dp-x"): _resp(200, {"default_branch": "main"}),
+        ("get", "/repos/acme/dp-x/git/ref/heads/main"): _resp(200, {"object": {"sha": "HEAD"}}),
+        ("get", "/repos/acme/dp-x/git/commits/HEAD"): _resp(200, {"tree": {"sha": "TREE0"}}),
+        ("post", "/repos/acme/dp-x/git/blobs"): _resp(201, {"sha": "BLOB"}),
+        ("post", "/repos/acme/dp-x/git/trees"): _resp(201, {"sha": new_tree}),
+        ("post", "/repos/acme/dp-x/git/commits"): _resp(201, {"sha": "COMMIT"}),
+        ("patch", "/repos/acme/dp-x/git/refs/heads/main"): _resp(200, {}),
+    }
+    table.update(overrides or {})
+    return _routes(table)
+
+
+def _posted(http, suffix):
+    return [c.kwargs["json"] for c in http.post.await_args_list if c.args[0].endswith(suffix)]
+
+
+async def test_commit_files_replaces_the_whole_tree(client):
+    http = _commit_routes()
+    files = {"README.md": b"hi", ".github/workflows/ci.yml": b"on: push"}
+    with _with(http):
+        sha = await client.commit_files("acme/dp-x", files, "chore: scaffold", replace=True)
+    assert sha == "COMMIT"
+    blobs = _posted(http, "/git/blobs")
+    assert {base64.b64decode(b["content"]) for b in blobs} == {b"hi", b"on: push"}
+    assert all(b["encoding"] == "base64" for b in blobs)
+    (tree,) = _posted(http, "/git/trees")
+    assert "base_tree" not in tree
+    assert sorted((e["path"], e["mode"], e["type"]) for e in tree["tree"]) == [
+        (".github/workflows/ci.yml", "100644", "blob"),
+        ("README.md", "100644", "blob"),
+    ]
+    (commit,) = _posted(http, "/git/commits")
+    assert commit == {"message": "chore: scaffold", "tree": "TREE1", "parents": ["HEAD"]}
+    assert http.patch.await_args.kwargs["json"] == {"sha": "COMMIT"}
+
+
+async def test_commit_files_keeps_the_other_files_when_not_replacing(client):
+    http = _commit_routes()
+    with _with(http):
+        await client.commit_files("acme/dp-x", {"odps.yaml": b"x"}, "chore: refresh", replace=False)
+    (tree,) = _posted(http, "/git/trees")
+    assert tree["base_tree"] == "TREE0"
+
+
+async def test_commit_files_commits_nothing_when_the_tree_is_unchanged(client):
+    http = _commit_routes(new_tree="TREE0")
+    with _with(http):
+        sha = await client.commit_files("acme/dp-x", {"odps.yaml": b"x"}, "m", replace=False)
+    assert sha is None
+    assert _posted(http, "/git/commits") == []
+    http.patch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status", [403, 422])
+async def test_a_workflow_refusal_names_the_missing_permission(client, status):
+    refused = _resp(
+        status,
+        {"message": "refusing to allow a GitHub App to create or update workflow"
+                    " `.github/workflows/ci.yml` without `workflows` permission"},
+    )
+    http = _commit_routes(overrides={("patch", "/repos/acme/dp-x/git/refs/heads/main"): refused})
+    with _with(http), pytest.raises(MissingWorkflowsPermission):
+        await client.commit_files("acme/dp-x", {"a": b"b"}, "m", replace=True)
+
+
+async def test_an_archived_repository_is_named(client):
+    archived = _resp(403, {"message": "Repository was archived so is read-only."})
+    http = _commit_routes(overrides={("post", "/repos/acme/dp-x/git/blobs"): archived})
+    with _with(http), pytest.raises(RepositoryArchived, match="acme/dp-x"):
+        await client.commit_files("acme/dp-x", {"a": b"b"}, "m", replace=True)

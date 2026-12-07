@@ -1,12 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { get, getText, post, put, del } from '../lib/api'
-import type { DataProduct, DataProductInput } from '../types'
+import type { DataProduct, DataProductInput, RepositoryPreview, RepositoryRequest } from '../types'
 
 const KEYS = {
   all: ['data-products'] as const,
   one: (id: string) => ['data-products', id] as const,
   // Under KEYS.one(id), so an update's invalidation refreshes the export too.
   odps: (id: string) => ['data-products', id, 'odps'] as const,
+  repository: (id: string) => ['data-products', id, 'repository'] as const,
 }
 
 // A product write changes who produces and consumes each contract it names.
@@ -34,6 +35,15 @@ export function useDataProductOdps(id: string, enabled: boolean) {
   return useQuery<string>({
     queryKey: KEYS.odps(id),
     queryFn: () => getText(`/data-products/${id}/odps`),
+    enabled: !!id && enabled,
+  })
+}
+
+/** What Create repository will make of the product, fetched only when `enabled`. */
+export function useRepositoryPreview(id: string, enabled: boolean) {
+  return useQuery<RepositoryPreview>({
+    queryKey: KEYS.repository(id),
+    queryFn: () => get<RepositoryPreview>(`/data-products/${id}/repository/preview`),
     enabled: !!id && enabled,
   })
 }
@@ -75,6 +85,19 @@ export function useDeleteDataProduct() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: KEYS.all })
       qc.invalidateQueries({ queryKey: CONTRACTS })
+    },
+  })
+}
+
+/** Creates the product's repository from the chosen scaffold, or applies it to a
+ * repository without code. */
+export function useCreateRepository() {
+  const qc = useQueryClient()
+  return useMutation<DataProduct, Error, { id: string } & RepositoryRequest>({
+    mutationFn: ({ id, ...body }) => post<DataProduct>(`/data-products/${id}/repository`, body),
+    onSuccess: (product) => {
+      qc.invalidateQueries({ queryKey: KEYS.all })
+      qc.invalidateQueries({ queryKey: KEYS.one(product.id) })
     },
   })
 }

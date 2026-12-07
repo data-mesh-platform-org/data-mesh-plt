@@ -18,18 +18,21 @@ from backend.domain.entities.data_product import (
     empty_product_description,
 )
 from backend.domain.entities.user import User
-from backend.domain.interfaces.data_product_repository import IDataProductRepository
-from backend.domain.naming import slugify
-from backend.infra.github_client import GitHubClient, RepoNameUnavailable
+from backend.domain.interfaces.data_contract_repository import IDataContractRepository
+from backend.infra.github_client import GitHubClient
 from backend.interface.dependencies import (
     get_create_data_product_use_case,
-    get_data_product_repository,
+    get_data_contract_repository,
     get_delete_data_product_use_case,
     get_get_data_product_use_case,
     get_github_client,
     get_list_contract_ports_use_case,
     get_list_data_products_use_case,
     get_update_data_product_use_case,
+)
+from backend.interface.routers.product_repository import (
+    refresh_platform_files,
+    repo_full_name,
 )
 from backend.interface.schemas.data_product import (
     DataProductResponseModel,
@@ -56,82 +59,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _purpose(product: DataProduct) -> str:
-    return product.description.get("purpose", "")
-
-
-def _build_scaffold(product: DataProduct) -> dict[str, str]:
-    readme = (
-        f"# {product.name}\n\n"
-        f"{_purpose(product)}\n\n"
-        f"**Domain:** {product.domain}\n\n"
-        "This repository holds the implementation code (pipeline, tests, "
-        "infrastructure) for the data product. The public contract YAML lives "
-        "in the central contracts repository.\n\n"
-        "## Layout\n\n"
-        "- `pipeline/` — transformation code\n"
-        "- `tests/` — pipeline and contract-conformance tests\n"
-        "- `infrastructure/` — IaC for resources owned by this product\n"
-    )
-    return {
-        "README.md": readme,
-        "pipeline/.gitkeep": "",
-        "tests/.gitkeep": "",
-        "infrastructure/.gitkeep": "",
-    }
-
-
-async def _create_repo_with_fallback(
-    github: GitHubClient, product: DataProduct, name: str
-) -> dict:
-    """Create the product repo, falling back to a product-unique name when the
-    preferred one is held by a repo we must not touch (archived or foreign)."""
-    try:
-        return await github.create_product_repo(name, _purpose(product))
-    except RepoNameUnavailable:
-        logger.info(
-            "Repo name %s unavailable for product %s; using suffixed name",
-            name,
-            product.id,
-        )
-        return await github.create_product_repo(
-            f"{name}-{product.id.hex[:8]}", _purpose(product)
-        )
-
-
-async def _ensure_product_repo(
-    github: GitHubClient | None,
-    product: DataProduct,
-    product_repo: IDataProductRepository,
-) -> None:
-    if github is None or product.repo_url:
-        return
-    try:
-        name = f"dp-{slugify(product.domain)}-{slugify(product.name)}"
-        created = await _create_repo_with_fallback(github, product, name)
-        # Persist the link before scaffolding: a scaffold failure must not
-        # leave a repo on GitHub that no product points at.
-        await product_repo.update_repo_url(product.id, created["html_url"])
-        product.repo_url = created["html_url"]
-        await github.push_scaffold(created["full_name"], _build_scaffold(product))
-    except Exception as exc:
-        logger.warning(
-            "GitHub repo provision failed for product %s: %s",
-            product.id,
-            exc,
-            exc_info=True,
-        )
-
-
 async def _archive_product_repo(
     github: GitHubClient | None, product: DataProduct
 ) -> None:
     if github is None or not product.repo_url:
         return
     try:
-        parts = product.repo_url.rstrip("/").split("/")
-        repo_full_name = "/".join(parts[-2:])
-        await github.archive_repo(repo_full_name)
+        await github.archive_repo(repo_full_name(product.repo_url))
     except Exception as exc:
         logger.warning(
             "GitHub archive failed for product %s: %s",
@@ -237,12 +171,11 @@ def _to_response(
 async def create_data_product(
     body: DataProductWriteModel,
     use_case: CreateDataProductUseCase = Depends(get_create_data_product_use_case),
-    product_repo: IDataProductRepository = Depends(get_data_product_repository),
-    github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(get_current_user),
 ):
+    """Creates the product only: its repository is created from the product page
+    (POST /data-products/{id}/repository), with the language chosen there."""
     saved = await _saving(use_case.execute(**_fields(body)))
-    await _ensure_product_repo(github, saved.product, product_repo)
     return _to_response(saved.product, saved.warnings)
 
 
@@ -259,14 +192,11 @@ async def list_data_products(
 async def get_data_product(
     product_id: uuid.UUID,
     use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
-    product_repo: IDataProductRepository = Depends(get_data_product_repository),
-    github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(get_current_user),
 ):
     product = await use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
-    await _ensure_product_repo(github, product, product_repo)
     return _to_response(product)
 
 
@@ -288,14 +218,14 @@ async def update_data_product(
     product_id: uuid.UUID,
     body: DataProductWriteModel,
     use_case: UpdateDataProductUseCase = Depends(get_update_data_product_use_case),
-    product_repo: IDataProductRepository = Depends(get_data_product_repository),
+    contracts: IDataContractRepository = Depends(get_data_contract_repository),
     github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(get_current_user),
 ):
     saved = await _saving(use_case.execute(product_id, **_fields(body)))
     if saved is None:
         raise HTTPException(status_code=404, detail="Data product not found")
-    await _ensure_product_repo(github, saved.product, product_repo)
+    await refresh_platform_files(github, contracts, saved.product)
     return _to_response(saved.product, saved.warnings)
 
 

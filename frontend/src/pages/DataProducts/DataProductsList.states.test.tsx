@@ -98,6 +98,17 @@ describe('DataProductsList — states & flows', () => {
     expect(screen.getByText('No data products yet')).toBeInTheDocument()
   })
 
+  it('shows None for a product without a repository: nothing provisions on its own', () => {
+    vi.mocked(useDataProducts).mockReturnValue({
+      data: [product],
+      isLoading: false,
+      error: null,
+    } as never)
+    renderList()
+    expect(screen.getAllByText('None').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Provisioning')).not.toBeInTheDocument()
+  })
+
   it('opens the create modal from the header button', () => {
     vi.mocked(useDataProducts).mockReturnValue({
       data: [product],

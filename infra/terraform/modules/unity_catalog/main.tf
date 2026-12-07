@@ -56,4 +56,21 @@ resource "databricks_grants" "devops" {
     principal  = var.devops_principal
     privileges = ["USE_CATALOG", "USE_SCHEMA", "CREATE_SCHEMA"]
   }
+  # The readers group reads every catalog: inherited by each schema and table.
+  # Formerly "account users", applied by hand; that group also holds every
+  # service principal, the deploy identity included.
+  grant {
+    principal  = var.readers_group
+    privileges = ["USE_CATALOG", "USE_SCHEMA", "SELECT"]
+  }
+  # databricks_grants is authoritative for the catalog: every principal's grant
+  # lives in this one resource, or a second resource would strip the others.
+  # Products create their schemas (and so own them) as their deploy principal.
+  dynamic "grant" {
+    for_each = contains(keys(var.deploy_principals), each.key) ? [var.deploy_principals[each.key]] : []
+    content {
+      principal  = grant.value
+      privileges = ["USE_CATALOG", "CREATE_SCHEMA"]
+    }
+  }
 }

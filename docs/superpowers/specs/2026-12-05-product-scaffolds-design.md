@@ -138,7 +138,8 @@ platform (next phase).
 
 | | Approach | Trade-off | Outcome |
 |---|---|---|---|
-| 1 | One service principal `dmplt-deploy-dev`, one federation policy, and a GitHub organization OIDC subject template `repository_owner` + `context` | No per-product step, well inside the 20-policies-per-principal cap; any organization repository whose job uses environment `dev` can deploy as it | **Chosen** |
+| 1 | One service principal `dmplt-deploy-dev`, one federation policy, and a GitHub organization OIDC subject template `repository_owner` + `context` | Restricts to jobs in environment `dev`, but templates are opt-in per repository (see Verified Facts): the platform would opt each repository in, and the App would need Actions: write | Replaced on 2026-12-06 |
+| 1b | One service principal `dmplt-deploy-dev`, one federation policy matching the token claim `repository_owner_id` (the organization's immutable id) | No GitHub setting and no extra App permission; any workflow of any organization repository can deploy to `dev`, where the principal can only reach the `dev` catalog | **Chosen by the owner, 2026-12-06** |
 | 2 | One policy per product repository on one principal | Per-repository subject, but at most 20 products, and the backend would need Databricks account-admin rights to add a policy per product | Rejected |
 | 3 | One principal per product | Real isolation, but the backend creates principals, policies and grants: account admin inside the backend | Later, with per-product isolation |
 | 4 | Entra ID federated credential with `azure/login` (as `infra.yml` does) | Proven here, but Entra also matches subjects exactly (20 per application) | Fallback if Databricks federation fails |
@@ -212,6 +213,14 @@ like `repo_url`:
 | `ports` | JSON: outputs `[{name, contract_id, version, tables: [{name, columns: [{name, logical_type, physical_type}]}], locations: {dev, pre, pro}}]`; inputs with a contract, the same shape; external inputs `{name, external: true}` |
 | `databricks_host` | Backend setting `DATABRICKS_HOST` |
 | `ci_workflows_repo` | `data-mesh-platform-org/dmplt-gh-workflows` |
+
+Every text value reaches cookiecutter escaped, as a Jinja string literal that renders
+to exactly itself (the renderer, `_verbatim`): cookiecutter evaluates each context
+value as an unsandboxed Jinja template, so a product name such as `{{ ... }}` would
+otherwise run code in the backend. Choice variables (`tier`, `engine`,
+`product_template`) pass as they are. The convention schema comes from the
+repository's name (`dp-` stripped), so a same-name product's suffixed repository gets
+its own schema; two outputs that would share a location get `<port>_<table>`.
 | `engine`, `template` (Python) | The modal |
 | `organization`, Scala and Spark versions (Scala) | The scaffold's defaults |
 
@@ -339,22 +348,34 @@ applies it, since the federation policy needs account admin):
   the workspace as a user.
 - Grants on the `dev` catalog: `USE_CATALOG`, `CREATE_SCHEMA`. It owns the schemas it
   creates, so it can create their tables.
-- Permission to create jobs on serverless compute.
+- Permission to create jobs on serverless compute (Python templates), and CAN_USE on
+  the cluster policy `dmplt-product-jobs` (job clusters only, allowed runtimes and node
+  types, at most 2 workers), which the Scala template's job cluster looks up by name.
+  The principal cannot create clusters any other way.
+- Read access for people goes to the account group `dmplt-readers` (members from the
+  `reader_user_names` variable), not to `account users`: that built-in group also
+  holds every service principal, so the deploy identity would read `pre` and `pro`.
 - `databricks_service_principal_federation_policy`: issuer
-  `https://token.actions.githubusercontent.com`; audience as the CLI sends it (the
-  account ID by default; verify); subject
-  `repository_owner:data-mesh-platform-org:environment:dev`. The Databricks provider
-  is bumped from `~> 1.50` to a version that has this resource.
+  `https://token.actions.githubusercontent.com`; audience
+  `https://github.com/data-mesh-platform-org` (the workflows send it through
+  `DATABRICKS_TOKEN_AUDIENCE`); `subject_claim = "repository_owner_id"` and
+  `subject` = the organization's numeric id (`359737315`), which a renamed or
+  recreated organization cannot reuse. The Databricks provider is bumped from
+  `~> 1.50` to a version that has this resource.
 
-**GitHub** (operator, once; documented in `infra/terraform/README.md`):
+**GitHub, as Terraform** (new stack `infra/terraform/github_org`, provider
+`integrations/github`, applied manually like `data_plane`). Every setting is code, so a
+new organization replicates it and nothing drifts:
 
-1. Keep `data-mesh-plt` on the default subject format first. Its Azure federated
-   credentials match `repo:...` subjects, and an organization template would break
-   `infra.yml`.
-2. Set the organization OIDC subject template to
-   `include_claim_keys: ["repository_owner", "context"]`.
-3. Add the organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application
-   id, not a secret).
+1. The organization Actions variable `DATABRICKS_DEV_CLIENT_ID` (an application id,
+   not a secret) comes from the `data_plane` output.
+2. The `data-mesh-plt` repository variables `DATABRICKS_HOST` and `SCAFFOLDS_REF`,
+   which `cd.yml` passes to the backend. `SCAFFOLDS_REF` is a full commit SHA
+   (validated): the templates and hooks run in the backend, a tag can be moved, and tag
+   rulesets on private repositories need a paid plan.
+
+The GitHub App's new permission is the only manual step, because no Terraform provider
+manages an App's permissions. It is documented in `infra/terraform/README.md`.
 
 **Backend settings** (from `cd.yml` variables, none secret): `DATABRICKS_HOST`,
 `SCAFFOLDS_REPO` (default `data-mesh-platform-org/dmplt-tech-scaffolds`),
@@ -405,7 +426,7 @@ Deploys to dev on every push to main
 | Failure | Handling |
 |---|---|
 | Scaffold tarball unreachable or the ref is missing | `502` "Could not read the scaffold at `<ref>`"; nothing created |
-| Rendering fails (a hook rejects the input) | `502` with the hook's first error line; nothing created |
+| Rendering fails (a hook rejects the input) | `502` naming the scaffold and ref; the hook's message is in the backend log (cookiecutter does not capture hook output); nothing created |
 | App lacks the Workflows permission | `502` naming the permission (GitHub answers `403` on workflow paths) |
 | Repository created, commit fails | `repo_url` kept, `implementation` `NULL`; Apply scaffold retries |
 | Repository already has code | `409` |
@@ -418,9 +439,9 @@ Deploys to dev on every push to main
 
 1. `dmplt-tech-scaffolds` v2.0.0, its CI green.
 2. `dmplt-gh-workflows` v2.
-3. Terraform: the principal, the grants and the federation policy.
-4. GitHub: keep `data-mesh-plt` on the default subject, set the organization template,
-   add `DATABRICKS_DEV_CLIENT_ID`, accept the Workflows permission on the App.
+3. Terraform `data_plane`: the principal, the grants and the federation policy.
+4. Terraform `github_org`: the OIDC templates and the Actions variables. Then the one
+   manual step: accept the Workflows permission on the App.
 5. Platform release: migration, endpoint, UI, settings.
 6. End-to-end validation (below).
 
@@ -479,12 +500,31 @@ Recorded now so it is not forgotten (option C).
 6. Polars products write Unity Catalog tables.
 7. The product's tier is the strictest among its output contracts, and `4` without
    any.
-8. One deploy principal for `dev`, with an organization OIDC subject template.
+8. One deploy principal for `dev`, trusting the organization's `repository_owner_id`
+   (the owner chose it over an opt-in subject template on 2026-12-06).
 9. Deploy to `dev` on push to `main`; running the job stays manual. `dev` is shared
    and unprefixed; personal copies go to a `sandbox` target.
 10. The first team member with role `owner` gets failure notifications.
 11. The button is hidden on `deprecated` and `retired` products.
 12. `dp-risco-exposicao-credito` stays on `v1`, untouched.
+
+## Verified Facts (Plan 2, Task 1, 2026-12-06)
+
+- `databricks_service_principal_federation_policy` exists in the databricks
+  provider (checked on 1.146.0). `oidc_policy` is an object attribute with
+  `issuer`, `audiences`, `subject`, `subject_claim`, `jwks_json`, `jwks_uri`.
+  The GitHub settings resources exist in `integrations/github` 6.13.0.
+- **Audience.** On a workspace host the Go SDK (and so the CLI) asks GitHub for a
+  token whose audience is `DATABRICKS_TOKEN_AUDIENCE`, else the workspace's
+  advertised default, else the workspace token endpoint. It is not the account
+  ID by default. The workflows therefore set
+  `DATABRICKS_TOKEN_AUDIENCE: https://github.com/data-mesh-platform-org` and the
+  policy lists exactly that audience (the form of Databricks' own example).
+- **Organization OIDC templates are opt-in per repository.** An organization
+  template does not change the subject of existing or new repositories until
+  each one opts in through its repository-level setting. Every product
+  repository would need that call, which needs the App's **Actions: write**
+  permission.
 
 ## Risks to Verify Before Planning the Infra Tasks
 
@@ -493,9 +533,6 @@ Recorded now so it is not forgotten (option C).
 - The exact Terraform resource name and the first provider version that has it.
 - The audience the Databricks CLI requests with `github-oidc`, against the policy's
   default.
-- How a repository-level `use_default` interacts with an organization template. If it
-  does not keep `data-mesh-plt` on `repo:...` subjects, add Azure federated
-  credentials for the new format before switching.
 - Serverless jobs enabled on the workspace, and the entitlement the principal needs.
 - cookiecutter `extra_context` with dict variables (`ports`).
 

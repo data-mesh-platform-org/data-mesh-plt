@@ -157,10 +157,10 @@ async def test_lineage_runs_through_the_same_contract_version(db, repo):
     consumer = await repo.get_by_id(consumer.id)
     producer = await repo.get_by_id(producer.id)
     assert consumer.input_ports[0].produced_by == (
-        ProductRef(producer.id, "Producer", "active"),
+        ProductRef(producer.id, "Producer", "active", "Risco"),
     )
     assert producer.output_ports[0].consumed_by == (
-        ProductRef(consumer.id, "Consumer", "draft"),
+        ProductRef(consumer.id, "Consumer", "draft", "Risco"),
     )
 
 
@@ -438,3 +438,25 @@ async def test_unknown_management_port_type_is_a_rule_error(db, repo):
     with pytest.raises(DataProductRuleError) as e:
         await repo.add(_product(domain_id, management_ports=[ManagementPort("m", "control", type="grpc")]))
     assert e.value.messages == ["Management port type must be rest or topic"]
+
+
+async def test_implementation_round_trips(db, repo):
+    from backend.domain.entities.data_product import Implementation
+
+    saved = await repo.add(_product(await _domain(db)))
+    assert saved.implementation is None
+    impl = Implementation("python", "polars", "ml-model", "v2.0.0")
+    await repo.set_implementation(saved.id, impl)
+    assert (await repo.get_by_id(saved.id)).implementation == impl
+    assert [p.implementation for p in await repo.list()] == [impl]
+
+
+async def test_get_version_yamls_reads_the_snapshots_that_exist(db):
+    contracts = PostgresDataContractRepository(db)
+    domain_id = await _domain(db)
+    cid = await _contract(db, domain_id, versions=("1.0.0", "1.1.0"))
+    other = await _contract(db, domain_id, title="Other", versions=("2.0.0",))
+    found = await contracts.get_version_yamls(
+        [(cid, "1.1.0"), (other, "2.0.0"), (cid, "9.9.9")]
+    )
+    assert found == {(cid, "1.1.0"): "y", (other, "2.0.0"): "y"}

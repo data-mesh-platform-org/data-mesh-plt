@@ -1,11 +1,14 @@
+import { getDomainAccess } from './domains'
 import type {
   DataProduct,
   DataProductInput,
+  DomainWithMembers,
   InputPort,
   ManagementPort,
   OutputPort,
   ProductRef,
   ProductStatus,
+  User,
 } from '../types'
 
 // The ODPS product lifecycle, in order.
@@ -135,4 +138,22 @@ export function producersByContract(products: DataProduct[]): Map<string, Produc
     }
   }
   return producers
+}
+
+const CLOSED_STATUSES: ProductStatus[] = ['deprecated', 'retired']
+
+/**
+ * Who may create a product's repository (or apply its scaffold): a platform
+ * admin or anyone in the product's domain, as for the product form; never on a
+ * deprecated or retired product.
+ */
+export function canManageRepository(
+  product: DataProduct,
+  domains: DomainWithMembers[],
+  user: Pick<User, 'id' | 'role'> | null,
+): boolean {
+  if (!user || CLOSED_STATUSES.includes(product.status)) return false
+  if (user.role === 'PLATFORM_ADMIN') return true
+  const domain = domains.find((d) => d.id === product.domain_id)
+  return !!domain && getDomainAccess(domain, user.id, user.role) !== 'none'
 }

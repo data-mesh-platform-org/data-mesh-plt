@@ -18,6 +18,7 @@ requires_database = pytest.mark.skipif(
 MIGRATIONS = Path(__file__).parents[2] / "database/migrations"
 PLAN_1_SQL = MIGRATIONS / "20261124000001_odps_ports_status_domain.sql"
 PLAN_2_SQL = MIGRATIONS / "20261124000002_odps_product_metadata.sql"
+IMPLEMENTATION_SQL = MIGRATIONS / "20261205000001_data_products_implementation.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
 BASE_DDL = """
@@ -118,8 +119,14 @@ async def run_plan_2(conn) -> None:
     await conn.execute(PLAN_2_SQL.read_text(encoding="utf-8"))
 
 
+async def run_implementation(conn) -> None:
+    await conn.execute(IMPLEMENTATION_SQL.read_text(encoding="utf-8"))
+
+
 async def migrated(conn) -> None:
-    """The schema the code reads today: both ODPS plans applied."""
+    """The schema the code reads today: both ODPS plans, then the product's
+    implementation column."""
     await before_plan_1(conn)
     await run_plan_1(conn)
     await run_plan_2(conn)
+    await run_implementation(conn)

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 import httpx
@@ -18,6 +19,14 @@ _BLOB_CONCURRENCY = 8
 
 class RepoNameUnavailable(RuntimeError):
     """Repo name is taken by a repo the platform must not adopt."""
+
+
+class MissingWorkflowsPermission(RuntimeError):
+    """GitHub refused to write .github/workflows: the App lacks that permission."""
+
+
+class RepositoryArchived(RuntimeError):
+    """The repository is archived, so GitHub refuses every write."""
 
 
 class ContractFile(NamedTuple):
@@ -197,7 +206,9 @@ class GitHubClient:
                 "name": name,
                 "description": description,
                 "private": True,
-                "auto_init": False,
+                # The Git Data API refuses an empty repository; the scaffold
+                # commit replaces this initial README.
+                "auto_init": True,
             }
             r = await client.post(url, headers=self._headers, json=payload)
             if r.status_code == 422 and "already exists" in r.text:
@@ -244,25 +255,103 @@ class GitHubClient:
                 r.status_code,
             )
 
-    async def push_scaffold(self, repo_full_name: str, files: dict[str, str]) -> None:
+    def _raise_for_write(self, r: httpx.Response, repo_full_name: str) -> None:
+        """A write refused because the App may not touch workflow files, or the
+        repository is archived, gets its own error; others raise as usual."""
+        if r.is_success:
+            return
+        text = r.text.lower()
+        if r.status_code in (403, 404, 422) and "workflow" in text:
+            raise MissingWorkflowsPermission(
+                "The GitHub App needs the Workflows permission to write"
+                f" .github/workflows in {repo_full_name}"
+            )
+        if r.status_code == 403 and "archived" in text:
+            raise RepositoryArchived(f"{repo_full_name} is archived (read-only)")
+        self._raise_for_status(r)
+
+    async def download_tarball(self, repo_full_name: str, ref: str) -> bytes:
+        """The repository at `ref` as a gzipped tarball (GitHub redirects to a
+        pre-signed codeload URL, which httpx follows without our credentials)."""
+        async with self._http(60.0) as client:
+            r = await client.get(
+                f"{_API}/repos/{repo_full_name}/tarball/{ref}", headers=self._headers
+            )
+            self._raise_for_status(r)
+            return r.content
+
+    async def tree_paths(self, repo_full_name: str) -> list[str]:
+        """Every file path at the default branch's HEAD."""
         async with self._http(15.0) as client:
-            for path, content in files.items():
-                sha_r = await client.get(
-                    f"{_API}/repos/{repo_full_name}/contents/{path}",
-                    headers=self._headers,
-                )
-                payload: dict = {
-                    "message": f"Scaffold {path}",
-                    "content": base64.b64encode(content.encode()).decode(),
-                }
-                if sha_r.status_code == 200:
-                    payload["sha"] = sha_r.json().get("sha")
-                r = await client.put(
-                    f"{_API}/repos/{repo_full_name}/contents/{path}",
-                    headers=self._headers,
-                    json=payload,
-                )
-                self._raise_for_status(r)
+            r = await client.get(
+                f"{_API}/repos/{repo_full_name}/git/trees/HEAD",
+                params={"recursive": "1"},
+                headers=self._headers,
+            )
+            self._raise_for_status(r)
+            data = r.json()
+            if data.get("truncated"):
+                raise RuntimeError(f"The tree of {repo_full_name} is truncated")
+            return [i["path"] for i in data.get("tree", []) if i.get("type") == "blob"]
+
+    async def commit_files(
+        self,
+        repo_full_name: str,
+        files: Mapping[str, bytes],
+        message: str,
+        *,
+        replace: bool,
+    ) -> str | None:
+        """Commit `files` on the default branch in one commit, through the Git
+        Data API. `replace` makes them the whole tree (other files go);
+        otherwise they are written over the current tree. Returns the new
+        commit's SHA, or None when the tree would not change."""
+        base = f"{_API}/repos/{repo_full_name}"
+        async with self._http(30.0) as client:
+
+            async def call(method: str, url: str, **kwargs: Any) -> dict:
+                r = await getattr(client, method)(url, headers=self._headers, **kwargs)
+                self._raise_for_write(r, repo_full_name)
+                return r.json()
+
+            branch = (await call("get", base)).get("default_branch") or "main"
+            head = (await call("get", f"{base}/git/ref/heads/{branch}"))["object"][
+                "sha"
+            ]
+            head_tree = (await call("get", f"{base}/git/commits/{head}"))["tree"]["sha"]
+
+            limit = asyncio.Semaphore(_BLOB_CONCURRENCY)
+
+            async def blob(content: bytes) -> str:
+                async with limit:
+                    body = {
+                        "content": base64.b64encode(content).decode(),
+                        "encoding": "base64",
+                    }
+                    return (await call("post", f"{base}/git/blobs", json=body))["sha"]
+
+            paths = list(files)
+            shas = await asyncio.gather(*(blob(files[p]) for p in paths))
+            tree_body: dict[str, Any] = {
+                "tree": [
+                    {"path": p, "mode": "100644", "type": "blob", "sha": s}
+                    for p, s in zip(paths, shas, strict=True)
+                ]
+            }
+            if not replace:
+                tree_body["base_tree"] = head_tree
+            tree = (await call("post", f"{base}/git/trees", json=tree_body))["sha"]
+            if tree == head_tree:
+                return None
+            commit = await call(
+                "post",
+                f"{base}/git/commits",
+                json={"message": message, "tree": tree, "parents": [head]},
+            )
+            await call(
+                "patch", f"{base}/git/refs/heads/{branch}", json={"sha": commit["sha"]}
+            )
+            return commit["sha"]
 
     async def archive_repo(self, repo_full_name: str) -> None:
         async with self._http(10.0) as client:

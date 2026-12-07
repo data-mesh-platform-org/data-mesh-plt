@@ -174,23 +174,45 @@ terraform apply
 `terraform_remote_state` pulls the workspace URL/id, storage, connector and SP ids
 from the platform stack automatically — no manual wiring.
 
-## 4. Grant read access to all users (optional)
+## 4. Read access for people
 
-The catalogs are owned by the `dmplt-admin` service principal, so by default human
-users do not see them (Unity Catalog only shows catalogs you have a privilege on).
-To give **every account user** read access (`USE_CATALOG` + `USE_SCHEMA` + `SELECT`,
-inherited by all schemas/tables) on every catalog, run the routine from
-`data_plane/`:
+The catalogs are owned by the `dmplt-admin` service principal, so by default people
+would not see them (Unity Catalog only shows catalogs you have a privilege on).
+`data_plane` creates the account group **`dmplt-readers`** and grants it read
+(`USE_CATALOG` + `USE_SCHEMA` + `SELECT`, inherited by all schemas/tables) on every
+catalog, in the same authoritative `databricks_grants` as the other principals. List
+its members in `data_plane/terraform.tfvars` (not committed):
 
-```bash
-cd data_plane
-bash grant-read-all-users.sh
+```hcl
+reader_user_names = ["you@example.com"]
 ```
 
-It authenticates as `dmplt-admin` (the catalog owner, using its credentials from the
-platform stack), discovers the catalogs from `terraform output`, and grants read to
-the built-in `account users` group. Additive and idempotent — re-running is safe and
-never removes other grants. Requires `az` (logged in), the Databricks CLI and `jq`.
+Not `account users`: that built-in group also holds every service principal, so the
+product deploy identity (below) would read `pre` and `pro`.
+
+## 5. Product deploy identity (GitHub OIDC)
+
+Product repositories deploy their Databricks Asset Bundles to the `dev` catalog as
+`dmplt-deploy-dev`, a Databricks-managed service principal with no secret
+(`modules/deploy_identity`, applied with `data_plane`):
+
+- Its federation policy accepts GitHub Actions OIDC tokens whose
+  `repository_owner_id` is `data-mesh-platform-org`'s id (`359737315`), for the
+  audience `https://github.com/data-mesh-platform-org`, which the reusable workflows in
+  `dmplt-gh-workflows` v2 request.
+- It is a workspace user with `USE_CATALOG` and `CREATE_SCHEMA` on `dev` only; it owns
+  the schemas products create there.
+- It may create clusters only through the policy `dmplt-product-jobs` (job clusters,
+  allowed runtimes and node types, at most 2 workers), which the Scala template's job
+  cluster looks up by name.
+- `github_org`'s `scaffolds_ref` must be a commit SHA of `dmplt-tech-scaffolds`: the
+  templates run inside the backend, and a tag can be moved.
+
+Apply order: `data_plane` (the principal; `terraform output deploy_dev_client_id`),
+then `github_org` (publishes that id as the organization variable
+`DATABRICKS_DEV_CLIENT_ID`). Rollback: `terraform destroy -target` the
+`module.deploy_identity_dev` resources and drop the `dev` entry of
+`deploy_principals`; products' deploys then fail with a message naming the variable.
 
 ## Steady state
 
