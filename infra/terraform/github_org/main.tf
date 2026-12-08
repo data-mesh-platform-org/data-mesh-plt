@@ -58,3 +58,17 @@ resource "github_actions_variable" "databricks_account_id" {
   variable_name = "DATABRICKS_ACCOUNT_ID"
   value         = data.terraform_remote_state.data_plane.outputs.databricks_account_id
 }
+
+# The backend's managed identity: cd.yml passes it as AZURE_CLIENT_ID, so the
+# Azure SDK signs in as it (Key Vault signing, Databricks). Set by hand before this
+# stack existed, hence the import.
+import {
+  to = github_actions_variable.backend_identity_client_id
+  id = "${var.platform_repository}:BACKEND_IDENTITY_CLIENT_ID"
+}
+
+resource "github_actions_variable" "backend_identity_client_id" {
+  repository    = var.platform_repository
+  variable_name = "BACKEND_IDENTITY_CLIENT_ID"
+  value         = data.terraform_remote_state.platform.outputs.backend_identity_client_id
+}
