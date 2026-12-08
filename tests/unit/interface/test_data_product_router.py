@@ -423,7 +423,7 @@ def test_delete_without_repo_does_not_archive(admin_client):
     github.archive_repo.assert_not_awaited()
 
 
-# ── ODPS plan 2: every other ODPS field ──────────────────────────────────────
+# ── Every other ODPS field ───────────────────────────────────────────────────
 
 SECTIONS_BODY = {
     "version": "${VERSION:-1.0.0}",
@@ -521,7 +521,7 @@ def test_response_echoes_sections_and_management_ports(admin_client):
     assert body["management_ports"][0]["type"] == "topic"
 
 
-# ── ODPS plan 3: export ──────────────────────────────────────────────────────
+# ── ODPS export ──────────────────────────────────────────────────────────────
 
 
 def test_odps_export_is_yaml_of_to_odps(admin_client):

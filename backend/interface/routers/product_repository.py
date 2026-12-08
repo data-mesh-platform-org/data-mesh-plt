@@ -4,8 +4,7 @@
 template from the product and its contracts and pushes it as one commit, to a
 new repository or to a platform repository that holds no code yet. Unlike the
 automatic GitHub paths (contract push, archive, platform-file refresh), this is
-an explicit action: its failures reach the user. See
-docs/superpowers/specs/2026-12-05-product-scaffolds-design.md.
+an explicit action: its failures reach the user.
 """
 
 import logging

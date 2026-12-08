@@ -1,7 +1,8 @@
-"""The catalog as the migrations before ODPS plan 1 leave it, for tests that run
-that plan's migration and the SQL written against it on a throwaway Postgres.
+"""The catalog as the migrations before the ODPS ports migration
+(20261124000001_odps_ports_status_domain.sql) leave it, for tests that run the
+later migrations and the SQL written against them on a throwaway Postgres.
 
-Only the tables and constraints the plan touches are built. Callers run inside a
+Only the tables and constraints those migrations touch are built. Callers run inside a
 transaction they roll back, as the other migration tests do.
 """
 
@@ -107,7 +108,7 @@ CREATE TABLE platform.product_port_binding (
 
 
 async def before_plan_1(conn) -> None:
-    """The schema as it stands just before the plan 1 migration."""
+    """The schema as it stands just before 20261124000001_odps_ports_status_domain.sql."""
     await conn.execute(BASE_DDL)
     await conn.execute(_HISTORY_SQL.read_text(encoding="utf-8"))
 

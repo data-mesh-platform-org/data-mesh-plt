@@ -1,8 +1,8 @@
 """Who may read a data contract, change it, and move its status.
 
-Three layers (spec: docs/superpowers/specs/2026-11-26-contract-access-layers-design.md):
-readers (everyone reads a published contract), approval (the domain's steward
-proposes) and owner (the domain's owner approves, deprecates and retires).
+Three layers: readers (everyone reads a published contract), approval (the
+domain's steward proposes) and owner (the domain's owner approves, deprecates and
+retires).
 The router gathers the facts about the caller; every rule lives here.
 """
 

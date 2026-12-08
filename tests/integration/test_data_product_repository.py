@@ -1,4 +1,4 @@
-"""The data product repository's SQL, run on the ODPS plan 1 schema in a
+"""The data product repository's SQL, run on the migrated schema in a
 throwaway Postgres (TEST_DATABASE_URL). Each test runs in a rolled-back
 transaction, so the repository's own transactions become savepoints, as they
 do inside a use case."""
@@ -341,7 +341,7 @@ async def test_domain_delete_mentions_products(db, repo):
         await PostgresDomainRepository(db).delete(domain_id)
 
 
-# ── ODPS plan 2: sections, port extras and management ports ──────────────────
+# ── ODPS sections, port extras and management ports ──────────────────────────
 
 SECTIONS = {
     "version": "${PRODUCT_VERSION:-1.0.0}",

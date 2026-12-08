@@ -1,4 +1,4 @@
-"""ODPS plan 1 migration, run against a throwaway Postgres.
+"""The ODPS ports, status and domain migration, run against a throwaway Postgres.
 
 Set TEST_DATABASE_URL to an empty database. Every test runs in one transaction
 that is rolled back. The rules the database owns (rule 3, the port key, the

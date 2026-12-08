@@ -1,8 +1,7 @@
 """The scaffold plan: what the platform passes to dmplt-tech-scaffolds to create a
 product's repository, and the two files the platform owns in it.
 
-Pure, no I/O. The context follows the scaffolds' context contract (see
-docs/superpowers/plans/2026-12-06-scaffolds-1-templates-and-workflows.md). Each
+Pure, no I/O. The context carries the variables the scaffolds' templates read. Each
 port's tables and columns come from its contract's ODCS `schema`, at the port's
 pinned version, and each table's Unity Catalog location per target from the
 contract's Databricks `servers`. Where a contract says nothing, a convention
