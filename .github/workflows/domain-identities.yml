@@ -30,6 +30,9 @@ env:
   ARM_CLIENT_ID: ${{ vars.AZURE_IDENTITY_CLIENT_ID }}
   ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  # The state backend signs in through the job's OIDC token, as in infra.yml;
+  # the Databricks provider uses the az session azure/login opens.
+  ARM_USE_OIDC: "true"
   PLATFORM_API_URL: ${{ vars.PLATFORM_OIDC_AUDIENCE }}
   TF_VAR_platform_api_url: ${{ vars.PLATFORM_OIDC_AUDIENCE }}
   TF_VAR_tenant_id: ${{ vars.AZURE_TENANT_ID }}
