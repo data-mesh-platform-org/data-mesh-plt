@@ -6,8 +6,6 @@ bearer: no secret is shared. A token is accepted only when GitHub signed it, for
 the platform's audience, from this repository (by its immutable numeric id), from
 the named workflow file on main. A pull-request run of the same file has another
 job_workflow_ref, so it is refused.
-
-Spec: docs/superpowers/specs/2026-12-07-domain-identities-and-data-access-design.md, A4.
 """
 
 from collections.abc import Awaitable, Callable

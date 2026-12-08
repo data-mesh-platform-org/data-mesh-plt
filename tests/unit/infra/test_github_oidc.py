@@ -1,7 +1,4 @@
-"""The platform as an OIDC relying party for its own GitHub Actions workflows.
-
-Spec: docs/superpowers/specs/2026-12-07-domain-identities-and-data-access-design.md, A4.
-"""
+"""The platform as an OIDC relying party for its own GitHub Actions workflows."""
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace

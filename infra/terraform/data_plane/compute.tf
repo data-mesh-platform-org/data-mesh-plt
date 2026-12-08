@@ -31,7 +31,7 @@ resource "databricks_permissions" "product_jobs_policy" {
     permission_level = "CAN_USE"
   }
 
-  # Until the organization-wide principal is retired (spec A5).
+  # Until dmplt-deploy-dev is retired, once every product deploys as its domain.
   access_control {
     service_principal_name = module.deploy_identity_dev.application_id
     permission_level       = "CAN_USE"

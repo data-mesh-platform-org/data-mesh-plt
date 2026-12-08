@@ -1,6 +1,5 @@
 # GitHub Actions variables the product scaffolds rollout needs, as code, so a new
-# organization replicates them and nothing drifts. None is a secret. See
-# docs/superpowers/specs/2026-12-05-product-scaffolds-design.md, section 12.
+# organization replicates them and nothing drifts. None is a secret.
 #
 # The App's Workflows permission is the one manual GitHub step: no provider
 # manages a GitHub App's permissions (see ../README.md, section 5).
@@ -27,8 +26,8 @@ resource "github_actions_variable" "scaffolds_ref" {
 }
 
 # The Azure client id domain-identities.yml signs in as (dmplt-admin, through a
-# federated credential on its environments; modules/identities). Least privilege
-# (a workspace-admin-only provisioner) is unverified, so the spec's A3 default.
+# federated credential on its environments; modules/identities). It is an account
+# admin: a workspace-admin-only provisioner was not verified to be enough.
 resource "github_actions_variable" "azure_identity_client_id" {
   repository    = var.platform_repository
   variable_name = "AZURE_IDENTITY_CLIENT_ID"

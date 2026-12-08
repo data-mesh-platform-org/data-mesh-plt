@@ -1,5 +1,4 @@
-# The domain travels in the GitHub Actions OIDC token of every product repository
-# (spec 2026-12-07-domain-identities-and-data-access-design.md, A2):
+# The domain travels in the GitHub Actions OIDC token of every product repository:
 #
 #   sub = repository_owner_id:359737315:repo_property_dmplt_domain:<domain id>:environment:dev
 #
