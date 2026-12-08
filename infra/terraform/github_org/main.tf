@@ -25,3 +25,12 @@ resource "github_actions_variable" "scaffolds_ref" {
   variable_name = "SCAFFOLDS_REF"
   value         = var.scaffolds_ref
 }
+
+# The Azure client id domain-identities.yml signs in as (dmplt-admin, through a
+# federated credential on its environments; modules/identities). Least privilege
+# (a workspace-admin-only provisioner) is unverified, so the spec's A3 default.
+resource "github_actions_variable" "azure_identity_client_id" {
+  repository    = var.platform_repository
+  variable_name = "AZURE_IDENTITY_CLIENT_ID"
+  value         = data.terraform_remote_state.platform.outputs.admin_client_id
+}

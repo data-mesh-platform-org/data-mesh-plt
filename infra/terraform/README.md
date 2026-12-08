@@ -208,6 +208,14 @@ Product repositories deploy their Databricks Asset Bundles to the `dev` catalog 
 - It may create clusters only through the policy `dmplt-product-jobs` (job clusters,
   allowed runtimes and node types, at most 2 workers), which the Scala template's job
   cluster looks up by name. The policy lives in `data_plane/compute.tf`.
+- `github_org`'s `scaffolds_ref` must be a commit SHA of `dmplt-tech-scaffolds`: the
+  templates run inside the backend, and a tag can be moved.
+
+Apply order: `data_plane` (the principal; `terraform output deploy_dev_client_id`),
+then `github_org` (publishes that id as the organization variable
+`DATABRICKS_DEV_CLIENT_ID`). Rollback: `terraform destroy -target` the
+`module.deploy_identity_dev` resources and drop the `dev` entry of
+`deploy_principals`; products' deploys then fail with a message naming the variable.
 
 **Domain principals** (spec
 `docs/superpowers/specs/2026-12-07-domain-identities-and-data-access-design.md`)
@@ -229,14 +237,22 @@ workspace user with `USE_CATALOG`, `USE_SCHEMA` and `MANAGE` on every catalog. I
 grants and revokes approved access through the Unity Catalog REST API and transfers
 schema ownership when a product moves to its domain identity. It holds no account
 right.
-- `github_org`'s `scaffolds_ref` must be a commit SHA of `dmplt-tech-scaffolds`: the
-  templates run inside the backend, and a tag can be moved.
 
-Apply order: `data_plane` (the principal; `terraform output deploy_dev_client_id`),
-then `github_org` (publishes that id as the organization variable
-`DATABRICKS_DEV_CLIENT_ID`). Rollback: `terraform destroy -target` the
-`module.deploy_identity_dev` resources and drop the `dev` entry of
-`deploy_principals`; products' deploys then fail with a message naming the variable.
+**The domain in the OIDC token** (`github_org/oidc.tf`). The organization custom
+property `dmplt_domain` (the domain's id, editable by organization actors only) is
+added to Actions OIDC tokens as `repo_property_dmplt_domain`, and the organization
+subject template is `["repository_owner_id", "repo_property_dmplt_domain",
+"environment"]`. Only repositories that opt in use it: the platform sets the property
+and opts in each repository it creates, so their `dev` tokens carry
+`sub = repository_owner_id:359737315:repo_property_dmplt_domain:<domain id>:environment:dev`.
+The claim setting has no Terraform resource: `terraform_data.dmplt_domain_claim`
+calls the REST endpoint with `gh`, so apply with `GITHUB_TOKEN="$(gh auth token)"`
+and `gh` on `PATH`, from a token with `admin:org`.
+
+Manual App permissions (no provider manages them): the App `dmplt` needs
+**Custom properties: write** and **Actions: write** (repository permissions), accepted
+on the installation, and the installation must include `data-mesh-plt` so the
+platform can dispatch `domain-identities.yml`.
 
 ## Steady state
 
