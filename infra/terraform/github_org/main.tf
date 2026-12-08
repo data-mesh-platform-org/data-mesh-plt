@@ -34,3 +34,21 @@ resource "github_actions_variable" "azure_identity_client_id" {
   variable_name = "AZURE_IDENTITY_CLIENT_ID"
   value         = data.terraform_remote_state.platform.outputs.admin_client_id
 }
+
+# The platform verifies the OIDC tokens of its own workflows (backend/infra/
+# github_oidc.py): the audience they request, and this repository's immutable id.
+data "github_repository" "platform" {
+  name = var.platform_repository
+}
+
+resource "github_actions_variable" "platform_oidc_audience" {
+  repository    = var.platform_repository
+  variable_name = "PLATFORM_OIDC_AUDIENCE"
+  value         = data.terraform_remote_state.platform.outputs.backend_url
+}
+
+resource "github_actions_variable" "platform_repository_id" {
+  repository    = var.platform_repository
+  variable_name = "PLATFORM_REPOSITORY_ID"
+  value         = tostring(data.github_repository.platform.repo_id)
+}

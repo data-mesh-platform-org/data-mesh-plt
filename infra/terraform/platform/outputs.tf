@@ -20,3 +20,7 @@ output "admin_client_secret" {
 # BACKEND_IDENTITY_CLIENT_ID, read by cd.yml).
 output "github_app_key_id" { value = module.backend_app.github_app_key_id }
 output "backend_identity_client_id" { value = module.backend_app.identity_client_id }
+
+# The API's public URL: the audience the platform's own workflows request for
+# their GitHub OIDC tokens (repository variable PLATFORM_OIDC_AUDIENCE).
+output "backend_url" { value = "https://${module.backend_app.fqdn}" }

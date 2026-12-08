@@ -40,3 +40,12 @@ SCAFFOLDS_REF = os.getenv("SCAFFOLDS_REF") or "v2.0.0"
 DATABRICKS_HOST = os.getenv("DATABRICKS_HOST", "")
 # Reusable workflows the products' CI callers point at.
 CI_WORKFLOWS_REPO = "data-mesh-platform-org/dmplt-gh-workflows"
+
+# The platform as an OIDC relying party for its own workflows (domain-identities.yml):
+# the audience they request (the API's public URL) and data-mesh-plt's numeric id
+# and name. Empty audience or id: the /internal endpoints answer 503.
+PLATFORM_OIDC_AUDIENCE = os.getenv("PLATFORM_OIDC_AUDIENCE", "")
+PLATFORM_REPOSITORY_ID = os.getenv("PLATFORM_REPOSITORY_ID", "")
+PLATFORM_REPOSITORY = (
+    os.getenv("PLATFORM_REPOSITORY") or "data-mesh-platform-org/data-mesh-plt"
+)
