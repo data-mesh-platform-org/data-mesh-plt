@@ -1,0 +1,140 @@
+import { useState } from 'react'
+import Badge from '../../components/ui/Badge'
+import Button from '../../components/ui/Button'
+import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
+import { expiresIn, inRenewalWindow } from './accessDates'
+import RequestAccessModal from './RequestAccessModal'
+import type { AccessRequest, DataProduct, InputPort, OutputPort, PortAccessState } from '../../types'
+
+interface Props {
+  product: DataProduct
+  port: OutputPort | InputPort
+  /** An input port shows its product's domain's access to the port that produces it. */
+  kind: 'output' | 'input'
+}
+
+interface Target {
+  productId: string
+  port: string
+  productName: string
+  producingDomain: string
+}
+
+type Opened = { presetDomainId?: string; renews?: AccessRequest }
+
+function Chip({ access, role }: { access: PortAccessState; role: string }) {
+  if (access === 'own_domain') return <Badge variant="green">Your domain</Badge>
+  if (access === 'approved') return <Badge variant="green">{`Approved · ${role}`}</Badge>
+  if (access === 'pending') return <Badge variant="yellow">Pending</Badge>
+  return <Badge>No access</Badge>
+}
+
+/** The port a request goes to: the output itself, or the producer's port of an input. */
+function targetOf(product: DataProduct, port: OutputPort | InputPort, kind: Props['kind']): Target | null {
+  if (kind === 'output') {
+    return { productId: product.id, port: port.name, productName: product.name, producingDomain: product.domain }
+  }
+  const target = (port as InputPort).access_target
+  if (!target) return null
+  const producer = (port as InputPort).produced_by?.find((p) => p.id === target.product_id)
+  return {
+    productId: target.product_id,
+    port: target.port_name,
+    productName: producer?.name ?? '',
+    producingDomain: producer?.domain ?? '',
+  }
+}
+
+/** Renew inside the renewal window, and Relinquish, for the caller's approved access. */
+function GranteeActions({
+  current,
+  busy,
+  onRenew,
+  onRelinquish,
+}: {
+  current: AccessRequest
+  busy: boolean
+  onRenew: () => void
+  onRelinquish: () => void
+}) {
+  return (
+    <>
+      {inRenewalWindow(current.expires_at) && (
+        <>
+          <span className="text-xs text-warn">{expiresIn(current.expires_at)}</span>
+          <Button size="sm" variant="secondary" onClick={onRenew}>
+            Renew
+          </Button>
+        </>
+      )}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={onRelinquish}>
+        Relinquish
+      </Button>
+    </>
+  )
+}
+
+/**
+ * Who reads a port, from the reader's side: an output port shows the caller's
+ * access (Request, Renew, Relinquish), an input port its domain's access to the
+ * port that produces it.
+ */
+export default function PortAccess({ product, port, kind }: Props) {
+  const mine = useAccessRequests('mine')
+  const decide = useDecideAccessRequest()
+  const [opened, setOpened] = useState<Opened | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const access = port.access ?? 'none'
+
+  if (access === 'not_requestable') {
+    return <p className="text-tx3">No contract: cannot be requested</p>
+  }
+
+  const output = kind === 'output'
+  const target = targetOf(product, port, kind)
+  const current = output
+    ? mine.data?.find((r) => r.product_id === product.id && r.port_name === port.name && r.status === 'approved')
+    : undefined
+
+  async function relinquish(request: AccessRequest) {
+    setError(null)
+    try {
+      await decide.mutateAsync({ id: request.id, action: 'revoke' })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Chip access={access} role={current?.role ?? 'read'} />
+      {current && (
+        <GranteeActions
+          current={current}
+          busy={decide.isPending}
+          onRenew={() => setOpened({ renews: current, presetDomainId: current.grantee_domain_id ?? undefined })}
+          onRelinquish={() => relinquish(current)}
+        />
+      )}
+      {access === 'none' && target && (
+        <Button size="sm" variant="secondary" onClick={() => setOpened(output ? {} : { presetDomainId: product.domain_id })}>
+          {output ? 'Request access' : `Request access for ${product.domain}`}
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="w-full text-xs text-bad">
+          {error}
+        </p>
+      )}
+      {target && (
+        <RequestAccessModal
+          open={opened !== null}
+          onClose={() => setOpened(null)}
+          {...target}
+          presetDomainId={opened?.presetDomainId}
+          renews={opened?.renews}
+        />
+      )}
+    </div>
+  )
+}

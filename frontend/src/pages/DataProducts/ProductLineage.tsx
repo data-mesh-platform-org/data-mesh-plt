@@ -188,10 +188,13 @@ export default function ProductLineage({
   product,
   onChange,
   saving = false,
+  access,
 }: {
   product: DataProduct
   onChange: (input: DataProductInput) => void
   saving?: boolean
+  /** Who reads each port, shown in its row. */
+  access?: (port: InputPort | OutputPort, kind: 'input' | 'output') => ReactNode
 }) {
   const [move, setMove] = useState<Move | null>(null)
 
@@ -223,6 +226,7 @@ export default function ProductLineage({
               ) : (
                 <External port={port} />
               )}
+              {port.contract_id && access?.(port, 'input')}
               {removablePort(product, 'input', index) && (
                 <RemoveAction port={port} saving={saving} onClick={() => onChange(removePort(product, 'input', index))} />
               )}
@@ -252,6 +256,7 @@ export default function ProductLineage({
               ) : (
                 <p className="text-tx3">No contract — not consumable</p>
               )}
+              {port.contract_id && access?.(port, 'output')}
               {removablePort(product, 'output', index) && (
                 <RemoveAction port={port} saving={saving} onClick={() => onChange(removePort(product, 'output', index))} />
               )}

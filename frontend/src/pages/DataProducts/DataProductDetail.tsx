@@ -23,6 +23,7 @@ import {
 import { relativeTime } from '../../lib/format'
 import { slugify } from '../../lib/products'
 import DataProductForm from './DataProductForm'
+import PortAccess from './PortAccess'
 import ProductLineage from './ProductLineage'
 import { productFacts } from './ProductFacts'
 import SaveWarnings from './SaveWarnings'
@@ -241,7 +242,12 @@ export default function DataProductDetail() {
         <div className="flex min-w-0 flex-[999_1_620px] animate-enter flex-col gap-3.5 [animation-delay:0.08s]">
           <About product={product} />
           <Panel title="Lineage" icon={<SchemaIcon size={15} />}>
-            <ProductLineage product={product} onChange={handleMove} saving={updateMutation.isPending} />
+            <ProductLineage
+              product={product}
+              onChange={handleMove}
+              saving={updateMutation.isPending}
+              access={(port, kind) => <PortAccess product={product} port={port} kind={kind} />}
+            />
             {lineageError && <p className="border-t border-line px-4 py-2.5 text-[13px] text-bad">{lineageError}</p>}
           </Panel>
         </div>

@@ -37,8 +37,17 @@ describe('slugify', () => {
 describe('toInput', () => {
   it('keeps what the API takes and drops what it computes', () => {
     const product = makeProduct({
-      input_ports: [makeInput({ id: 'i1', tags: ['raw'], contract: v11, produced_by: [{ id: 'p9', name: 'X', status: 'active' }] })],
-      output_ports: [makeOutput({ id: 'o1', contract: v11, consumed_by: [], sbom: [{ url: 'https://sbom' }] })],
+      input_ports: [
+        makeInput({
+          id: 'i1',
+          tags: ['raw'],
+          contract: v11,
+          produced_by: [{ id: 'p9', name: 'X', status: 'active' }],
+          access: 'pending',
+          access_target: { product_id: 'p9', port_name: 'orders' },
+        }),
+      ],
+      output_ports: [makeOutput({ id: 'o1', contract: v11, consumed_by: [], sbom: [{ url: 'https://sbom' }], access: 'approved' })],
       management_ports: [{ id: 'm1', name: 'metrics', content: 'observability', type: 'rest', url: null, deprecated: false }],
     })
     const input = toInput(product)

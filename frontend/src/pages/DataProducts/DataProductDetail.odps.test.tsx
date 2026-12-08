@@ -8,6 +8,10 @@ import type { DataProduct } from '../../types'
 
 // The repository panel has its own tests.
 vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+// Port access has its own tests; here it only says where it rendered.
+vi.mock('./PortAccess', () => ({
+  default: ({ kind, port }: { kind: string; port: { name: string } }) => <span>{`access:${kind}:${port.name}`}</span>,
+}))
 
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProduct: vi.fn(),

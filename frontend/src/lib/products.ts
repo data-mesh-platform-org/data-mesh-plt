@@ -36,7 +36,7 @@ function inputOf(port: InputPort): InputPort {
 
 function outputOf(port: OutputPort): OutputPort {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- computed by the API
-  const { id, contract, consumed_by, ...writable } = port
+  const { id, contract, consumed_by, access, ...writable } = port
   return writable
 }
 

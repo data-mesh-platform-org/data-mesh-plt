@@ -7,10 +7,14 @@ import {
   useUpdateDataProduct,
   useDeleteDataProduct,
 } from '../../hooks/useDataProducts'
-import { makeProduct } from '../../test/fixtures'
+import { makeInput, makeOutput, makeProduct } from '../../test/fixtures'
 
 // The repository panel has its own tests.
 vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+// Port access has its own tests; here it only says where it rendered.
+vi.mock('./PortAccess', () => ({
+  default: ({ kind, port }: { kind: string; port: { name: string } }) => <span>{`access:${kind}:${port.name}`}</span>,
+}))
 
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProduct: vi.fn(),
@@ -96,5 +100,27 @@ describe('DataProductDetail — GitHub button', () => {
     renderDetail()
 
     expect(screen.queryByRole('link', { name: /github/i })).not.toBeInTheDocument()
+  })
+})
+
+
+describe('DataProductDetail — access', () => {
+  beforeEach(() => {
+    const mutation = { mutateAsync: vi.fn(), isPending: false, isError: false, error: null }
+    vi.mocked(useUpdateDataProduct).mockReturnValue(mutation as never)
+    vi.mocked(useDeleteDataProduct).mockReturnValue(mutation as never)
+  })
+
+  it('shows the access of every input and output port', () => {
+    const product = {
+      ...baseProduct,
+      input_ports: [makeInput({ name: 'cad' })],
+      output_ports: [makeOutput({ name: 'exposicao' }), makeOutput({ id: 'o2', name: 'alerta' })],
+    }
+    vi.mocked(useDataProduct).mockReturnValue({ data: product, isLoading: false, error: null } as never)
+    renderDetail()
+    expect(screen.getByText('access:input:cad')).toBeInTheDocument()
+    expect(screen.getByText('access:output:exposicao')).toBeInTheDocument()
+    expect(screen.getByText('access:output:alerta')).toBeInTheDocument()
   })
 })
