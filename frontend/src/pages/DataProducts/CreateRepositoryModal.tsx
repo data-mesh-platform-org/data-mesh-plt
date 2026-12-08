@@ -121,6 +121,12 @@ export default function CreateRepositoryModal({ product, mode, open, onClose }: 
           </div>
         )}
 
+        {data && !data.identity_ready && (
+          <p className="rounded-md border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-warn">
+            Waiting for the domain's Databricks identity
+          </p>
+        )}
+
         {error && (
           <p role="alert" className="rounded-md border border-bad/30 bg-bad/10 px-2.5 py-1.5 text-bad">
             {error}
@@ -129,7 +135,7 @@ export default function CreateRepositoryModal({ product, mode, open, onClose }: 
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={create.isPending}>
+          <Button onClick={submit} disabled={create.isPending || !data?.identity_ready}>
             {create.isPending ? (apply ? 'Applying…' : 'Creating…') : apply ? 'Apply' : 'Create'}
           </Button>
         </div>

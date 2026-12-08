@@ -91,6 +91,18 @@ export function useDeleteDataProduct() {
 
 /** Creates the product's repository from the chosen scaffold, or applies it to a
  * repository without code. */
+/** Makes a repository scaffolded before domain identities deploy as its domain (admins). */
+export function useMoveToDomainIdentity() {
+  const qc = useQueryClient()
+  return useMutation<DataProduct, Error, string>({
+    mutationFn: (id) => post<DataProduct>(`/data-products/${id}/repository/domain-identity`, {}),
+    onSuccess: (product) => {
+      qc.invalidateQueries({ queryKey: KEYS.all })
+      qc.invalidateQueries({ queryKey: KEYS.one(product.id) })
+    },
+  })
+}
+
 export function useCreateRepository() {
   const qc = useQueryClient()
   return useMutation<DataProduct, Error, { id: string } & RepositoryRequest>({
