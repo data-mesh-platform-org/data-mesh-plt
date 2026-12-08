@@ -1,7 +1,9 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,6 +17,7 @@ from backend.interface.dependencies import (
     get_create_domain_use_case,
     get_data_contract_repository,
     get_delete_domain_use_case,
+    get_domain_repository,
     get_github_client,
     get_list_domains_use_case,
     get_remove_domain_member_use_case,
@@ -227,3 +230,130 @@ def test_list_domains_reports_pending_identity(admin_client):
     app.dependency_overrides[get_list_domains_use_case] = lambda: mock_uc
     data = admin_client.get("/api/v1/domains").json()
     assert data[0]["identity_status"] == "pending"
+
+
+# --- The identity workflow: dispatched on creation, retried by an admin ---
+
+PLATFORM_REPO = "data-mesh-platform-org/data-mesh-plt"
+
+
+def _github(error: Exception | None = None) -> MagicMock:
+    github = MagicMock()
+    github.dispatch_workflow = AsyncMock(side_effect=error)
+    return github
+
+
+def _create_use_case() -> MagicMock:
+    use_case = MagicMock()
+    use_case.execute = AsyncMock(return_value=_domain(name="Finance"))
+    use_case.repository.mark_identity_requested = AsyncMock()
+    return use_case
+
+
+def test_create_domain_dispatches_and_marks_requested(admin_client):
+    use_case, github = _create_use_case(), _github()
+    app.dependency_overrides[get_create_domain_use_case] = lambda: use_case
+    app.dependency_overrides[get_github_client] = lambda: github
+    resp = admin_client.post("/api/v1/domains", json={"name": "Finance"})
+    assert resp.status_code == 201
+    assert resp.json()["identity_status"] == "pending"
+    mark = use_case.repository.mark_identity_requested
+    mark.assert_awaited_once()
+    assert mark.await_args.args[0] == DOMAIN_ID
+    github.dispatch_workflow.assert_awaited_once_with(
+        PLATFORM_REPO, "domain-identities.yml"
+    )
+
+
+def test_create_domain_without_github_creates_it(admin_client):
+    use_case = _create_use_case()
+    app.dependency_overrides[get_create_domain_use_case] = lambda: use_case
+    resp = admin_client.post("/api/v1/domains", json={"name": "Finance"})
+    assert resp.status_code == 201
+    assert resp.json()["identity_status"] == "none"
+    use_case.repository.mark_identity_requested.assert_not_awaited()
+
+
+def test_create_domain_dispatch_failure_still_creates(admin_client, caplog):
+    request = httpx.Request("POST", "https://api.github.com/x")
+    error = httpx.HTTPStatusError(
+        "403", request=request, response=httpx.Response(403, request=request)
+    )
+    use_case, github = _create_use_case(), _github(error)
+    app.dependency_overrides[get_create_domain_use_case] = lambda: use_case
+    app.dependency_overrides[get_github_client] = lambda: github
+    with caplog.at_level(logging.WARNING):
+        resp = admin_client.post("/api/v1/domains", json={"name": "Finance"})
+    assert resp.status_code == 201
+    assert resp.json()["identity_status"] == "pending"
+    assert "identity workflow" in caplog.text
+
+
+def _consumer() -> User:
+    return User(
+        id=USER_ID,
+        name="Ana",
+        email=Email("ana@example.com"),
+        role=UserRole.DATA_OWNER,
+    )
+
+
+@pytest.fixture
+def domain_repo():
+    repo = AsyncMock()
+    repo.get_by_id.return_value = _domain()
+    app.dependency_overrides[get_domain_repository] = lambda: repo
+    return repo
+
+
+def test_retry_requires_admin(admin_client, domain_repo):
+    app.dependency_overrides[get_current_user] = lambda: _consumer()
+    app.dependency_overrides[get_github_client] = lambda: _github()
+    resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
+    assert resp.status_code == 403
+    domain_repo.mark_identity_requested.assert_not_awaited()
+
+
+def test_retry_dispatches(admin_client, domain_repo):
+    github = _github()
+    app.dependency_overrides[get_github_client] = lambda: github
+    resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
+    assert resp.status_code == 202
+    domain_repo.mark_identity_requested.assert_awaited_once()
+    github.dispatch_workflow.assert_awaited_once_with(
+        PLATFORM_REPO, "domain-identities.yml"
+    )
+
+
+def test_retry_without_github_503(admin_client, domain_repo):
+    resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == "GitHub is not configured"
+
+
+def test_retry_dispatch_failure_502(admin_client, domain_repo):
+    app.dependency_overrides[get_github_client] = lambda: _github(
+        RuntimeError("GitHub API 404: Not Found")
+    )
+    resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
+    assert resp.status_code == 502
+    assert resp.json()["detail"].startswith("Could not start the identity workflow:")
+
+
+def test_retry_unknown_domain_404(admin_client, domain_repo):
+    domain_repo.get_by_id.return_value = None
+    app.dependency_overrides[get_github_client] = lambda: _github()
+    resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Domain not found"
+
+
+def test_create_domain_mark_failure_reports_no_identity(admin_client):
+    use_case, github = _create_use_case(), _github()
+    use_case.repository.mark_identity_requested.side_effect = RuntimeError("db down")
+    app.dependency_overrides[get_create_domain_use_case] = lambda: use_case
+    app.dependency_overrides[get_github_client] = lambda: github
+    resp = admin_client.post("/api/v1/domains", json={"name": "Finance"})
+    assert resp.status_code == 201
+    assert resp.json()["identity_status"] == "none"
+    github.dispatch_workflow.assert_not_awaited()

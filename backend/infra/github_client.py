@@ -353,6 +353,19 @@ class GitHubClient:
             )
             return commit["sha"]
 
+    async def dispatch_workflow(
+        self, repo_full_name: str, workflow_file: str, ref: str = "main"
+    ) -> None:
+        """Start a workflow_dispatch run; raises httpx.HTTPStatusError on refusal."""
+        async with self._http(10.0) as client:
+            r = await client.post(
+                f"{_API}/repos/{repo_full_name}/actions/workflows/{workflow_file}"
+                "/dispatches",
+                headers=self._headers,
+                json={"ref": ref},
+            )
+            r.raise_for_status()
+
     async def archive_repo(self, repo_full_name: str) -> None:
         async with self._http(10.0) as client:
             r = await client.patch(

@@ -49,3 +49,7 @@ PLATFORM_REPOSITORY_ID = os.getenv("PLATFORM_REPOSITORY_ID", "")
 PLATFORM_REPOSITORY = (
     os.getenv("PLATFORM_REPOSITORY") or "data-mesh-platform-org/data-mesh-plt"
 )
+# The workflow that creates each domain's Databricks principal, dispatched when a
+# domain is created. The GitHub App needs Actions: write on that repository.
+IDENTITY_WORKFLOW_REPO = os.getenv("IDENTITY_WORKFLOW_REPO") or PLATFORM_REPOSITORY
+IDENTITY_WORKFLOW_FILE = os.getenv("IDENTITY_WORKFLOW_FILE") or "domain-identities.yml"

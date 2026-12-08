@@ -8,7 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from backend.domain.domain_identity import dev_client_id, identity_status
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
+from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.domain.value_objects.user_role import UserRole
+from backend.infra.config import IDENTITY_WORKFLOW_FILE, IDENTITY_WORKFLOW_REPO
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
@@ -16,6 +18,7 @@ from backend.interface.dependencies import (
     get_create_domain_use_case,
     get_data_contract_repository,
     get_delete_domain_use_case,
+    get_domain_repository,
     get_github_client,
     get_list_domains_use_case,
     get_remove_domain_member_use_case,
@@ -90,10 +93,22 @@ async def list_domains(
     return [_domain_to_response(d) for d in domains]
 
 
+async def _request_identity(
+    repo: IDomainRepository, github: GitHubClient, domain: Domain
+) -> None:
+    """Mark the request first, so a lost dispatch still turns into "failed"
+    after an hour, then start the workflow."""
+    now = datetime.now(UTC)
+    await repo.mark_identity_requested(domain.id, now)
+    domain.identity_requested_at = now
+    await github.dispatch_workflow(IDENTITY_WORKFLOW_REPO, IDENTITY_WORKFLOW_FILE)
+
+
 @router.post("/domains", response_model=DomainWithMembersResponse, status_code=201)
 async def create_domain(
     body: DomainCreateModel,
     use_case: CreateDomainUseCase = Depends(get_create_domain_use_case),
+    github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(_admin_only),
 ):
     domain = await use_case.execute(
@@ -101,7 +116,38 @@ async def create_domain(
         description=body.description,
         owner_id=body.owner_id,
     )
+    if github is not None:
+        # The domain exists either way; its identity state shows what happened.
+        try:
+            await _request_identity(use_case.repository, github, domain)
+        except Exception as exc:
+            logger.warning(
+                "Could not start the identity workflow for domain %s: %s",
+                domain.id,
+                exc,
+            )
     return _domain_to_response(domain)
+
+
+@router.post("/domains/{domain_id}/identity/retry", status_code=202)
+async def retry_domain_identity(
+    domain_id: uuid.UUID,
+    repo: IDomainRepository = Depends(get_domain_repository),
+    github: GitHubClient | None = Depends(get_github_client),
+    _: User = Depends(_admin_only),
+):
+    if github is None:
+        raise HTTPException(status_code=503, detail="GitHub is not configured")
+    domain = await repo.get_by_id(domain_id)
+    if domain is None:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    try:
+        await _request_identity(repo, github, domain)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Could not start the identity workflow: {exc}"
+        ) from exc
+    return {"status": "dispatched"}
 
 
 @router.put("/domains/{domain_id}", response_model=DomainWithMembersResponse)
