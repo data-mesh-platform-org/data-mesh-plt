@@ -51,3 +51,10 @@ resource "github_actions_variable" "platform_repository_id" {
   variable_name = "PLATFORM_REPOSITORY_ID"
   value         = tostring(data.github_repository.platform.repo_id)
 }
+
+# The Databricks account domain-identities.yml creates the domain principals in.
+resource "github_actions_variable" "databricks_account_id" {
+  repository    = var.platform_repository
+  variable_name = "DATABRICKS_ACCOUNT_ID"
+  value         = data.terraform_remote_state.data_plane.outputs.databricks_account_id
+}

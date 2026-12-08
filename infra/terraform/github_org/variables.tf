@@ -24,3 +24,9 @@ variable "scaffolds_ref" {
     error_message = "scaffolds_ref must be a full 40-character commit SHA."
   }
 }
+
+variable "identity_reviewer" {
+  type        = string
+  default     = "GuhBrando"
+  description = "GitHub login that approves changes to existing domain principals (environment domain-identities-review)."
+}

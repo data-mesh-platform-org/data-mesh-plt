@@ -254,6 +254,58 @@ Manual App permissions (no provider manages them): the App `dmplt` needs
 on the installation, and the installation must include `data-mesh-plt` so the
 platform can dispatch `domain-identities.yml`.
 
+## 6. Domain identities (`domain_identities`)
+
+One Databricks service principal per platform domain, `dmplt-<domain slug>-dev`,
+keyed by the domain's id. Each has one federation policy that accepts the Actions
+OIDC token of its domain's product repositories in the `dev` environment
+(`sub = repository_owner_id:359737315:repo_property_dmplt_domain:<domain id>:environment:dev`,
+§5), is a member of `dmplt-domain-principals-dev` and is assigned to the workspace.
+
+**How it runs.** `.github/workflows/domain-identities.yml`, never by hand in normal
+operation. The platform dispatches it when a domain is created (and on an admin's
+retry); a daily run and every push to `main` touching the stack reconcile. It:
+
+1. reads the domains from the platform (`GET /api/v1/internal/domains`) with a
+   GitHub OIDC token for the API's audience, which the platform accepts only from
+   this workflow on `main`;
+2. plans, and `plan_guard.py` classifies the plan: **blocked** when anything would
+   be deleted or replaced (the job fails), **review** when an existing principal,
+   policy or membership would change (a renamed domain renames its principal),
+   **auto** when it only creates, **noop** otherwise;
+3. applies an `auto` plan at once; a `review` plan waits in the environment
+   `domain-identities-review` for its reviewer (`github_org` variable
+   `identity_reviewer`), then is planned, guarded and applied again;
+4. reports every domain's client id to the platform
+   (`PUT /api/v1/internal/domains/{id}/identity`), so the domain shows "Identity
+   ready" and its repositories can be created.
+
+Both jobs sign in to Azure as `dmplt-admin` through federated credentials on the
+environments `domain-identities` and `domain-identities-review`
+(`modules/identities`); `dmplt-admin` needs Storage Blob Data Contributor on the
+state account (`platform/grant-ci-permissions.sh`, grant 2b). The domain list's
+token is stored in this stack's state by the `http` data source; it expires within
+minutes and opens only the domain list.
+
+**Why it never deletes.** A principal owns the schemas its products created. An
+empty or wrong domain list from the platform must not take them away, so the guard
+refuses any delete and the principals and policies carry `prevent_destroy`.
+
+**Removing a deleted domain's principal** (manual; until then every run fails on
+`prevent_destroy`, so do it soon after deleting the domain):
+
+1. Transfer the schemas the principal owns in `dev` to another owner, or drop them.
+2. `terraform state rm` its four resources (`databricks_service_principal.domain`,
+   `databricks_service_principal_federation_policy.domain`,
+   `databricks_group_member.domain`, `databricks_mws_permission_assignment.domain`,
+   each `["<domain id>"]`), from `domain_identities/` with `az login` as an account
+   admin.
+3. Delete the principal in the Databricks account console.
+
+**Apply order for a new environment:** `platform` (federated credentials, the
+`backend_url` output), `grant-ci-permissions.sh` (grant 2b), `data_plane` (the
+group), `github_org` (environments and variables), then run the workflow.
+
 ## Steady state
 
 After bootstrap + the one-time grant: `terraform apply` in `platform/`, then in

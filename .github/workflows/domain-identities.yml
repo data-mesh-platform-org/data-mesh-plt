@@ -1,0 +1,141 @@
+name: Domain identities
+
+# One Databricks service principal per platform domain (stack
+# infra/terraform/domain_identities), then each client id reported to the platform.
+# The platform dispatches it when a domain is created; the daily run reconciles.
+#
+# Plans that only create apply on their own. Plans that change an existing
+# principal wait for a reviewer (environment domain-identities-review). Plans that
+# delete or replace anything fail (plan_guard.py). Both jobs sign in to Azure as
+# dmplt-admin through a federated credential on their environment: no secret.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "infra/terraform/domain_identities/**"
+      - ".github/workflows/domain-identities.yml"
+
+permissions: {}
+
+concurrency:
+  group: domain-identities
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.9.5"
+  ARM_CLIENT_ID: ${{ vars.AZURE_IDENTITY_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  PLATFORM_API_URL: ${{ vars.PLATFORM_OIDC_AUDIENCE }}
+  TF_VAR_platform_api_url: ${{ vars.PLATFORM_OIDC_AUDIENCE }}
+  TF_VAR_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+  TF_VAR_databricks_account_id: ${{ vars.DATABRICKS_ACCOUNT_ID }}
+
+jobs:
+  plan:
+    name: Plan, guard, apply new domains
+    runs-on: ubuntu-latest
+    environment: domain-identities
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      verdict: ${{ steps.guard.outputs.verdict }}
+    defaults:
+      run:
+        working-directory: infra/terraform/domain_identities
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Platform token
+        run: |
+          token=$(bash platform_token.sh "$PLATFORM_API_URL")
+          echo "::add-mask::$token"
+          echo "TF_VAR_platform_token=$token" >> "$GITHUB_ENV"
+
+      - run: terraform init -input=false
+
+      - run: terraform plan -input=false -no-color -out tfplan
+
+      - run: terraform show -json tfplan > plan.json
+
+      - name: Guard
+        id: guard
+        run: python plan_guard.py plan.json
+
+      - name: Apply new domains
+        if: steps.guard.outputs.verdict == 'auto'
+        run: terraform apply -input=false -no-color tfplan
+
+      - name: Report to the platform
+        if: steps.guard.outputs.verdict == 'auto' || steps.guard.outputs.verdict == 'noop'
+        run: |
+          token=$(bash platform_token.sh "$PLATFORM_API_URL")
+          echo "::add-mask::$token"
+          PLATFORM_TOKEN="$token" bash report.sh
+
+  apply-reviewed:
+    name: Apply changes to existing principals
+    needs: plan
+    if: needs.plan.outputs.verdict == 'review'
+    runs-on: ubuntu-latest
+    environment: domain-identities-review
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: infra/terraform/domain_identities
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Platform token
+        run: |
+          token=$(bash platform_token.sh "$PLATFORM_API_URL")
+          echo "::add-mask::$token"
+          echo "TF_VAR_platform_token=$token" >> "$GITHUB_ENV"
+
+      - run: terraform init -input=false
+
+      # Planned again: the reviewed plan's token has expired. The guard still
+      # refuses any delete or replace.
+      - run: terraform plan -input=false -no-color -out tfplan
+
+      - run: terraform show -json tfplan > plan.json
+
+      - name: Guard
+        run: python plan_guard.py plan.json
+
+      - run: terraform apply -input=false -no-color tfplan
+
+      - name: Report to the platform
+        run: |
+          token=$(bash platform_token.sh "$PLATFORM_API_URL")
+          echo "::add-mask::$token"
+          PLATFORM_TOKEN="$token" bash report.sh

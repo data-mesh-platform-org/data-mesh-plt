@@ -8,3 +8,8 @@ output "domain_principals_group_id" {
   description = "Account id of dmplt-domain-principals-dev; the domain_identities stack adds each domain principal to it."
   value       = databricks_group.domain_principals_dev.id
 }
+output "databricks_account_id" {
+  description = "Account id the domain_identities workflow targets; the github_org stack publishes it as DATABRICKS_ACCOUNT_ID."
+  value       = var.databricks_account_id
+  sensitive   = true
+}
