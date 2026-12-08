@@ -1101,3 +1101,49 @@ def test_stakeholders_of_an_unknown_contract_is_404(admin_client, method):
     else:
         resp = admin_client.get(STAKEHOLDERS_PATH)
     assert resp.status_code == 404
+
+
+# ── Deleting a user ends their access first ────────────────────────────────
+
+
+def _hooked_user_delete(spies, member_of=()):
+    db = AsyncMock()
+    db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in member_of]
+    app.dependency_overrides[get_db_connection] = lambda: db
+    domains = AsyncMock()
+    domains.remove_member.side_effect = spies.record("leave")
+    app.dependency_overrides[get_domain_repository] = lambda: domains
+    use_case = AsyncMock()
+    use_case.execute.side_effect = spies.record("delete", True)
+    app.dependency_overrides[get_delete_user_use_case] = lambda: use_case
+
+
+def test_deleting_a_user_revokes_and_reconciles_before_the_delete(admin_client):
+    from backend.domain.entities.data_product import DataProduct, OutputPort
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    owned, elsewhere = uuid.uuid4(), uuid.uuid4()
+    product = DataProduct(
+        id=owned, name="P", domain_id=DOMAIN_ID, output_ports=[OutputPort("o")]
+    )
+    spies = AccessSpies(products=[product], pairs=[(elsewhere, "exposicao")]).install()
+    _hooked_user_delete(spies, member_of=[DOMAIN_ID])
+    assert admin_client.delete(f"/api/v1/users/{USER_ID}").status_code == 204
+    assert spies.names() == ["leave", "revoke", "reconcile", "reconcile", "delete"]
+    assert spies.calls[1][1] == {"user_id": USER_ID, "reason": "User removed"}
+    assert {spies.calls[2][1], spies.calls[3][1]} == {
+        Scope(elsewhere, "exposicao"),
+        Scope(owned),
+    }
+
+
+def test_a_failed_reconcile_does_not_block_deleting_a_user(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies(
+        pairs=[(uuid.uuid4(), "p")], reconcile_error=RuntimeError("down")
+    ).install()
+    _hooked_user_delete(spies)
+    assert admin_client.delete(f"/api/v1/users/{USER_ID}").status_code == 204
+    assert spies.names() == ["revoke", "reconcile", "delete"]

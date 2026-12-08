@@ -109,6 +109,11 @@ def admin_client():
     app.dependency_overrides[get_current_user] = lambda: _admin()
     app.dependency_overrides[get_db_connection] = lambda: AsyncMock()
     app.dependency_overrides[get_github_client] = lambda: None
+    # An update reads the product first, to revoke the access of the ports it
+    # loses; tests that care override it.
+    previous = AsyncMock()
+    previous.execute.return_value = None
+    app.dependency_overrides[get_get_data_product_use_case] = lambda: previous
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -802,3 +807,93 @@ def test_an_input_port_read_from_its_own_domain(clear_overrides):
     _use(get_get_data_product_use_case).execute.return_value = product
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
     assert body["input_ports"][0]["access"] == "own_domain"
+
+
+# ── Access follows the product's ports ─────────────────────────────────────
+
+
+def _update_with(spies, before, after):
+    _use(get_get_data_product_use_case).execute.return_value = before
+    update = _use(get_update_data_product_use_case)
+    update.execute.side_effect = spies.record("save", SavedProduct(after, []))
+
+
+def _ports(*ports):
+    return _product(output_ports=list(ports))
+
+
+def _put(client):
+    return client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+
+
+@pytest.mark.parametrize(
+    "after_ports",
+    [
+        [OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)],
+        [
+            OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+            OutputPort("old", None, None, id=uuid.uuid4()),
+        ],
+        [
+            OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+            OutputPort("old", uuid.uuid4(), "1.0.0", id=uuid.uuid4()),
+        ],
+    ],
+    ids=["removed", "contract-dropped", "contract-changed"],
+)
+def test_a_port_that_lost_its_basis_is_revoked_after_the_save(
+    admin_client, after_ports
+):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    before = _ports(
+        OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+        OutputPort("old", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+    )
+    _update_with(spies, before, _ports(*after_ports))
+    assert _put(admin_client).status_code == 200
+    assert spies.names() == ["save", "revoke", "reconcile"]
+    assert spies.calls[1][1] == {
+        "product_port": (PRODUCT_ID, "old"),
+        "reason": "Port removed or its contract changed",
+    }
+    assert spies.calls[2][1] == Scope(PRODUCT_ID)
+
+
+def test_a_new_contract_version_reconciles_without_revoking(admin_client):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    _update_with(
+        spies,
+        _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)),
+        _ports(OutputPort("orders", CONTRACT_ID, "2.0.0", id=PORT_ID)),
+    )
+    assert _put(admin_client).status_code == 200
+    assert spies.names() == ["save", "reconcile"]
+    assert spies.calls[1][1] == Scope(PRODUCT_ID)
+
+
+def test_an_update_that_keeps_the_ports_reconciles_nothing(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    same = _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID))
+    _update_with(spies, same, same)
+    assert _put(admin_client).status_code == 200
+    assert spies.names() == ["save"]
+
+
+def test_a_failed_reconcile_does_not_block_the_update(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies(reconcile_error=RuntimeError("down")).install()
+    _update_with(
+        spies,
+        _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)),
+        _ports(OutputPort("orders", CONTRACT_ID, "2.0.0", id=PORT_ID)),
+    )
+    assert _put(admin_client).status_code == 200

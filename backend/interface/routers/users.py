@@ -8,12 +8,17 @@ from backend.domain.entities.user import User
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.postgres import get_db_connection
 from backend.infra.repositories.user_repository import PostgresUserRepository
+from backend.interface.access_hooks import end_access_of_user
 from backend.interface.dependencies import (
+    get_access_request_repository,
     get_assign_role_use_case,
     get_create_user_use_case,
+    get_data_product_repository,
     get_delete_user_use_case,
+    get_domain_repository,
     get_get_user_use_case,
     get_list_users_use_case,
+    get_reconcile_access,
     get_update_user_use_case,
     get_user_repository,
 )
@@ -26,6 +31,7 @@ from backend.interface.schemas.user import (
     UserUpdateModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.user.assign_role import AssignRoleUseCase
 from backend.use_cases.user.create import CreateUserUseCase
 from backend.use_cases.user.delete import DeleteUserUseCase
@@ -100,7 +106,15 @@ async def delete_user(
     user_id: uuid.UUID,
     use_case: DeleteUserUseCase = Depends(get_delete_user_use_case),
     _: User = Depends(require_roles(UserRole.PLATFORM_ADMIN)),
+    db=Depends(get_db_connection),
+    domains=Depends(get_domain_repository),
+    requests=Depends(get_access_request_repository),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
+    # Unity Catalog loses the person's grants while the platform still knows
+    # their principal.
+    await end_access_of_user(user_id, db, domains, products, requests, reconcile)
     deleted = await use_case.execute(user_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="User not found")

@@ -28,6 +28,7 @@ from backend.domain.interfaces.data_product_repository import IDataProductReposi
 from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
+from backend.interface.access_hooks import after_product_update
 from backend.interface.dependencies import (
     get_access_request_repository,
     get_create_data_product_use_case,
@@ -39,6 +40,7 @@ from backend.interface.dependencies import (
     get_github_client,
     get_list_contract_ports_use_case,
     get_list_data_products_use_case,
+    get_reconcile_access,
     get_update_data_product_use_case,
 )
 from backend.interface.permissions import member_domain_ids
@@ -56,6 +58,7 @@ from backend.interface.schemas.data_product import (
     PortUsageResponseModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.data_product.contract_ports import ListContractPortsUseCase
 from backend.use_cases.data_product.delete import DeleteDataProductUseCase
 from backend.use_cases.data_product.get import GetDataProductUseCase
@@ -333,11 +336,17 @@ async def update_data_product(
     contracts: IDataContractRepository = Depends(get_data_contract_repository),
     domains: IDomainRepository = Depends(get_domain_repository),
     github: GitHubClient | None = Depends(get_github_client),
+    get_use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
+    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
     _: User = Depends(get_current_user),
 ):
+    before = await get_use_case.execute(product_id)
     saved = await _saving(use_case.execute(product_id, **_fields(body)))
     if saved is None:
         raise HTTPException(status_code=404, detail="Data product not found")
+    if before is not None:
+        await after_product_update(before, saved.product, requests, reconcile)
     await refresh_platform_files(github, contracts, domains, saved.product)
     return _to_response(saved.product, saved.warnings)
 
