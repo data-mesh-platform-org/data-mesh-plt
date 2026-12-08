@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { DomainIcon } from '../../components/icons'
-import { useAllDomains } from '../../hooks/useDomains'
+import { useAllDomains, useRetryDomainIdentity } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
 import { getDomainAccess } from '../../lib/domains'
 import type { DomainAccess } from '../../types'
@@ -20,6 +20,7 @@ const FILTER_LABELS: Record<FilterTab, string> = {
 export default function DomainsList() {
   const { user } = useAuth()
   const { data: domains = [], isLoading, error, refetch } = useAllDomains()
+  const retryIdentity = useRetryDomainIdentity()
   const [filter, setFilter] = useState<FilterTab>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -162,6 +163,8 @@ export default function DomainsList() {
                   onClick={() =>
                     setSelectedId((prev) => (prev === domain.id ? null : domain.id))
                   }
+                  onRetryIdentity={() => retryIdentity.mutate(domain.id)}
+                  retrying={retryIdentity.isPending && retryIdentity.variables === domain.id}
                 />
               ))}
             </div>

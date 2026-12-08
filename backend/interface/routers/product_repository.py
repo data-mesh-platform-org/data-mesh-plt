@@ -4,27 +4,34 @@
 template from the product and its contracts and pushes it as one commit, to a
 new repository or to a platform repository that holds no code yet. Unlike the
 automatic GitHub paths (contract push, archive, platform-file refresh), this is
-an explicit action: its failures reach the user. See
-docs/superpowers/specs/2026-12-05-product-scaffolds-design.md.
+an explicit action: its failures reach the user.
 """
 
+import dataclasses
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend.domain.domain_identity import dev_client_id, identity_status
 from backend.domain.entities.data_product import (
     DataProduct,
     DataProductRuleError,
     Implementation,
 )
+from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
 from backend.domain.interfaces.data_product_repository import IDataProductRepository
+from backend.domain.interfaces.domain_repository import IDomainRepository
+from backend.domain.value_objects.user_role import UserRole
+from backend.infra.databricks_client import DatabricksClient, DatabricksNotFound
 from backend.infra.github_client import (
     GitHubClient,
+    MissingRepositoryPermission,
     MissingWorkflowsPermission,
     RepoNameUnavailable,
     RepositoryArchived,
@@ -33,11 +40,14 @@ from backend.infra.scaffold_renderer import ScaffoldError, ScaffoldRenderer
 from backend.interface.dependencies import (
     get_data_contract_repository,
     get_data_product_repository,
+    get_databricks_client,
+    get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_scaffold_renderer,
     get_scaffold_settings,
 )
+from backend.interface.permissions import require_roles
 from backend.interface.schemas.data_product import (
     DataProductResponseModel,
     RepositoryPreviewModel,
@@ -45,6 +55,7 @@ from backend.interface.schemas.data_product import (
 )
 from backend.interface.security import get_current_user
 from backend.use_cases.data_product.get import GetDataProductUseCase
+from backend.use_cases.data_product.locations import output_tables
 from backend.use_cases.data_product.scaffold import (
     ScaffoldPlan,
     ScaffoldSettings,
@@ -66,6 +77,10 @@ _HAS_CODE = (
     "This repository already has code; the scaffold can only be applied by hand."
 )
 _WORKFLOWS = "The GitHub App needs the Workflows permission to write .github/workflows"
+_WAITING = "Waiting for the domain's Databricks identity"
+# The custom property GitHub puts in the repository's OIDC subject: the domain
+# principal's federation policy accepts only tokens that carry its domain's id.
+DOMAIN_PROPERTY = "dmplt_domain"
 
 
 def repo_full_name(repo_url: str) -> str:
@@ -119,6 +134,17 @@ async def _found(product_id: uuid.UUID, use_case: GetDataProductUseCase) -> Data
     return product
 
 
+def _identity_ready(domain: Domain | None) -> bool:
+    return domain is not None and (
+        identity_status(
+            domain.databricks_identity,
+            domain.identity_requested_at,
+            datetime.now(UTC),
+        )
+        == "ready"
+    )
+
+
 def _existing_name(product: DataProduct) -> str | None:
     return repo_full_name(product.repo_url).split("/")[1] if product.repo_url else None
 
@@ -131,12 +157,15 @@ async def preview_repository(
     product_id: uuid.UUID,
     use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
     contracts: IDataContractRepository = Depends(get_data_contract_repository),
+    domains: IDomainRepository = Depends(get_domain_repository),
     settings: ScaffoldSettings = Depends(get_scaffold_settings),
     _: User = Depends(get_current_user),
 ):
-    """What Create repository will make of this product: name, tier, ports and
-    the outputs whose contract declares no Databricks server for dev."""
+    """What Create repository will make of this product: name, tier, ports, the
+    outputs whose contract declares no Databricks server for dev, and whether
+    the domain's principal is ready."""
     product = await _found(product_id, use_case)
+    domain = await domains.get_by_id(product.domain_id)
     snapshots, tiers = await load_contract_state(product, contracts)
     # The language does not change names, tier or locations.
     plan = build_scaffold_plan(
@@ -153,6 +182,7 @@ async def preview_repository(
         outputs=len(product.output_ports),
         inputs=len(product.input_ports),
         conventions=[{"port": p, "location": loc} for p, loc in plan.conventions],
+        identity_ready=_identity_ready(domain),
     )
 
 
@@ -169,7 +199,7 @@ def _implementation(
             status_code=409, detail="This product already has a scaffolded repository"
         )
     try:
-        return Implementation(body.language, body.engine, body.template, ref)
+        return Implementation(body.language, body.engine, body.template, ref, "domain")
     except DataProductRuleError as e:
         raise HTTPException(
             status_code=422, detail=[{"msg": m} for m in e.messages]
@@ -189,6 +219,8 @@ async def _github(call, *args: Any, **kwargs: Any) -> Any:
         return await call(*args, **kwargs)
     except MissingWorkflowsPermission:
         raise HTTPException(status_code=502, detail=_WORKFLOWS) from None
+    except MissingRepositoryPermission as e:
+        raise HTTPException(status_code=502, detail=str(e)) from None
     except RepositoryArchived as e:
         raise HTTPException(
             status_code=409,
@@ -214,17 +246,22 @@ async def create_repository(
     use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
     products: IDataProductRepository = Depends(get_data_product_repository),
     contracts: IDataContractRepository = Depends(get_data_contract_repository),
+    domains: IDomainRepository = Depends(get_domain_repository),
     github: GitHubClient | None = Depends(get_github_client),
     renderer: ScaffoldRenderer | None = Depends(get_scaffold_renderer),
     settings: ScaffoldSettings = Depends(get_scaffold_settings),
     _: User = Depends(get_current_user),
 ):
     """Render the chosen scaffold and push it as one commit. Rendering comes
-    first, so a scaffold failure creates nothing on GitHub."""
+    first, so a scaffold failure creates nothing on GitHub. The repository
+    deploys as its domain's principal, so the domain's must be ready."""
     product = await _found(product_id, use_case)
     if github is None or renderer is None:
         raise HTTPException(status_code=503, detail="The GitHub integration is off")
     implementation = _implementation(product, body, renderer.ref)
+    domain = await domains.get_by_id(product.domain_id)
+    if not _identity_ready(domain):
+        raise HTTPException(status_code=409, detail=_WAITING)
     snapshots, tiers = await load_contract_state(product, contracts)
 
     def plan_for(name: str | None) -> ScaffoldPlan:
@@ -252,8 +289,15 @@ async def create_repository(
             plan = plan_for(full_name.split("/")[1])
             files = await _render(renderer, plan)
 
+    # Before the first commit, so the first CI run already deploys as the domain.
+    await _github(
+        github.set_custom_property, full_name, DOMAIN_PROPERTY, str(product.domain_id)
+    )
+    await _github(github.opt_in_oidc_template, full_name)
+
     product.implementation = implementation
-    files = {**files, **platform_files(product, plan.tier)}
+    client_id = dev_client_id(domain.databricks_identity)
+    files = {**files, **platform_files(product, plan.tier, client_id)}
     await _github(
         github.commit_files,
         full_name,
@@ -266,9 +310,21 @@ async def create_repository(
     return DataProductResponseModel.model_validate(saved)
 
 
+async def domain_client_id(
+    product: DataProduct, domains: IDomainRepository
+) -> str | None:
+    """The client id a scaffolded repository deploys as, when it deploys as its
+    domain; None for repositories still on the organization-wide principal."""
+    if product.implementation is None or product.implementation.identity != "domain":
+        return None
+    domain = await domains.get_by_id(product.domain_id)
+    return dev_client_id(domain.databricks_identity) if domain else None
+
+
 async def refresh_platform_files(
     github: GitHubClient | None,
     contracts: IDataContractRepository,
+    domains: IDomainRepository,
     product: DataProduct,
 ) -> None:
     """Rewrite odps.yaml and .dmplt/platform.yaml in a scaffolded product's
@@ -279,9 +335,10 @@ async def refresh_platform_files(
     try:
         output_ids = [p.contract_id for p in product.output_ports if p.contract_id]
         tiers = {c.id: c.tier for c in await contracts.list_by_ids(output_ids)}
+        client_id = await domain_client_id(product, domains)
         await github.commit_files(
             repo_full_name(product.repo_url),
-            platform_files(product, product_tier(product, tiers)),
+            platform_files(product, product_tier(product, tiers), client_id),
             f"chore: refresh platform files from product {product.id}",
             replace=False,
         )
@@ -289,3 +346,155 @@ async def refresh_platform_files(
         logger.warning(
             "Platform file refresh failed for product %s", product.id, exc_info=True
         )
+
+
+# --- Move a repository from the organization-wide principal to its domain's ---
+
+_UC = "/api/2.1/unity-catalog"
+
+
+class _StepFailed(Exception):
+    pass
+
+
+class _Steps:
+    """Runs the move's steps in order; a failure names the step and what was
+    already done, so the admin knows where to pick up (every step repeats
+    safely)."""
+
+    def __init__(self) -> None:
+        self.done: list[str] = []
+
+    async def run(
+        self, failure: str, done: str, call, *args: Any, **kwargs: Any
+    ) -> Any:
+        try:
+            result = await call(*args, **kwargs)
+        except Exception as e:
+            already = ", ".join(self.done) or "nothing"
+            raise _StepFailed(f"Could not {failure}: {e}. Already done: {already}.")
+        self.done.append(done)
+        return result
+
+
+def _dev_schemas(product: DataProduct, snapshots) -> list[tuple[str, str]]:
+    """(catalog, schema) of each distinct dev location of the product's outputs."""
+    tables = output_tables(product, snapshots, _existing_name(product))
+    found = [
+        tuple(t.locations["dev"].split(".")[:2])
+        for port in tables.values()
+        for t in port
+        if t.locations["dev"]
+    ]
+    return list(dict.fromkeys(found))
+
+
+async def _transfer_schema(
+    databricks: DatabricksClient, catalog: str, schema: str, owner: str
+) -> list[str]:
+    """Give the schema and its tables to `owner`; the full names of the tables.
+    A schema the product never deployed does not exist: nothing to transfer."""
+    try:
+        await databricks.patch(f"{_UC}/schemas/{catalog}.{schema}", {"owner": owner})
+    except DatabricksNotFound:
+        return []
+    names, token = [], None
+    while True:
+        params = {"catalog_name": catalog, "schema_name": schema}
+        if token:
+            params["page_token"] = token
+        page = await databricks.get(f"{_UC}/tables", params)
+        names += [t["full_name"] for t in page.get("tables") or []]
+        token = page.get("next_page_token")
+        if not token:
+            return names
+
+
+@router.post(
+    "/data-products/{product_id}/repository/domain-identity",
+    response_model=DataProductResponseModel,
+)
+async def move_to_domain_identity(
+    product_id: uuid.UUID,
+    use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
+    products: IDataProductRepository = Depends(get_data_product_repository),
+    contracts: IDataContractRepository = Depends(get_data_contract_repository),
+    domains: IDomainRepository = Depends(get_domain_repository),
+    github: GitHubClient | None = Depends(get_github_client),
+    databricks: DatabricksClient | None = Depends(get_databricks_client),
+    _: User = Depends(require_roles(UserRole.PLATFORM_ADMIN)),
+):
+    """Make a repository scaffolded before domain identities deploy as its
+    domain's principal: the domain in its OIDC subject, its dev schemas and
+    tables owned by the domain principal (the next deploy overwrites them), and
+    the client id in platform.yaml."""
+    product = await _found(product_id, use_case)
+    implementation = product.implementation
+    if implementation is None or not product.repo_url:
+        raise HTTPException(
+            status_code=409, detail="This product has no scaffolded repository"
+        )
+    if implementation.identity == "domain":
+        raise HTTPException(
+            status_code=409, detail="This repository already deploys as its domain"
+        )
+    domain = await domains.get_by_id(product.domain_id)
+    if not _identity_ready(domain):
+        raise HTTPException(status_code=409, detail=_WAITING)
+    if github is None or databricks is None:
+        raise HTTPException(
+            status_code=503, detail="The GitHub or Databricks integration is off"
+        )
+    client_id = dev_client_id(domain.databricks_identity)
+    full_name = repo_full_name(product.repo_url)
+    snapshots, tiers = await load_contract_state(product, contracts)
+    steps = _Steps()
+    try:
+        await steps.run(
+            "set the repository's domain",
+            "set the repository's domain",
+            github.set_custom_property,
+            full_name,
+            DOMAIN_PROPERTY,
+            str(product.domain_id),
+        )
+        await steps.run(
+            "opt in to the domain's OIDC subject",
+            "opted in to the domain's OIDC subject",
+            github.opt_in_oidc_template,
+            full_name,
+        )
+        for catalog, schema in _dev_schemas(product, snapshots):
+            tables = await steps.run(
+                f"transfer ownership of {catalog}.{schema}",
+                f"transferred {catalog}.{schema}",
+                _transfer_schema,
+                databricks,
+                catalog,
+                schema,
+                client_id,
+            )
+            for table in tables:
+                await steps.run(
+                    f"transfer ownership of {table}",
+                    f"transferred {table}",
+                    databricks.patch,
+                    f"{_UC}/tables/{table}",
+                    {"owner": client_id},
+                )
+        moved = dataclasses.replace(implementation, identity="domain")
+        product.implementation = moved
+        await steps.run(
+            "refresh the platform files",
+            "refreshed the platform files",
+            github.commit_files,
+            full_name,
+            platform_files(product, product_tier(product, tiers), client_id),
+            f"chore: deploy {full_name.split('/')[1]} as its domain's principal",
+            replace=False,
+        )
+    except _StepFailed as e:
+        logger.warning("Move to domain identity of %s: %s", product.id, e)
+        raise HTTPException(status_code=502, detail=str(e)) from None
+    await products.set_implementation(product.id, moved)
+    return DataProductResponseModel.model_validate(await _found(product_id, use_case))

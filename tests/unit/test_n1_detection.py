@@ -31,7 +31,7 @@ async def test_n1_guard_catches_repeated_calls(n1_guard):
         guard.assert_max_calls("get", max_calls=1)
 
 
-# ── ODPS plan 1: a write or read costs the same whatever the number of ports ──
+# ── ODPS ports: a write or read costs the same whatever the number of ports ──
 
 import uuid  # noqa: E402
 from unittest.mock import MagicMock  # noqa: E402

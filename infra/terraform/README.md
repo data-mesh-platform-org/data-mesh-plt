@@ -187,8 +187,11 @@ its members in `data_plane/terraform.tfvars` (not committed):
 reader_user_names = ["you@example.com"]
 ```
 
-Not `account users`: that built-in group also holds every service principal, so the
-product deploy identity (below) would read `pre` and `pro`.
+Not `account users` for read: that built-in group also holds every service
+principal, so the product principals (below) would read `pre` and `pro`.
+`account users` gets `USE_CATALOG` only, on every catalog. That privilege reads
+nothing: it lets a principal see the catalog, so the platform grants only
+`USE_SCHEMA` and `SELECT` when it applies an access request.
 
 ## 5. Product deploy identity (GitHub OIDC)
 
@@ -204,7 +207,7 @@ Product repositories deploy their Databricks Asset Bundles to the `dev` catalog 
   the schemas products create there.
 - It may create clusters only through the policy `dmplt-product-jobs` (job clusters,
   allowed runtimes and node types, at most 2 workers), which the Scala template's job
-  cluster looks up by name.
+  cluster looks up by name. The policy lives in `data_plane/compute.tf`.
 - `github_org`'s `scaffolds_ref` must be a commit SHA of `dmplt-tech-scaffolds`: the
   templates run inside the backend, and a tag can be moved.
 
@@ -213,6 +216,99 @@ then `github_org` (publishes that id as the organization variable
 `DATABRICKS_DEV_CLIENT_ID`). Rollback: `terraform destroy -target` the
 `module.deploy_identity_dev` resources and drop the `dev` entry of
 `deploy_principals`; products' deploys then fail with a message naming the variable.
+
+**Domain principals** (spec
+`docs/superpowers/specs/2026-12-07-domain-identities-and-data-access-design.md`)
+replace `dmplt-deploy-dev`, one per domain. They take every right from the group
+`dmplt-domain-principals-dev`, created here:
+
+- the workspace (`USER`);
+- `CAN_USE` on `dmplt-product-jobs`;
+- `USE_CATALOG` and `CREATE_SCHEMA` on `dev`.
+
+The stack `domain_identities` (§6) only adds each principal to the group and assigns
+it to the workspace (a group assignment is not enough for the OIDC token exchange).
+The catalog grants and the policy permissions are authoritative resources of this
+stack, so no other stack writes them.
+
+**The backend principal.** `dmplt-backend` is the Container App's managed identity
+(`platform` output `backend_identity_client_id`) as a Databricks principal, a
+workspace user with `USE_CATALOG`, `USE_SCHEMA` and `MANAGE` on every catalog. It
+grants and revokes approved access through the Unity Catalog REST API and transfers
+schema ownership when a product moves to its domain identity. It holds no account
+right.
+
+**The domain in the OIDC token** (`github_org/oidc.tf`). The organization custom
+property `dmplt_domain` (the domain's id, editable by organization actors only) is
+added to Actions OIDC tokens as `repo_property_dmplt_domain`, and the organization
+subject template is `["repository_owner_id", "repo_property_dmplt_domain",
+"environment"]`. Only repositories that opt in use it: the platform sets the property
+and opts in each repository it creates, so their `dev` tokens carry
+`sub = repository_owner_id:359737315:repo_property_dmplt_domain:<domain id>:environment:dev`.
+The claim setting has no Terraform resource: `terraform_data.dmplt_domain_claim`
+calls the REST endpoint with `gh`, so apply with `GITHUB_TOKEN="$(gh auth token)"`
+and `gh` on `PATH`, from a token with `admin:org`.
+
+Manual App permissions (no provider manages them): the App `dmplt` needs
+**Custom properties: write** (to set `dmplt_domain`) and **Actions: write** (to opt a
+repository in to the template, and to dispatch `domain-identities.yml`), accepted on
+the installation, and the installation must include `data-mesh-plt`. The property is
+editable by organization actors only, so the App may need the organization-level
+Custom properties permission rather than the repository-level one: if Create
+repository answers "The GitHub App needs the Custom properties permission", grant the
+organization one.
+
+## 6. Domain identities (`domain_identities`)
+
+One Databricks service principal per platform domain, `dmplt-<domain slug>-dev`,
+keyed by the domain's id. Each has one federation policy that accepts the Actions
+OIDC token of its domain's product repositories in the `dev` environment
+(`sub = repository_owner_id:359737315:repo_property_dmplt_domain:<domain id>:environment:dev`,
+§5), is a member of `dmplt-domain-principals-dev` and is assigned to the workspace.
+
+**How it runs.** `.github/workflows/domain-identities.yml`, never by hand in normal
+operation. The platform dispatches it when a domain is created (and on an admin's
+retry); a daily run and every push to `main` touching the stack reconcile. It:
+
+1. reads the domains from the platform (`GET /api/v1/internal/domains`) with a
+   GitHub OIDC token for the API's audience, which the platform accepts only from
+   this workflow on `main`;
+2. plans, and `plan_guard.py` classifies the plan: **blocked** when anything would
+   be deleted or replaced (the job fails), **review** when an existing principal,
+   policy or membership would change (a renamed domain renames its principal),
+   **auto** when it only creates, **noop** otherwise;
+3. applies an `auto` plan at once; a `review` plan waits in the environment
+   `domain-identities-review` for its reviewer (`github_org` variable
+   `identity_reviewer`), then is planned, guarded and applied again;
+4. reports every domain's client id to the platform
+   (`PUT /api/v1/internal/domains/{id}/identity`), so the domain shows "Identity
+   ready" and its repositories can be created.
+
+Both jobs sign in to Azure as `dmplt-admin` through federated credentials on the
+environments `domain-identities` and `domain-identities-review`
+(`modules/identities`); `dmplt-admin` needs Storage Blob Data Contributor on the
+state account (`platform/grant-ci-permissions.sh`, grant 2b). The domain list's
+token is stored in this stack's state by the `http` data source; it expires within
+minutes and opens only the domain list.
+
+**Why it never deletes.** A principal owns the schemas its products created. An
+empty or wrong domain list from the platform must not take them away, so the guard
+refuses any delete and the principals and policies carry `prevent_destroy`.
+
+**Removing a deleted domain's principal** (manual; until then every run fails on
+`prevent_destroy`, so do it soon after deleting the domain):
+
+1. Transfer the schemas the principal owns in `dev` to another owner, or drop them.
+2. `terraform state rm` its four resources (`databricks_service_principal.domain`,
+   `databricks_service_principal_federation_policy.domain`,
+   `databricks_group_member.domain`, `databricks_mws_permission_assignment.domain`,
+   each `["<domain id>"]`), from `domain_identities/` with `az login` as an account
+   admin.
+3. Delete the principal in the Databricks account console.
+
+**Apply order for a new environment:** `platform` (federated credentials, the
+`backend_url` output), `grant-ci-permissions.sh` (grant 2b), `data_plane` (the
+group), `github_org` (environments and variables), then run the workflow.
 
 ## Steady state
 
@@ -223,7 +319,8 @@ After bootstrap + the one-time grant: `terraform apply` in `platform/`, then in
 
 - platform: `admin_client_id`, `devops_client_id`, `workspace_url`,
   `admin_client_secret` (sensitive), plus the wiring outputs the data_plane reads.
-- data_plane: `catalog_names`, `metastore_id`.
+- data_plane: `catalog_names`, `metastore_id`, `deploy_dev_client_id`,
+  `domain_principals_group_id`.
 
 Retrieve sensitive outputs: `terraform output -raw admin_client_secret` (in
 `platform/`).

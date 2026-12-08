@@ -12,13 +12,17 @@ const PREVIEW = {
   outputs: 2,
   inputs: 1,
   conventions: [{ port: 'orders', location: 'dev.sales_orders_product.orders' }],
+  identity_ready: true,
 }
 
 let mutateAsync: ReturnType<typeof vi.fn>
 
-function setup({ isPending = false, mode = 'create' as 'create' | 'apply' } = {}) {
+function setup({ isPending = false, mode = 'create' as 'create' | 'apply', identityReady = true } = {}) {
   mutateAsync = vi.fn().mockResolvedValue({})
-  vi.mocked(useRepositoryPreview).mockReturnValue({ data: PREVIEW, isLoading: false } as never)
+  vi.mocked(useRepositoryPreview).mockReturnValue({
+    data: { ...PREVIEW, identity_ready: identityReady },
+    isLoading: false,
+  } as never)
   vi.mocked(useCreateRepository).mockReturnValue({ mutateAsync, isPending } as never)
   const onClose = vi.fn()
   render(<CreateRepositoryModal product={makeProduct({ id: 'p1' })} mode={mode} open onClose={onClose} />)
@@ -81,5 +85,11 @@ describe('CreateRepositoryModal', () => {
     setup({ mode: 'apply' })
     expect(screen.getByRole('heading', { name: 'Apply scaffold' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument()
+  })
+
+  it('cannot create while the domain identity is pending', () => {
+    setup({ identityReady: false })
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+    expect(screen.getByText("Waiting for the domain's Databricks identity")).toBeInTheDocument()
   })
 })

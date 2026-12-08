@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DomainCreateModel(BaseModel):
@@ -32,6 +32,9 @@ class DomainWithMembersResponse(BaseModel):
     contract_count: int
     created_at: datetime
     updated_at: datetime
+    # The domain's Databricks principal: ready, pending, failed or none.
+    identity_status: str = "none"
+    databricks_client_id: str | None = None
 
 
 class DomainAddMemberModel(BaseModel):
@@ -55,3 +58,19 @@ class DomainMemberModel(BaseModel):
 
 class RoleAssignModel(BaseModel):
     role: str
+
+
+# --- /internal: the platform's own workflows ---
+
+
+class InternalDomainResponse(BaseModel):
+    id: str
+    slug: str
+
+
+class EnvironmentIdentity(BaseModel):
+    client_id: str = Field(min_length=1)
+
+
+class DomainIdentityModel(BaseModel):
+    dev: EnvironmentIdentity

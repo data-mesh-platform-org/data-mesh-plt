@@ -9,6 +9,7 @@ from backend.infra.github_client import (
     PLATFORM_TOPIC,
     ContractFile,
     GitHubClient,
+    MissingRepositoryPermission,
     MissingWorkflowsPermission,
     RepoNameUnavailable,
     RepositoryArchived,
@@ -243,10 +244,20 @@ def http():
 
 
 def _tree(*items: tuple[str, str]) -> MagicMock:
-    return _resp(200, {"tree": [
-        {"path": p, "type": "blob", "sha": s, "url": f"https://api.test/blobs/{s}"}
-        for p, s in items
-    ]})
+    return _resp(
+        200,
+        {
+            "tree": [
+                {
+                    "path": p,
+                    "type": "blob",
+                    "sha": s,
+                    "url": f"https://api.test/blobs/{s}",
+                }
+                for p, s in items
+            ]
+        },
+    )
 
 
 def _blob(text: str) -> MagicMock:
@@ -271,7 +282,8 @@ async def test_read_contract_files_raises_on_tree_failure(client, http):
 
 async def test_read_contract_files_raises_on_blob_failure(client, http):
     http.get.side_effect = [
-        _tree(("contracts/a/x.yaml", "s")), _resp(403, {"message": "rate limit"}),
+        _tree(("contracts/a/x.yaml", "s")),
+        _resp(403, {"message": "rate limit"}),
     ]
     with pytest.raises(RuntimeError, match="403"):
         await client.read_contract_files()
@@ -299,15 +311,20 @@ async def test_read_contract_files_refuses_a_truncated_tree(client, http):
 
 
 async def test_read_contract_files_names_a_file_that_is_not_utf8(client, http):
-    latin1 = _resp(200, {"content": base64.b64encode("ação".encode("latin-1")).decode()})
+    latin1 = _resp(
+        200, {"content": base64.b64encode("ação".encode("latin-1")).decode()}
+    )
     http.get.side_effect = [_tree(("contracts/a/x.yaml", "s")), latin1]
-    with pytest.raises(RuntimeError, match="contracts/a/x.yaml is not a readable UTF-8"):
+    with pytest.raises(
+        RuntimeError, match="contracts/a/x.yaml is not a readable UTF-8"
+    ):
         await client.read_contract_files()
 
 
 async def test_read_contract_files_refuses_an_item_without_sha(client, http):
-    http.get.return_value = _resp(200, {"tree": [
-        {"path": "contracts/a/x.yaml", "type": "blob", "url": "u"}]})
+    http.get.return_value = _resp(
+        200, {"tree": [{"path": "contracts/a/x.yaml", "type": "blob", "url": "u"}]}
+    )
     with pytest.raises(RuntimeError, match="without a sha"):
         await client.read_contract_files()
 
@@ -315,10 +332,13 @@ async def test_read_contract_files_refuses_an_item_without_sha(client, http):
 async def test_read_contract_files_keeps_the_tree_order(client, http):
     http.get.side_effect = [
         _tree(("contracts/a/x.yaml", "sx"), ("contracts/b/y.yaml", "sy")),
-        _blob("x\n"), _blob("y\n"),
+        _blob("x\n"),
+        _blob("y\n"),
     ]
     assert [f.path for f in await client.read_contract_files()] == [
-        "contracts/a/x.yaml", "contracts/b/y.yaml"]
+        "contracts/a/x.yaml",
+        "contracts/b/y.yaml",
+    ]
 
 
 async def test_push_with_expected_sha_sends_it_without_a_lookup(client, http):
@@ -417,7 +437,8 @@ async def test_create_product_repo_initialises_the_repository(client):
         {
             ("get", "/users/acme"): _resp(200, {"type": "Organization"}),
             ("post", "/orgs/acme/repos"): _resp(
-                201, {"html_url": "https://github.com/acme/dp-x", "full_name": "acme/dp-x"}
+                201,
+                {"html_url": "https://github.com/acme/dp-x", "full_name": "acme/dp-x"},
             ),
         }
     )
@@ -452,11 +473,16 @@ async def test_tree_paths_lists_the_blobs_of_head(client):
     }
     http = _routes({("get", "/repos/acme/dp-x/git/trees/HEAD"): _resp(200, tree)})
     with _with(http):
-        assert await client.tree_paths("acme/dp-x") == ["README.md", "pipeline/.gitkeep"]
+        assert await client.tree_paths("acme/dp-x") == [
+            "README.md",
+            "pipeline/.gitkeep",
+        ]
 
 
 async def test_tree_paths_refuses_a_truncated_tree(client):
-    http = _routes({("get", "/git/trees/HEAD"): _resp(200, {"truncated": True, "tree": []})})
+    http = _routes(
+        {("get", "/git/trees/HEAD"): _resp(200, {"truncated": True, "tree": []})}
+    )
     with _with(http), pytest.raises(RuntimeError, match="truncated"):
         await client.tree_paths("acme/dp-x")
 
@@ -464,8 +490,12 @@ async def test_tree_paths_refuses_a_truncated_tree(client):
 def _commit_routes(new_tree="TREE1", overrides=None):
     table = {
         ("get", "/repos/acme/dp-x"): _resp(200, {"default_branch": "main"}),
-        ("get", "/repos/acme/dp-x/git/ref/heads/main"): _resp(200, {"object": {"sha": "HEAD"}}),
-        ("get", "/repos/acme/dp-x/git/commits/HEAD"): _resp(200, {"tree": {"sha": "TREE0"}}),
+        ("get", "/repos/acme/dp-x/git/ref/heads/main"): _resp(
+            200, {"object": {"sha": "HEAD"}}
+        ),
+        ("get", "/repos/acme/dp-x/git/commits/HEAD"): _resp(
+            200, {"tree": {"sha": "TREE0"}}
+        ),
         ("post", "/repos/acme/dp-x/git/blobs"): _resp(201, {"sha": "BLOB"}),
         ("post", "/repos/acme/dp-x/git/trees"): _resp(201, {"sha": new_tree}),
         ("post", "/repos/acme/dp-x/git/commits"): _resp(201, {"sha": "COMMIT"}),
@@ -476,14 +506,20 @@ def _commit_routes(new_tree="TREE1", overrides=None):
 
 
 def _posted(http, suffix):
-    return [c.kwargs["json"] for c in http.post.await_args_list if c.args[0].endswith(suffix)]
+    return [
+        c.kwargs["json"]
+        for c in http.post.await_args_list
+        if c.args[0].endswith(suffix)
+    ]
 
 
 async def test_commit_files_replaces_the_whole_tree(client):
     http = _commit_routes()
     files = {"README.md": b"hi", ".github/workflows/ci.yml": b"on: push"}
     with _with(http):
-        sha = await client.commit_files("acme/dp-x", files, "chore: scaffold", replace=True)
+        sha = await client.commit_files(
+            "acme/dp-x", files, "chore: scaffold", replace=True
+        )
     assert sha == "COMMIT"
     blobs = _posted(http, "/git/blobs")
     assert {base64.b64decode(b["content"]) for b in blobs} == {b"hi", b"on: push"}
@@ -495,14 +531,20 @@ async def test_commit_files_replaces_the_whole_tree(client):
         ("README.md", "100644", "blob"),
     ]
     (commit,) = _posted(http, "/git/commits")
-    assert commit == {"message": "chore: scaffold", "tree": "TREE1", "parents": ["HEAD"]}
+    assert commit == {
+        "message": "chore: scaffold",
+        "tree": "TREE1",
+        "parents": ["HEAD"],
+    }
     assert http.patch.await_args.kwargs["json"] == {"sha": "COMMIT"}
 
 
 async def test_commit_files_keeps_the_other_files_when_not_replacing(client):
     http = _commit_routes()
     with _with(http):
-        await client.commit_files("acme/dp-x", {"odps.yaml": b"x"}, "chore: refresh", replace=False)
+        await client.commit_files(
+            "acme/dp-x", {"odps.yaml": b"x"}, "chore: refresh", replace=False
+        )
     (tree,) = _posted(http, "/git/trees")
     assert tree["base_tree"] == "TREE0"
 
@@ -510,7 +552,9 @@ async def test_commit_files_keeps_the_other_files_when_not_replacing(client):
 async def test_commit_files_commits_nothing_when_the_tree_is_unchanged(client):
     http = _commit_routes(new_tree="TREE0")
     with _with(http):
-        sha = await client.commit_files("acme/dp-x", {"odps.yaml": b"x"}, "m", replace=False)
+        sha = await client.commit_files(
+            "acme/dp-x", {"odps.yaml": b"x"}, "m", replace=False
+        )
     assert sha is None
     assert _posted(http, "/git/commits") == []
     http.patch.assert_not_awaited()
@@ -520,10 +564,14 @@ async def test_commit_files_commits_nothing_when_the_tree_is_unchanged(client):
 async def test_a_workflow_refusal_names_the_missing_permission(client, status):
     refused = _resp(
         status,
-        {"message": "refusing to allow a GitHub App to create or update workflow"
-                    " `.github/workflows/ci.yml` without `workflows` permission"},
+        {
+            "message": "refusing to allow a GitHub App to create or update workflow"
+            " `.github/workflows/ci.yml` without `workflows` permission"
+        },
     )
-    http = _commit_routes(overrides={("patch", "/repos/acme/dp-x/git/refs/heads/main"): refused})
+    http = _commit_routes(
+        overrides={("patch", "/repos/acme/dp-x/git/refs/heads/main"): refused}
+    )
     with _with(http), pytest.raises(MissingWorkflowsPermission):
         await client.commit_files("acme/dp-x", {"a": b"b"}, "m", replace=True)
 
@@ -533,3 +581,111 @@ async def test_an_archived_repository_is_named(client):
     http = _commit_routes(overrides={("post", "/repos/acme/dp-x/git/blobs"): archived})
     with _with(http), pytest.raises(RepositoryArchived, match="acme/dp-x"):
         await client.commit_files("acme/dp-x", {"a": b"b"}, "m", replace=True)
+
+
+# --- Workflow dispatch (the domain identity workflow) ------------------------
+
+
+def _transport_client(handler):
+    from backend.infra.github_auth import BearerTokenAuth
+
+    real_async_client = httpx.AsyncClient
+    return (
+        patch(
+            "backend.infra.github_client.httpx.AsyncClient",
+            side_effect=lambda **kw: real_async_client(
+                transport=httpx.MockTransport(handler), **kw
+            ),
+        ),
+        GitHubClient(repo="acme/contracts", auth=BearerTokenAuth("ghs_x")),
+    )
+
+
+async def test_dispatch_workflow_posts_ref():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(204)
+
+    patched, client = _transport_client(handler)
+    with patched:
+        await client.dispatch_workflow(
+            "acme/data-mesh-plt", "domain-identities.yml", ref="main"
+        )
+    assert seen == [
+        (
+            "POST",
+            "/repos/acme/data-mesh-plt/actions/workflows/domain-identities.yml/dispatches",
+            {"ref": "main"},
+        )
+    ]
+
+
+async def test_dispatch_workflow_raises_on_failure():
+    patched, client = _transport_client(
+        lambda request: httpx.Response(403, json={"message": "Resource not accessible"})
+    )
+    with patched, pytest.raises(httpx.HTTPStatusError):
+        await client.dispatch_workflow("acme/data-mesh-plt", "domain-identities.yml")
+
+
+# --- The domain in the repository's OIDC token -------------------------------
+
+
+def _recording(status: int, seen: list, body: dict | None = None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(status, json=body or {})
+
+    return handler
+
+
+async def test_set_custom_property_patches_the_values():
+    seen = []
+    patched, client = _transport_client(_recording(204, seen))
+    with patched:
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+    assert seen == [
+        (
+            "PATCH",
+            "/repos/acme/dp-x/properties/values",
+            {"properties": [{"property_name": "dmplt_domain", "value": "d1"}]},
+        )
+    ]
+
+
+async def test_opt_in_oidc_template_turns_the_default_off():
+    seen = []
+    patched, client = _transport_client(_recording(201, seen))
+    with patched:
+        await client.opt_in_oidc_template("acme/dp-x")
+    assert seen == [
+        (
+            "PUT",
+            "/repos/acme/dp-x/actions/oidc/customization/sub",
+            {"use_default": False},
+        )
+    ]
+
+
+async def test_set_custom_property_403_names_the_permission():
+    patched, client = _transport_client(
+        _recording(403, [], {"message": "Resource not accessible by integration"})
+    )
+    with patched, pytest.raises(MissingRepositoryPermission, match="Custom properties"):
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+
+
+async def test_opt_in_403_names_the_permission():
+    patched, client = _transport_client(
+        _recording(403, [], {"message": "Resource not accessible by integration"})
+    )
+    with patched, pytest.raises(MissingRepositoryPermission, match="Actions"):
+        await client.opt_in_oidc_template("acme/dp-x")
+
+
+async def test_set_custom_property_other_failure_raises():
+    patched, client = _transport_client(_recording(500, [], {"message": "boom"}))
+    with patched, pytest.raises(RuntimeError, match="500"):
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")

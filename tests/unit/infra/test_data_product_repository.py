@@ -104,14 +104,14 @@ async def test_output_only_message_names_every_output_only_field():
     ]
 
 
-async def test_set_implementation_stores_the_four_keys():
+async def test_set_implementation_stores_every_key():
     from backend.domain.entities.data_product import Implementation
 
     db = _db()
     db.execute.return_value = "UPDATE 1"
     pid = uuid.uuid4()
     await PostgresDataProductRepository(db).set_implementation(
-        pid, Implementation("python", "pyspark", "pipeline", "v2.0.0")
+        pid, Implementation("python", "pyspark", "pipeline", "v2.0.0", "domain")
     )
     sql, value, product_id = db.execute.call_args.args
     assert "SET implementation = $1::jsonb WHERE id = $2" in sql
@@ -120,6 +120,7 @@ async def test_set_implementation_stores_the_four_keys():
         "engine": "pyspark",
         "template": "pipeline",
         "scaffold_ref": "v2.0.0",
+        "identity": "domain",
     }
     assert product_id == pid
 

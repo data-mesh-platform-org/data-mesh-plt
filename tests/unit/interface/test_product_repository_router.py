@@ -7,13 +7,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from backend.domain.entities.data_product import DataProduct, Implementation, OutputPort
+from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
+from backend.infra.databricks_client import DatabricksError, DatabricksNotFound
 from backend.infra.github_client import (
+    MissingRepositoryPermission,
     MissingWorkflowsPermission,
     RepoNameUnavailable,
     RepositoryArchived,
@@ -23,6 +27,8 @@ from backend.infra.scaffold_renderer import ScaffoldError
 from backend.interface.dependencies import (
     get_data_contract_repository,
     get_data_product_repository,
+    get_databricks_client,
+    get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_scaffold_renderer,
@@ -34,6 +40,8 @@ from backend.use_cases.data_product.scaffold import ScaffoldSettings
 
 NOW = datetime.now(tz=timezone.utc)
 PRODUCT_ID = uuid.uuid4()
+DOMAIN_ID = uuid.uuid4()
+CLIENT_ID = "0b6c1d6e-domain-principal"
 CONTRACT_ID = uuid.uuid4()
 NAME = "dp-marketing-orders-product"
 URL = f"https://github.com/acme/{NAME}"
@@ -46,7 +54,7 @@ def _product(**kw) -> DataProduct:
     fields = {
         "id": PRODUCT_ID,
         "name": "Orders Product",
-        "domain_id": uuid.uuid4(),
+        "domain_id": DOMAIN_ID,
         "domain": "Marketing",
         "status": "active",
         "output_ports": [OutputPort("orders", CONTRACT_ID, "1.0.0", id=uuid.uuid4())],
@@ -81,7 +89,10 @@ def env():
     contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=2)]
     get = AsyncMock()
     get.execute.return_value = _product()
+    domains = AsyncMock()
+    domains.get_by_id.return_value = _domain(ready=True)
     for dependency, mock in (
+        (get_domain_repository, domains),
         (get_github_client, github),
         (get_scaffold_renderer, renderer),
         (get_data_product_repository, products),
@@ -101,8 +112,18 @@ def env():
         products=products,
         contracts=contracts,
         get=get,
+        domains=domains,
     )
     app.dependency_overrides.clear()
+
+
+def _domain(ready: bool) -> Domain:
+    return Domain(
+        id=DOMAIN_ID,
+        name="Marketing",
+        databricks_identity={"dev": {"client_id": CLIENT_ID}} if ready else None,
+        identity_requested_at=NOW,
+    )
 
 
 def _create(env, body=None):
@@ -116,7 +137,7 @@ def test_create_makes_the_repo_saves_the_url_commits_then_records(env):
     env.products.update_repo_url.side_effect = lambda *a: order.append("url")
     env.github.commit_files.side_effect = lambda *a, **k: order.append("commit")
     env.products.set_implementation.side_effect = lambda *a: order.append("impl")
-    impl = Implementation("python", "pyspark", "pipeline", "v2.0.0")
+    impl = Implementation("python", "pyspark", "pipeline", "v2.0.0", "domain")
     env.get.execute.side_effect = [
         _product(),
         _product(repo_url=URL, implementation=impl),
@@ -273,6 +294,7 @@ def test_preview_shows_the_name_tier_ports_and_conventions(env):
         "conventions": [
             {"port": "orders", "location": "dev.marketing_orders_product.orders"}
         ],
+        "identity_ready": True,
     }
 
 
@@ -289,3 +311,226 @@ def test_the_implementation_carries_the_renderers_ref(env):
     _create(env)
     (_, impl), _ = env.products.set_implementation.await_args
     assert dataclasses.asdict(impl)["scaffold_ref"] == "v2.1.0"
+
+
+# --- The repository carries its domain (OIDC subject and platform.yaml) ------
+
+
+def test_create_refuses_pending_identity_409(env):
+    env.domains.get_by_id.return_value = _domain(ready=False)
+    resp = _create(env)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Waiting for the domain's Databricks identity"
+    env.renderer.render.assert_not_awaited()
+    env.github.create_product_repo.assert_not_awaited()
+    env.github.commit_files.assert_not_awaited()
+
+
+def test_create_sets_property_then_opts_in_then_commits(env):
+    order = []
+    env.products.update_repo_url.side_effect = lambda *a: order.append("url")
+    env.github.set_custom_property.side_effect = lambda *a: order.append("property")
+    env.github.opt_in_oidc_template.side_effect = lambda *a: order.append("opt-in")
+    env.github.commit_files.side_effect = lambda *a, **k: order.append("commit")
+    assert _create(env).status_code == 201
+    assert order == ["url", "property", "opt-in", "commit"]
+    env.github.set_custom_property.assert_awaited_once_with(
+        f"acme/{NAME}", "dmplt_domain", str(DOMAIN_ID)
+    )
+    env.github.opt_in_oidc_template.assert_awaited_once_with(f"acme/{NAME}")
+
+
+def test_apply_to_a_bare_repository_also_carries_the_domain(env):
+    env.get.execute.return_value = _product(repo_url=URL)
+    env.github.tree_paths.return_value = BARE
+    assert _create(env).status_code == 201
+    env.github.set_custom_property.assert_awaited_once_with(
+        f"acme/{NAME}", "dmplt_domain", str(DOMAIN_ID)
+    )
+    env.github.opt_in_oidc_template.assert_awaited_once_with(f"acme/{NAME}")
+
+
+def test_property_permission_missing_502_keeps_repo_url(env):
+    env.github.set_custom_property.side_effect = MissingRepositoryPermission(
+        "The GitHub App needs the Custom properties permission (write)"
+    )
+    resp = _create(env)
+    assert resp.status_code == 502
+    assert "Custom properties" in resp.json()["detail"]
+    env.products.update_repo_url.assert_awaited_once_with(PRODUCT_ID, URL)
+    env.github.commit_files.assert_not_awaited()
+    env.products.set_implementation.assert_not_awaited()
+
+
+def test_platform_yaml_has_client_id(env):
+    assert _create(env).status_code == 201
+    files = env.github.commit_files.await_args.args[1]
+    platform = yaml.safe_load(files[".dmplt/platform.yaml"])
+    assert platform["domain_id"] == str(DOMAIN_ID)
+    assert platform["databricks"] == {"dev": {"client_id": CLIENT_ID}}
+
+
+def test_new_implementation_identity_is_domain(env):
+    assert _create(env).status_code == 201
+    implementation = env.products.set_implementation.await_args.args[1]
+    assert implementation.identity == "domain"
+
+
+def test_preview_reports_identity_ready(env):
+    resp = env.client.get(f"/api/v1/data-products/{PRODUCT_ID}/repository/preview")
+    assert resp.json()["identity_ready"] is True
+    env.domains.get_by_id.assert_awaited_once_with(DOMAIN_ID)
+    env.domains.get_by_id.return_value = _domain(ready=False)
+    resp = env.client.get(f"/api/v1/data-products/{PRODUCT_ID}/repository/preview")
+    assert resp.json()["identity_ready"] is False
+
+
+# --- Move a repository from the organization's principal to its domain's ------
+
+SCHEMA = "dev.marketing_orders_product"
+
+
+class FakeDatabricks:
+    """Records Unity Catalog calls in the shared order list."""
+
+    def __init__(self, order, tables=("orders", "history")):
+        self.order = order
+        self.calls = []
+        self.tables = tables
+        self.fail_on = None
+        self.missing = set()
+
+    async def patch(self, path, body):
+        self.calls.append(("PATCH", path, body))
+        self.order.append(f"patch {path.rsplit('/', 1)[1]}")
+        if self.fail_on and self.fail_on in path:
+            raise DatabricksError(403, "PERMISSION_DENIED: User does not have MANAGE")
+        if any(path.endswith(m) for m in self.missing):
+            raise DatabricksNotFound(404, "SCHEMA_DOES_NOT_EXIST: no schema")
+        return {"owner": body["owner"]}
+
+    async def get(self, path, params=None):
+        self.calls.append(("GET", path, params))
+        return {"tables": [{"full_name": f"{SCHEMA}.{t}"} for t in self.tables]}
+
+
+def _organization_product(**kw):
+    impl = Implementation("python", "pyspark", "pipeline", "v2.0.0")
+    return _product(repo_url=URL, implementation=impl, **kw)
+
+
+@pytest.fixture
+def move(env):
+    order = []
+    databricks = FakeDatabricks(order)
+    app.dependency_overrides[get_databricks_client] = lambda: databricks
+    env.get.execute.return_value = _organization_product()
+    env.github.set_custom_property.side_effect = lambda *a: order.append("property")
+    env.github.opt_in_oidc_template.side_effect = lambda *a: order.append("opt-in")
+    env.github.commit_files.side_effect = lambda *a, **k: order.append("refresh")
+    env.products.set_implementation.side_effect = lambda *a: order.append("record")
+    env.order, env.databricks = order, databricks
+    return env
+
+
+def _move(env):
+    return env.client.post(
+        f"/api/v1/data-products/{PRODUCT_ID}/repository/domain-identity"
+    )
+
+
+def test_move_sets_property_opts_in_transfers_and_refreshes(move):
+    resp = _move(move)
+    assert resp.status_code == 200, resp.text
+    assert move.order == [
+        "property",
+        "opt-in",
+        f"patch {SCHEMA}",
+        f"patch {SCHEMA}.orders",
+        f"patch {SCHEMA}.history",
+        "refresh",
+        "record",
+    ]
+    owner = {"owner": CLIENT_ID}
+    assert move.databricks.calls == [
+        ("PATCH", f"/api/2.1/unity-catalog/schemas/{SCHEMA}", owner),
+        (
+            "GET",
+            "/api/2.1/unity-catalog/tables",
+            {"catalog_name": "dev", "schema_name": "marketing_orders_product"},
+        ),
+        ("PATCH", f"/api/2.1/unity-catalog/tables/{SCHEMA}.orders", owner),
+        ("PATCH", f"/api/2.1/unity-catalog/tables/{SCHEMA}.history", owner),
+    ]
+    move.github.set_custom_property.assert_awaited_once_with(
+        f"acme/{NAME}", "dmplt_domain", str(DOMAIN_ID)
+    )
+    files = move.github.commit_files.await_args.args[1]
+    assert yaml.safe_load(files[".dmplt/platform.yaml"])["databricks"] == {
+        "dev": {"client_id": CLIENT_ID}
+    }
+    assert move.github.commit_files.await_args.kwargs == {"replace": False}
+    recorded = move.products.set_implementation.await_args.args[1]
+    assert recorded.identity == "domain"
+
+
+def test_move_skips_missing_schema(move):
+    move.databricks.missing = {SCHEMA}
+    resp = _move(move)
+    assert resp.status_code == 200
+    assert [c[0] for c in move.databricks.calls] == ["PATCH"]
+    assert move.order[-2:] == ["refresh", "record"]
+
+
+def test_move_requires_admin(move):
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id=uuid.uuid4(),
+        name="Owner",
+        email=Email("owner@example.com"),
+        role=UserRole.DATA_OWNER,
+    )
+    assert _move(move).status_code == 403
+    assert move.order == []
+
+
+def test_move_twice_409(move):
+    impl = Implementation("python", "pyspark", "pipeline", "v2.0.0", "domain")
+    move.get.execute.return_value = _product(repo_url=URL, implementation=impl)
+    resp = _move(move)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "This repository already deploys as its domain"
+    assert move.order == []
+
+
+def test_move_without_implementation_409(move):
+    move.get.execute.return_value = _product(repo_url=URL)
+    assert _move(move).status_code == 409
+    assert move.order == []
+
+
+def test_move_waits_for_the_domain_identity_409(move):
+    move.domains.get_by_id.return_value = _domain(ready=False)
+    resp = _move(move)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Waiting for the domain's Databricks identity"
+    assert move.order == []
+
+
+def test_move_databricks_failure_502_names_step(move):
+    move.databricks.fail_on = "tables/"
+    resp = _move(move)
+    assert resp.status_code == 502
+    detail = resp.json()["detail"]
+    assert detail.startswith(f"Could not transfer ownership of {SCHEMA}.orders:")
+    assert "User does not have MANAGE" in detail
+    assert detail.endswith(
+        "Already done: set the repository's domain, opted in to the domain's OIDC"
+        f" subject, transferred {SCHEMA}."
+    )
+    move.products.set_implementation.assert_not_awaited()
+
+
+def test_move_without_databricks_503(move):
+    app.dependency_overrides[get_databricks_client] = lambda: None
+    assert _move(move).status_code == 503
+    assert move.order == []

@@ -776,6 +776,73 @@ English, like the rest of the UI. Each new component ships with tests.
     in the `domain-identities-review` environment. New domains go through on their
     own.
 
+## Verified Facts (2026-12-07)
+
+**Decision: the custom-property mechanism (A2) stands.** A token whose subject
+template leaves out `repo` carries no repository segment, even with immutable
+subjects. Its `sub` is exactly the template.
+
+Verified on a throwaway private repository, `dp-oidc-probe` (id `1487747686`,
+created 2026-12-08 UTC, so on immutable subjects), from its `dev` environment:
+
+| Template | `sub` |
+|---|---|
+| default (`use_default: true`) | `repo:data-mesh-platform-org@359737315/dp-oidc-probe@1487747686:environment:dev` |
+| `["repository_owner_id", "environment"]` (`use_default: false`) | `repository_owner_id:359737315:environment:dev` |
+
+The template was set at repository level for this check. The token also carried
+`repository_id = "1487747686"` and `repository_owner_id = "359737315"`.
+
+**Not yet verified live.** The custom property definition and its claim setting
+need a token with `admin:org`, which this run did not have:
+- the property in the token as `repo_property_dmplt_domain`;
+- the organization template plus the repository opt-in, instead of a
+  repository-level template.
+
+Rollout checks both on `dp-oidc-probe` after the `github_org` apply (Task 3), before
+the first domain identity.
+
+**Providers** (`integrations/github` 6.13.0, `databricks/databricks` 1.146.0):
+
+| Setting | Resource |
+|---|---|
+| Custom property definition | `github_organization_custom_properties` (`property_name`, `value_type`, `required`, `values_editable_by`) |
+| Property in OIDC claims | none. REST: `POST /orgs/{org}/actions/oidc/customization/properties/repo` with `{"custom_property_name": "<name>"}` (`201`, `422` if present); `GET` lists, `DELETE …/repo/{name}` removes. Needs org Administration (write), so `admin:org` |
+| Organization subject template | `github_actions_organization_oidc_subject_claim_customization_template` |
+| Repository opt-in | `github_actions_repository_oidc_subject_claim_customization_template` (`use_default`); the platform calls the REST endpoint |
+| Property value on a repository | `github_repository_custom_property` (not used: the platform sets it) |
+| Access-request destinations (B6) | `databricks_rfa_access_request_destinations`, with `url_configuration.redirect_url`; REST `PATCH /api/3.0/rfa/destinations` |
+
+**Workspace membership through a group is not enough for the token exchange.**
+A principal that was a member of a group assigned to the workspace as `USER` was
+refused, five minutes after the assignment:
+`invalid_client: user '<application id>' is not a member of workspace 7405617882405029`.
+Once the principal itself was assigned to the workspace, the same token was
+exchanged and `current-user me` answered with its application id. So the
+`domain_identities` stack assigns each principal to the workspace directly
+(`databricks_mws_permission_assignment`, one per principal, never authoritative).
+Its other rights still come from the group.
+
+**`data-mesh-plt` uses immutable subjects** (`use_default: true`,
+`use_immutable_subject: true`, prefix
+`repo:data-mesh-platform-org@359737315/data-mesh-plt@1087487046`). Its Entra
+federated credentials name the repository as `platform`'s `github_repo` variable
+already does.
+
+**Not verified in this run** (the owner's credentials are needed):
+- **`MANAGE` (A5, B5).** Granting on a securable it does not own, and transferring
+  a schema's ownership. Checked at rollout. If it fails, the move to the domain
+  identity transfers ownership with a documented operator script run as
+  `dmplt-admin`, as A5 says.
+- **Least privilege (A3).** No workspace-admin-only identity exists to try it. The
+  identity workflow signs in as `dmplt-admin` (the A3 default), through a new
+  federated credential.
+
+Cleanup: the probe principal, group, assignments and policy were deleted; the
+probe repository's template is back to `use_default: true`. The repository itself
+stays until the property checks above, and is then deleted (it needs a token with
+`delete_repo`).
+
 ## Risks to Verify First
 
 - **The `sub` format with the template (A0).** Its outcome picks the trust

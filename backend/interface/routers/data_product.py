@@ -19,11 +19,13 @@ from backend.domain.entities.data_product import (
 )
 from backend.domain.entities.user import User
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
+from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.infra.github_client import GitHubClient
 from backend.interface.dependencies import (
     get_create_data_product_use_case,
     get_data_contract_repository,
     get_delete_data_product_use_case,
+    get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_list_contract_ports_use_case,
@@ -219,13 +221,14 @@ async def update_data_product(
     body: DataProductWriteModel,
     use_case: UpdateDataProductUseCase = Depends(get_update_data_product_use_case),
     contracts: IDataContractRepository = Depends(get_data_contract_repository),
+    domains: IDomainRepository = Depends(get_domain_repository),
     github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(get_current_user),
 ):
     saved = await _saving(use_case.execute(product_id, **_fields(body)))
     if saved is None:
         raise HTTPException(status_code=404, detail="Data product not found")
-    await refresh_platform_files(github, contracts, saved.product)
+    await refresh_platform_files(github, contracts, domains, saved.product)
     return _to_response(saved.product, saved.warnings)
 
 

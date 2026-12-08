@@ -1,7 +1,8 @@
-"""The catalog as the migrations before ODPS plan 1 leave it, for tests that run
-that plan's migration and the SQL written against it on a throwaway Postgres.
+"""The catalog as the migrations before the ODPS ports migration
+(20261124000001_odps_ports_status_domain.sql) leave it, for tests that run the
+later migrations and the SQL written against them on a throwaway Postgres.
 
-Only the tables and constraints the plan touches are built. Callers run inside a
+Only the tables and constraints those migrations touch are built. Callers run inside a
 transaction they roll back, as the other migration tests do.
 """
 
@@ -19,6 +20,7 @@ MIGRATIONS = Path(__file__).parents[2] / "database/migrations"
 PLAN_1_SQL = MIGRATIONS / "20261124000001_odps_ports_status_domain.sql"
 PLAN_2_SQL = MIGRATIONS / "20261124000002_odps_product_metadata.sql"
 IMPLEMENTATION_SQL = MIGRATIONS / "20261205000001_data_products_implementation.sql"
+DOMAIN_IDENTITY_SQL = MIGRATIONS / "20261207000001_domain_identity.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
 BASE_DDL = """
@@ -106,7 +108,7 @@ CREATE TABLE platform.product_port_binding (
 
 
 async def before_plan_1(conn) -> None:
-    """The schema as it stands just before the plan 1 migration."""
+    """The schema as it stands just before 20261124000001_odps_ports_status_domain.sql."""
     await conn.execute(BASE_DDL)
     await conn.execute(_HISTORY_SQL.read_text(encoding="utf-8"))
 
@@ -123,10 +125,15 @@ async def run_implementation(conn) -> None:
     await conn.execute(IMPLEMENTATION_SQL.read_text(encoding="utf-8"))
 
 
+async def run_domain_identity(conn) -> None:
+    await conn.execute(DOMAIN_IDENTITY_SQL.read_text(encoding="utf-8"))
+
+
 async def migrated(conn) -> None:
-    """The schema the code reads today: both ODPS plans, then the product's
-    implementation column."""
+    """The schema the code reads today: the ODPS migrations, the product's
+    implementation column, then the domain's Databricks identity."""
     await before_plan_1(conn)
     await run_plan_1(conn)
     await run_plan_2(conn)
     await run_implementation(conn)
+    await run_domain_identity(conn)

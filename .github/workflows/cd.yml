@@ -127,7 +127,9 @@ jobs:
               "SCAFFOLDS_REF=${{ vars.SCAFFOLDS_REF }}" \
               "GITHUB_APP_INSTALLATION_ID=${{ vars.GH_APP_INSTALLATION_ID }}" \
               "GITHUB_APP_KEY_VAULT_KEY_ID=${{ vars.GH_APP_KEY_VAULT_KEY_ID }}" \
-              "AZURE_CLIENT_ID=${{ vars.BACKEND_IDENTITY_CLIENT_ID }}"
+              "AZURE_CLIENT_ID=${{ vars.BACKEND_IDENTITY_CLIENT_ID }}" \
+              "PLATFORM_OIDC_AUDIENCE=${{ vars.PLATFORM_OIDC_AUDIENCE }}" \
+              "PLATFORM_REPOSITORY_ID=${{ vars.PLATFORM_REPOSITORY_ID }}"
 
       # Methods and headers are listed explicitly: the Container Apps ingress does
       # not expand "*" here, so every preflight was refused with 403

@@ -14,6 +14,7 @@ from backend.infra.config import (
     SCAFFOLDS_REF,
     SCAFFOLDS_REPO,
 )
+from backend.infra.databricks_client import DatabricksClient
 from backend.infra.github_auth import build_github_auth
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
@@ -88,6 +89,22 @@ def get_github_client() -> GitHubClient | None:
     if auth is None:
         return None
     return GitHubClient(repo=GITHUB_REPO, auth=auth)
+
+
+@cache
+def _azure_credential():
+    from azure.identity import DefaultAzureCredential
+
+    # The backend's user-assigned identity in Azure (AZURE_CLIENT_ID), the
+    # developer's `az login` locally. One per process, so its token is cached.
+    return DefaultAzureCredential()
+
+
+def get_databricks_client() -> DatabricksClient | None:
+    """None when DATABRICKS_HOST is not set: nothing can be changed in Unity Catalog."""
+    if not DATABRICKS_HOST:
+        return None
+    return DatabricksClient(DATABRICKS_HOST, _azure_credential())
 
 
 def get_scaffold_renderer(

@@ -213,6 +213,8 @@ export interface RepositoryPreview {
   inputs: number
   /** Contracted outputs whose contract declares no Databricks server for dev. */
   conventions: { port: string; location: string }[]
+  /** False until the domain's Databricks principal exists: nothing could deploy. */
+  identity_ready: boolean
 }
 
 export interface RepositoryRequest {
@@ -229,6 +231,8 @@ export interface Implementation {
   engine: 'pyspark' | 'polars' | null
   template: 'pipeline' | 'ml-model' | null
   scaffold_ref: string
+  /** Who the repository deploys as; absent on repositories scaffolded before domain identities. */
+  identity?: 'organization' | 'domain'
 }
 
 export interface InputPort {
@@ -313,6 +317,9 @@ export interface User {
   role: string
 }
 
+/** The domain's Databricks principal: `none` until the platform asks for one. */
+export type IdentityStatus = 'ready' | 'pending' | 'failed' | 'none'
+
 export interface Domain {
   id: string
   name: string
@@ -320,6 +327,8 @@ export interface Domain {
   owner_id: string
   created_at: string
   updated_at: string
+  identity_status?: IdentityStatus
+  databricks_client_id?: string | null
 }
 
 export interface DomainMember {

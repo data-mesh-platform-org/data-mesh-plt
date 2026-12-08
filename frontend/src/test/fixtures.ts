@@ -108,6 +108,8 @@ export function makeDomain(over: Partial<DomainWithMembers> = {}): DomainWithMem
     contract_count: 1,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
+    identity_status: 'ready',
+    databricks_client_id: 'app-sales',
     ...over,
   }
 }

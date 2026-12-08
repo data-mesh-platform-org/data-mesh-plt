@@ -3,8 +3,7 @@
 # Databricks-managed (no Entra application, no secret). A federation policy lets
 # a GitHub Actions OIDC token from this organization's repositories (claim
 # repository_owner_id) be exchanged for a Databricks token. The reusable
-# workflows in dmplt-gh-workflows request the audience listed here. See
-# docs/superpowers/specs/2026-12-05-product-scaffolds-design.md, section 12.
+# workflows in dmplt-gh-workflows request the audience listed here.
 resource "databricks_service_principal" "deploy" {
   provider     = databricks.account
   display_name = var.display_name

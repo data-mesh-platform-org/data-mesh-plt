@@ -1,8 +1,7 @@
 """The scaffold plan: what the platform passes to dmplt-tech-scaffolds to create a
 product's repository, and the two files the platform owns in it.
 
-Pure, no I/O. The context follows the scaffolds' context contract (see
-docs/superpowers/plans/2026-12-06-scaffolds-1-templates-and-workflows.md). Each
+Pure, no I/O. The context carries the variables the scaffolds' templates read. Each
 port's tables and columns come from its contract's ODCS `schema`, at the port's
 pinned version, and each table's Unity Catalog location per target from the
 contract's Databricks `servers`. Where a contract says nothing, a convention
@@ -19,6 +18,14 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from backend.domain.naming import slugify
+from backend.use_cases.data_product.locations import (
+    TableLocation,
+    input_tables,
+    output_tables,
+    repo_name,
+    server,
+    snapshot,
+)
 from backend.use_cases.data_product.odps import odps_yaml
 
 if TYPE_CHECKING:
@@ -34,7 +41,6 @@ if TYPE_CHECKING:
 
     Snapshots = Mapping[tuple[uuid.UUID, str], dict[str, Any]]
 
-TARGETS = ("dev", "pre", "pro")
 # A product none of whose outputs has a contract cannot be consumed through the
 # platform: experimental, no production consumers.
 LOWEST_TIER = 4
@@ -69,19 +75,6 @@ class ScaffoldPlan:
     conventions: tuple[tuple[str, str], ...]
 
 
-def _snake(text: str) -> str:
-    return slugify(text).replace("-", "_")
-
-
-def _schema(domain: str, name: str) -> str:
-    return f"{_snake(domain)}_{_snake(name)}"
-
-
-def repo_name(product: DataProduct) -> str:
-    """The name the platform gives a product's repository."""
-    return f"dp-{slugify(product.domain)}-{slugify(product.name)}"
-
-
 def product_tier(product: DataProduct, tiers: Mapping[uuid.UUID, int]) -> int:
     """The strictest tier among the contracts of the product's outputs."""
     found = [
@@ -90,141 +83,29 @@ def product_tier(product: DataProduct, tiers: Mapping[uuid.UUID, int]) -> int:
     return min(found, default=LOWEST_TIER)
 
 
-def _server(snapshot: dict[str, Any], target: str) -> dict[str, Any] | None:
-    return next(
-        (
-            s
-            for s in snapshot.get("servers") or []
-            if s.get("type") == "databricks"
-            and s.get("environment") == target
-            and s.get("catalog")
-            and s.get("schema")
-        ),
-        None,
-    )
-
-
-def _column(prop: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "name": prop["name"],
-        "logical_type": prop.get("logicalType") or "",
-        "required": bool(prop.get("required", False)),
-    }
-
-
-def _tables(snapshot: dict[str, Any], port: str) -> list[tuple[str, list[dict]]]:
-    """(name, columns) of each ODCS schema object; a port-named table without
-    columns when the contract has none (or the port has no contract)."""
-    objects = [o for o in snapshot.get("schema") or [] if o.get("name")]
-    if not objects:
-        return [(_snake(port), [])]
+def _context_tables(tables: list[TableLocation]) -> list[dict[str, Any]]:
     return [
-        (o["name"], [_column(p) for p in o.get("properties") or [] if p.get("name")])
-        for o in objects
+        {"key": t.key, "name": t.name, "columns": t.columns, "locations": t.locations}
+        for t in tables
     ]
 
 
-class _Keys:
-    """Unique identifiers for tables in code: `<port>__<table>`."""
-
-    def __init__(self) -> None:
-        self._seen: set[str] = set()
-
-    def __call__(self, port: str, table: str) -> str:
-        base = f"{_snake(port)}__{_snake(table)}"
-        if not base.isidentifier():
-            base = f"t_{base}"
-        key, n = base, 1
-        while key in self._seen:
-            n += 1
-            key = f"{base}_{n}"
-        self._seen.add(key)
-        return key
-
-
-def _port_tables(
-    port: str,
-    snapshot: dict[str, Any],
-    fallback: str | None,
-    keys: _Keys,
-    taken: set[str] | None = None,
-) -> list[dict[str, Any]]:
-    """The port's tables, each with its location per target: the contract's
-    server for the target, else `<target>.<fallback>.<table>`, else unknown.
-
-    With `taken` (the product's outputs so far), a table that would land where
-    another output already writes is renamed `<port>_<table>`, so no output
-    overwrites another."""
-
-    def locations(table: str) -> dict[str, str]:
-        found = {}
-        for target in TARGETS:
-            server = _server(snapshot, target)
-            if server:
-                found[target] = f"{server['catalog']}.{server['schema']}.{table}"
-            else:
-                found[target] = f"{target}.{fallback}.{table}" if fallback else ""
-        return found
-
-    tables = []
-    for name, columns in _tables(snapshot, port):
-        where = locations(name)
-        if taken is not None and taken & {loc for loc in where.values() if loc}:
-            name = f"{_snake(port)}_{name}"
-            where = locations(name)
-        if taken is not None:
-            taken.update(loc for loc in where.values() if loc)
-        tables.append(
-            {
-                "key": keys(port, name),
-                "name": name,
-                "columns": columns,
-                "locations": where,
-            }
-        )
-    return tables
-
-
-def _snapshot(port: InputPort | OutputPort, snapshots: Snapshots) -> dict[str, Any]:
-    if port.contract_id is None:
-        return {}
-    return snapshots.get((port.contract_id, port.version or ""), {})
-
-
-def _output(
-    port: OutputPort,
-    snapshots: Snapshots,
-    own_schema: str,
-    keys: _Keys,
-    taken: set[str],
-) -> dict[str, Any]:
+def _output(port: OutputPort, tables: list[TableLocation]) -> dict[str, Any]:
     return {
         "port": port.name,
         "contract_id": str(port.contract_id) if port.contract_id else "",
         "version": (port.version or "") if port.contract_id else "",
-        "tables": _port_tables(
-            port.name, _snapshot(port, snapshots), own_schema, keys, taken
-        ),
+        "tables": _context_tables(tables),
     }
 
 
-def _input(port: InputPort, snapshots: Snapshots, keys: _Keys) -> dict[str, Any]:
-    if port.contract_id is None:
-        return {
-            "port": port.name,
-            "contract_id": "",
-            "version": "",
-            "external": True,
-            "tables": [],
-        }
-    producer = next((r for r in port.produced_by if r.domain), None)
-    fallback = _schema(producer.domain, producer.name) if producer else None
+def _input(port: InputPort, tables: list[TableLocation]) -> dict[str, Any]:
     return {
         "port": port.name,
-        "contract_id": str(port.contract_id),
-        "version": port.version or "",
-        "external": False,
-        "tables": _port_tables(port.name, _snapshot(port, snapshots), fallback, keys),
+        "contract_id": str(port.contract_id) if port.contract_id else "",
+        "version": (port.version or "") if port.contract_id else "",
+        "external": port.contract_id is None,
+        "tables": _context_tables(tables),
     }
 
 
@@ -240,13 +121,15 @@ def _owner_email(team: dict[str, Any]) -> str:
 
 
 def _conventions(
-    product: DataProduct, snapshots: Snapshots, outputs: list[dict[str, Any]]
+    product: DataProduct,
+    snapshots: Snapshots,
+    outputs: Mapping[str, list[TableLocation]],
 ) -> tuple[tuple[str, str], ...]:
     return tuple(
-        (port.name, data["tables"][0]["locations"]["dev"])
-        for port, data in zip(product.output_ports, outputs, strict=True)
+        (port.name, outputs[port.name][0].locations["dev"])
+        for port in product.output_ports
         if port.contract_id is not None
-        and _server(_snapshot(port, snapshots), "dev") is None
+        and server(snapshot(port, snapshots), "dev") is None
     )
 
 
@@ -265,14 +148,10 @@ def build_scaffold_plan(
     `repo` the name of the product's existing repository, if any.
     """
     name = repo or repo_name(product)
-    keys, taken = _Keys(), set[str]()
-    # The repository's name, not the product's: a same-name product's suffixed
-    # repository gets its own schema, so neither writes the other's tables.
-    own_schema = _snake(name.removeprefix("dp-"))
-    outputs = [
-        _output(p, snapshots, own_schema, keys, taken) for p in product.output_ports
-    ]
-    inputs = [_input(p, snapshots, keys) for p in product.input_ports]
+    out_tables = output_tables(product, snapshots, name)
+    in_tables = input_tables(product, snapshots, out_tables)
+    outputs = [_output(p, out_tables[p.name]) for p in product.output_ports]
+    inputs = [_input(p, in_tables[p.name]) for p in product.input_ports]
     tier = product_tier(product, tiers)
     context: dict[str, Any] = {
         "product_name": product.name,
@@ -299,20 +178,28 @@ def build_scaffold_plan(
         template_dir=_TEMPLATE_DIRS[implementation.language],
         tier=tier,
         context=context,
-        conventions=_conventions(product, snapshots, outputs),
+        conventions=_conventions(product, snapshots, out_tables),
     )
 
 
-def platform_files(product: DataProduct, tier: int) -> dict[str, bytes]:
+def platform_files(
+    product: DataProduct, tier: int, client_id: str | None = None
+) -> dict[str, bytes]:
     """The files the platform owns in a scaffolded repository: the product's ODPS
-    document and the platform's own `.dmplt/platform.yaml`, read by CI."""
+    document and the platform's own `.dmplt/platform.yaml`, read by CI. With the
+    domain principal's `client_id`, CI deploys as the product's domain."""
     if product.implementation is None:
         raise ValueError("Platform files need the product's implementation")
-    platform = {
+    implementation = dataclasses.asdict(product.implementation)
+    implementation.pop("identity")
+    platform: dict[str, Any] = {
         "product_id": str(product.id),
         "tier": tier,
-        "implementation": dataclasses.asdict(product.implementation),
+        "implementation": implementation,
     }
+    if client_id:
+        platform["domain_id"] = str(product.domain_id)
+        platform["databricks"] = {"dev": {"client_id": client_id}}
     return {
         "odps.yaml": (_ODPS_HEADER.format(id=product.id) + odps_yaml(product)).encode(),
         ".dmplt/platform.yaml": (

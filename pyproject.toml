@@ -119,4 +119,4 @@ skips = ["B608"]
 
 [tool.mutmut]
 paths_to_mutate = "backend/domain/entities/,backend/domain/value_objects/,backend/use_cases/"
-runner = "python -m pytest tests/unit/ -x -q --no-header"
+runner = "python -m pytest tests/unit/ -x -q --no-header -p no:cacheprovider -p mutmut_config"

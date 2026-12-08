@@ -65,6 +65,7 @@ _DEPRECATED_STATUSES = frozenset({"deprecated", RETIRED_PRODUCT})
 LANGUAGES = ("python", "scala")
 ENGINES = ("pyspark", "polars")
 TEMPLATES = ("pipeline", "ml-model")
+IDENTITIES = ("organization", "domain")
 
 
 class DataProductRuleError(Exception):
@@ -86,6 +87,9 @@ class Implementation:
     engine: str | None
     template: str | None
     scaffold_ref: str
+    # Who the repository deploys as: the organization-wide principal (repositories
+    # scaffolded before domain identities) or its domain's principal.
+    identity: str = "organization"
 
     def __post_init__(self) -> None:
         if self.language == "python":
@@ -102,6 +106,8 @@ class Implementation:
             )
         else:
             broken = ["Language must be python or scala"]
+        if self.identity not in IDENTITIES:
+            broken.append("Identity must be organization or domain")
         if broken:
             raise DataProductRuleError(broken)
 

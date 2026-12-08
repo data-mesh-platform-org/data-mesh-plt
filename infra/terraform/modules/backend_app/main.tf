@@ -12,7 +12,7 @@ data "azurerm_resource_group" "main" {
 locals {
   # The GitHub App private key is imported into the vault once by an operator
   # (`az keyvault key import --ops sign`) and is not managed here, so it never
-  # reaches Terraform state. See docs/superpowers/specs/2026-11-22-github-app-auth-design.md.
+  # reaches Terraform state.
   github_app_key_name = "github-app"
 }
 

@@ -118,4 +118,5 @@ def test_the_response_carries_the_implementation():
         "engine": None,
         "template": None,
         "scaffold_ref": "v2.0.0",
+        "identity": "organization",
     }
