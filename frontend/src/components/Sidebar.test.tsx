@@ -9,13 +9,18 @@ const logout = vi.fn()
 let theme: 'light' | 'dark' = 'dark'
 
 vi.mock('../contexts/ThemeContext', () => ({ useTheme: () => ({ theme, toggle }) }))
-vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: makeUser({ username: 'ana.ribeiro' }), logout }) }))
+let role = 'admin'
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: () => ({ user: makeUser({ username: 'ana.ribeiro', role }), logout }),
+}))
 vi.mock('../lib/api', () => ({ post: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../lib/auth', () => ({ getRefreshToken: () => 'refresh' }))
 vi.mock('../hooks/useDataProducts', () => ({ useDataProducts: () => ({ data: [makeProduct(), makeProduct({ id: 'p2' })] }) }))
 vi.mock('../hooks/useDataContracts', () => ({ useDataContracts: () => ({ data: [makeContract()] }) }))
 vi.mock('../hooks/useDomains', () => ({ useAllDomains: () => ({ data: [makeDomain()] }) }))
 vi.mock('../hooks/useUsers', () => ({ useUsers: () => ({ data: undefined }) }))
+const useAccessRequests = vi.fn((_kind: string, enabled: boolean) => ({ data: enabled ? [{ id: 'r1' }, { id: 'r2' }] : undefined }))
+vi.mock('../hooks/useAccess', () => ({ useAccessRequests: (kind: string, enabled: boolean) => useAccessRequests(kind, enabled) }))
 
 function Where() {
   const { pathname, search } = useLocation()
@@ -41,6 +46,8 @@ function renderSidebar(path = '/dashboard') {
 }
 
 beforeEach(() => {
+  role = 'admin'
+  useAccessRequests.mockClear()
   theme = 'dark'
   toggle.mockClear()
   logout.mockClear()
@@ -53,6 +60,18 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: /^Data contracts\s*1$/ })).toHaveAttribute('href', '/data-contracts')
     expect(screen.getByRole('link', { name: /^Domains\s*1$/ })).toHaveAttribute('href', '/domains')
     expect(screen.getByRole('link', { name: 'Users' })).toHaveAttribute('href', '/users')
+  })
+
+  it('links the access requests, with no count for someone who decides nothing', () => {
+    renderSidebar()
+    expect(screen.getByRole('link', { name: 'Access requests' })).toHaveAttribute('href', '/access-requests')
+    expect(useAccessRequests).toHaveBeenCalledWith('inbox', false)
+  })
+
+  it.each(['DATA_OWNER', 'PLATFORM_ADMIN'])('counts the inbox of a decider (%s)', (decider) => {
+    role = decider
+    renderSidebar()
+    expect(screen.getByRole('link', { name: /^Access requests\s*2$/ })).toBeInTheDocument()
   })
 
   it('marks the current section', () => {

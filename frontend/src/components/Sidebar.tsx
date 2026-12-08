@@ -8,6 +8,8 @@ import { useDataProducts } from '../hooks/useDataProducts'
 import { useDataContracts } from '../hooks/useDataContracts'
 import { useAllDomains } from '../hooks/useDomains'
 import { useUsers } from '../hooks/useUsers'
+import { useAccessRequests } from '../hooks/useAccess'
+import { decides } from '../lib/access'
 import Mark from './brand/Mark'
 import { Avatar } from './ui/Glyphs'
 import {
@@ -19,6 +21,7 @@ import {
   OverviewIcon,
   PlusIcon,
   ProductIcon,
+  ShieldIcon,
   SignOutIcon,
   SunIcon,
   UsersIcon,
@@ -137,6 +140,8 @@ export default function Sidebar() {
   const { data: contracts } = useDataContracts()
   const { data: domains } = useAllDomains()
   const { data: users } = useUsers()
+  // Deciders see how many requests wait for them.
+  const { data: inbox } = useAccessRequests('inbox', decides(user?.role))
 
   async function handleLogout() {
     setIsLoggingOut(true)
@@ -169,6 +174,7 @@ export default function Sidebar() {
         <NavItemLink to="/data-products" label="Marketplace" icon={MarketplaceIcon} count={products?.length} />
         <NavItemLink to="/data-contracts" label="Data contracts" icon={ContractIcon} count={contracts?.length} />
         <NavItemLink to="/domains" label="Domains" icon={DomainIcon} count={domains?.length} />
+        <NavItemLink to="/access-requests" label="Access requests" icon={ShieldIcon} count={inbox?.length || undefined} />
         <p className="px-2.5 pb-1.5 pt-4 text-[11px] font-medium text-tx3">Admin</p>
         <NavItemLink to="/users" label="Users" icon={UsersIcon} count={users?.length} />
       </nav>

@@ -38,10 +38,11 @@ export function useRequestAccess() {
   })
 }
 
-export function useAccessRequests(kind: 'inbox' | 'mine') {
+export function useAccessRequests(kind: 'inbox' | 'mine', enabled = true) {
   return useQuery<AccessRequest[]>({
     queryKey: KEYS.list(kind),
     queryFn: () => get<AccessRequest[]>(`/access-requests?${kind}=true`),
+    enabled,
   })
 }
 
