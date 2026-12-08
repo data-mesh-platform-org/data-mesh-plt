@@ -193,3 +193,37 @@ def test_remove_domain_member(admin_client):
     app.dependency_overrides[get_remove_domain_member_use_case] = lambda: mock_uc
     resp = admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}")
     assert resp.status_code == 204
+
+
+# --- Databricks identity state ---
+
+
+def test_list_domains_reports_no_identity(admin_client):
+    mock_uc = AsyncMock()
+    mock_uc.execute.return_value = [_domain()]
+    app.dependency_overrides[get_list_domains_use_case] = lambda: mock_uc
+    data = admin_client.get("/api/v1/domains").json()
+    assert data[0]["identity_status"] == "none"
+    assert data[0]["databricks_client_id"] is None
+
+
+def test_list_domains_reports_ready_identity(admin_client):
+    domain = _domain()
+    domain.databricks_identity = {"dev": {"client_id": "app-id-1"}}
+    domain.identity_requested_at = NOW
+    mock_uc = AsyncMock()
+    mock_uc.execute.return_value = [domain]
+    app.dependency_overrides[get_list_domains_use_case] = lambda: mock_uc
+    data = admin_client.get("/api/v1/domains").json()
+    assert data[0]["identity_status"] == "ready"
+    assert data[0]["databricks_client_id"] == "app-id-1"
+
+
+def test_list_domains_reports_pending_identity(admin_client):
+    domain = _domain()
+    domain.identity_requested_at = NOW
+    mock_uc = AsyncMock()
+    mock_uc.execute.return_value = [domain]
+    app.dependency_overrides[get_list_domains_use_case] = lambda: mock_uc
+    data = admin_client.get("/api/v1/domains").json()
+    assert data[0]["identity_status"] == "pending"

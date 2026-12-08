@@ -1,9 +1,11 @@
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend.domain.domain_identity import dev_client_id, identity_status
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
 from backend.domain.value_objects.user_role import UserRole
@@ -46,6 +48,9 @@ _admin_or_owner = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_OWNER)
 
 
 def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
+    status = identity_status(
+        domain.databricks_identity, domain.identity_requested_at, datetime.now(UTC)
+    )
     return DomainWithMembersResponse(
         id=domain.id,
         name=domain.name,
@@ -63,6 +68,8 @@ def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
         contract_count=domain.contract_count,
         created_at=domain.created_at,
         updated_at=domain.updated_at,
+        identity_status=status,
+        databricks_client_id=dev_client_id(domain.databricks_identity),
     )
 
 

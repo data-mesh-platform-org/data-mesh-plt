@@ -4,6 +4,7 @@ from backend.interface.routers.auth import router as auth_router
 from backend.interface.routers.data_contract import router as data_contract_router
 from backend.interface.routers.data_product import router as data_product_router
 from backend.interface.routers.domains import router as domains_router
+from backend.interface.routers.internal import router as internal_router
 from backend.interface.routers.product_repository import (
     router as product_repository_router,
 )
@@ -21,3 +22,4 @@ api_router.include_router(
     product_repository_router, prefix="/api/v1", tags=["Data Products"]
 )
 api_router.include_router(domains_router, prefix="/api/v1", tags=["Domains"])
+api_router.include_router(internal_router, prefix="/api/v1", tags=["Internal"])
