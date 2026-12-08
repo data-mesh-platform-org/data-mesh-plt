@@ -1,0 +1,464 @@
+"""The reconcile pass, with in-memory repositories and a fake Unity Catalog."""
+
+import dataclasses
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import yaml
+
+from backend.domain.entities.access_request import AccessRequest, GrantState
+from backend.domain.entities.data_product import DataProduct, OutputPort
+from backend.domain.entities.domain import Domain, DomainMember
+from backend.domain.entities.user import User
+from backend.domain.value_objects.email import Email
+from backend.infra.databricks_client import DatabricksError
+from backend.infra.unity_catalog_grants import UnknownPrincipal
+from backend.use_cases.data_access.reconcile import ReconcileAccess, Scope
+from backend.use_cases.data_access.reconcile_core import Securable
+
+NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
+CONTRACT = uuid.uuid4()
+DEV = "dev.risco_exposicao"
+
+
+def _table(name, env="dev"):
+    return Securable("table", f"{env}.risco_exposicao.{name}")
+
+
+def _schema(env="dev"):
+    return Securable("schema", f"{env}.risco_exposicao")
+
+
+# --- fakes ---------------------------------------------------------------------
+
+
+class FakeRequests:
+    def __init__(self, requests=()):
+        self.requests = list(requests)
+        self.states: dict[tuple, GrantState] = {}
+        self.runs = []
+        self.expired_at = []
+
+    async def approved(self, product_ids=None):
+        return [
+            r
+            for r in self.requests
+            if r.status == "approved"
+            and (product_ids is None or r.product_id in product_ids)
+        ]
+
+    async def expire_due(self, now):
+        self.expired_at.append(now)
+        pairs = []
+        for i, r in enumerate(self.requests):
+            if r.status == "approved" and r.expires_at and r.expires_at <= now:
+                self.requests[i] = dataclasses.replace(r, status="expired")
+                pairs.append((r.product_id, r.port_name))
+        return pairs
+
+    async def record_states(self, rows, ports=()):
+        for key in [k for k in self.states if (k[0], k[1]) in set(ports)]:
+            del self.states[key]
+        for row in rows:
+            self.states[row[:5]] = row
+
+    async def states_for_products(self, product_ids):
+        return [s for s in self.states.values() if s.product_id in product_ids]
+
+    async def record_run(self, summary):
+        self.runs.append(summary)
+
+
+class _Listing:
+    def __init__(self, items):
+        self.items = items
+
+    async def list(self):
+        return list(self.items)
+
+
+class FakeContracts:
+    def __init__(self, versions):
+        # (contract_id, version) -> ODCS document
+        self.versions = versions
+
+    async def get_version_yamls(self, refs):
+        return {r: yaml.safe_dump(self.versions[r]) for r in refs if r in self.versions}
+
+
+class FakeGrants:
+    """Unity Catalog: securable -> {(principal, privilege)}; absent = not created."""
+
+    def __init__(self, existing):
+        self.grants = {s: set(g) for s, g in existing.items()}
+        self.failing: set[Securable] = set()
+        self.unknown: set[str] = set()
+        self.patches = []
+
+    async def current(self, securable):
+        if securable in self.failing:
+            raise DatabricksError(500, "boom")
+        if securable not in self.grants:
+            return None
+        return set(self.grants[securable])
+
+    async def apply(self, securable, add, remove):
+        if securable in self.failing:
+            raise DatabricksError(500, "boom")
+        if self.unknown & {p for p, privs in add.items() if privs}:
+            raise UnknownPrincipal(400, "PRINCIPAL_DOES_NOT_EXIST")
+        self.patches.append((securable, add, remove))
+        for principal, privileges in add.items():
+            self.grants[securable] |= {(principal, p) for p in privileges}
+        for principal, privileges in remove.items():
+            self.grants[securable] -= {(principal, p) for p in privileges}
+
+
+# --- the world -------------------------------------------------------------------
+
+
+class World:
+    """Risco produces Exposicao (port `exposicao`, tables exposicao and limites);
+    olga is a member of Risco; ana and bob are other users; Cobranca is another
+    domain, with a principal in dev only."""
+
+    def __init__(self, tables=("exposicao", "limites"), max_ratio=0.2, max_count=50):
+        self.olga = User(uuid.uuid4(), "olga", Email("olga@x.io"))
+        self.ana = User(uuid.uuid4(), "ana", Email("ana@x.io"))
+        self.bob = User(uuid.uuid4(), "bob", Email("bob@x.io"))
+        self.risco = Domain(
+            uuid.uuid4(),
+            "Risco",
+            members=[DomainMember(self.olga.id, "olga", "member")],
+            databricks_identity={"dev": {"client_id": "risco-app"}},
+        )
+        self.cobranca = Domain(
+            uuid.uuid4(), "Cobranca", databricks_identity={"dev": {"client_id": "cob-app"}}
+        )
+        self.contracts = FakeContracts(
+            {
+                (CONTRACT, "1.0.0"): {"schema": [{"name": t} for t in tables]},
+                (CONTRACT, "2.0.0"): {"schema": [{"name": tables[0]}]},
+            }
+        )
+        self.product = self._product("1.0.0")
+        self.requests = FakeRequests()
+        self.uc = FakeGrants(
+            {_table(t): set() for t in tables} | {_schema(): set()}
+        )
+        self.max_ratio, self.max_count = max_ratio, max_count
+
+    def _product(self, version, ports=("exposicao",)):
+        return DataProduct(
+            id=getattr(self, "product", None) and self.product.id or uuid.uuid4(),
+            name="Exposicao",
+            domain_id=self.risco.id,
+            domain="Risco",
+            output_ports=[OutputPort(p, CONTRACT, version) for p in ports],
+        )
+
+    def approve(self, *, user=None, domain=None, port="exposicao", **extra):
+        request = AccessRequest(
+            id=uuid.uuid4(),
+            product_id=self.product.id,
+            port_name=port,
+            contract_id=CONTRACT,
+            grantee_user_id=user.id if user else None,
+            grantee_domain_id=domain.id if domain else None,
+            **({"status": "approved"} | extra),
+        )
+        self.requests.requests.append(request)
+        return request
+
+    def reconciler(self, grants="default"):
+        return ReconcileAccess(
+            requests=self.requests,
+            products=_Listing([self.product]),
+            contracts=self.contracts,
+            domains=_Listing([self.risco, self.cobranca]),
+            users=_Listing([self.olga, self.ana, self.bob]),
+            grants=self.uc if grants == "default" else grants,
+            now=lambda: NOW,
+            max_ratio=self.max_ratio,
+            max_count=self.max_count,
+        )
+
+    def state(self, table, principal, env="dev"):
+        found = self.requests.states.get(
+            (self.product.id, "exposicao", env, f"{env}.risco_exposicao.{table}", principal)
+        )
+        return found.result if found else None
+
+
+@pytest.fixture
+def world():
+    return World()
+
+
+# --- tests -----------------------------------------------------------------------
+
+
+async def test_an_approved_person_gets_select_and_use_schema(world):
+    world.approve(user=world.ana)
+    summary = await world.reconciler().run()
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("limites")]
+    assert ("ana@x.io", "USE_SCHEMA") in world.uc.grants[_schema()]
+    assert world.state("exposicao", "ana@x.io") == "applied"
+    assert (summary.stopped, summary.errors) == (False, 0)
+
+
+async def test_members_of_the_producing_domain_read_without_a_request(world):
+    summary = await world.reconciler().run()
+    assert ("olga@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert ("olga@x.io", "USE_SCHEMA") in world.uc.grants[_schema()]
+    # Two tables and the schema.
+    assert summary.added == 3
+
+
+async def test_an_approved_domain_reads_through_its_principal(world):
+    world.approve(domain=world.cobranca)
+    await world.reconciler().run()
+    assert ("cob-app", "SELECT") in world.uc.grants[_table("exposicao")]
+
+
+async def test_a_revoked_request_loses_its_grants(world):
+    world.uc.grants[_table("exposicao")] |= {("ana@x.io", "SELECT")}
+    world.uc.grants[_schema()] |= {("ana@x.io", "USE_SCHEMA")}
+    world.approve(user=world.ana, status="revoked")
+    summary = await world.reconciler().run(force=True)
+    assert ("ana@x.io", "SELECT") not in world.uc.grants[_table("exposicao")]
+    assert ("ana@x.io", "USE_SCHEMA") not in world.uc.grants[_schema()]
+    assert summary.removed == 2
+
+
+async def test_a_table_not_yet_created_waits_and_is_never_a_removal(world):
+    del world.uc.grants[_table("limites")]
+    world.approve(user=world.ana)
+    summary = await world.reconciler().run()
+    assert world.state("limites", "ana@x.io") == "waiting_for_table"
+    assert world.state("exposicao", "ana@x.io") == "applied"
+    assert summary.removed == 0
+    # pre and pro have no tables either: 2 tables x 2 principals x 3 environments,
+    # minus the 2 applied in dev.
+    assert summary.waiting == 10
+
+
+async def test_a_domain_without_a_principal_in_an_environment(world):
+    world.uc.grants[_table("exposicao", "pro")] = set()
+    world.approve(domain=world.cobranca)
+    await world.reconciler().run()
+    assert world.state("exposicao", "Cobranca", env="pro") == "no_databricks_principal"
+    assert world.state("exposicao", "cob-app") == "applied"
+
+
+async def test_a_person_databricks_does_not_know(world):
+    world.approve(user=world.ana)
+    world.uc.unknown = {"ana@x.io"}
+    summary = await world.reconciler().run()
+    assert world.state("exposicao", "ana@x.io") == "no_databricks_principal"
+    assert world.state("exposicao", "olga@x.io") == "applied"
+    assert ("olga@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert summary.errors == 0
+
+
+def _stale(world, n):
+    """`n` managed users with leftover grants on both tables and the schema."""
+    users = [User(uuid.uuid4(), f"u{i}", Email(f"u{i}@x.io")) for i in range(n)]
+    for u in users:
+        world.uc.grants[_table("exposicao")].add((str(u.email), "SELECT"))
+        world.uc.grants[_table("limites")].add((str(u.email), "SELECT"))
+        world.uc.grants[_schema()].add((str(u.email), "USE_SCHEMA"))
+    return users
+
+
+def _with_users(world, users):
+    reconciler = world.reconciler()
+    reconciler._users = _Listing([world.olga, world.ana, world.bob, *users])
+    return reconciler
+
+
+async def test_a_full_pass_that_would_remove_too_much_stops(world):
+    users = _stale(world, 2)
+    # olga's three grants are in place, the two stale users have six.
+    world.uc.grants[_table("exposicao")].add(("olga@x.io", "SELECT"))
+    world.uc.grants[_table("limites")].add(("olga@x.io", "SELECT"))
+    world.uc.grants[_schema()].add(("olga@x.io", "USE_SCHEMA"))
+    summary = await _with_users(world, users).run()
+    assert summary.stopped is True
+    assert summary.stop_reason == "Would remove 6 of 9 managed grants"
+    assert world.uc.patches == []
+    assert world.requests.runs == [summary]
+    assert world.requests.states == {}
+
+
+async def test_force_applies_a_stopped_pass(world):
+    users = _stale(world, 2)
+    summary = await _with_users(world, users).run(force=True)
+    assert (summary.stopped, summary.forced, summary.removed) == (False, True, 6)
+    assert ("u0@x.io", "SELECT") not in world.uc.grants[_table("exposicao")]
+
+
+async def test_the_count_limit_stops_a_pass_too():
+    world = World(max_ratio=1.0, max_count=5)
+    users = _stale(world, 2)
+    summary = await _with_users(world, users).run()
+    assert summary.stop_reason == "Would remove 6 of 6 managed grants"
+
+
+async def test_a_pass_scoped_to_one_port_is_exempt_from_the_limit(world):
+    users = _stale(world, 2)
+    summary = await _with_users(world, users).run(Scope(world.product.id, "exposicao"))
+    assert (summary.stopped, summary.removed) == (False, 6)
+    assert world.requests.runs == []
+
+
+async def test_a_dry_run_lists_changes_and_applies_nothing(world):
+    world.approve(user=world.ana, expires_at=NOW - timedelta(days=1))
+    world.approve(user=world.bob)
+    summary = await world.reconciler().run(dry_run=True)
+    assert world.uc.patches == []
+    assert world.requests.expired_at == []
+    assert world.requests.states == {}
+    assert summary.dry_run is True
+    assert {
+        "action": "add",
+        "securable": f"{DEV}.exposicao",
+        "principal": "bob@x.io",
+        "privilege": "SELECT",
+    } in summary.changes
+    assert summary.added == len([c for c in summary.changes if c["action"] == "add"])
+    assert world.requests.runs == [summary]
+
+
+async def test_a_dry_run_reports_that_it_would_stop(world):
+    users = _stale(world, 2)
+    summary = await _with_users(world, users).run(dry_run=True)
+    assert summary.stopped is True
+    assert world.uc.patches == []
+
+
+async def test_a_databricks_error_on_one_table_does_not_stop_the_pass(world):
+    world.uc.failing = {_table("limites")}
+    world.approve(user=world.ana)
+    summary = await world.reconciler().run()
+    assert (summary.errors, summary.stopped) == (1, False)
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert world.state("limites", "ana@x.io") == "error"
+    assert world.state("exposicao", "ana@x.io") == "applied"
+
+
+async def test_databricks_unreachable_removes_nothing(world):
+    world.uc.grants[_table("exposicao")].add(("bob@x.io", "SELECT"))
+    world.uc.failing = {_table("exposicao"), _table("limites"), _schema()}
+    summary = await world.reconciler().run()
+    assert (summary.stopped, summary.removed, summary.added) == (False, 0, 0)
+    assert summary.errors == 3
+    assert ("bob@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+
+
+async def test_expiry_comes_first_and_its_grants_go_in_the_same_pass(world):
+    world.uc.grants[_table("exposicao")].add(("ana@x.io", "SELECT"))
+    world.approve(user=world.ana, expires_at=NOW - timedelta(minutes=1))
+    await world.reconciler().run(force=True)
+    assert world.requests.requests[0].status == "expired"
+    assert ("ana@x.io", "SELECT") not in world.uc.grants[_table("exposicao")]
+
+
+async def test_a_scoped_pass_expires_nothing(world):
+    world.approve(user=world.ana, expires_at=NOW - timedelta(minutes=1))
+    await world.reconciler().run(Scope(world.product.id, "exposicao"))
+    assert world.requests.expired_at == []
+
+
+async def test_a_table_dropped_by_a_new_contract_version(world):
+    """The port moves to 2.0.0, which keeps exposicao and drops limites."""
+    world.approve(user=world.ana)
+    await world.reconciler().run()
+    world.product = world._product("2.0.0")
+    await world.reconciler().run(Scope(world.product.id, "exposicao"))
+    assert ("ana@x.io", "SELECT") not in world.uc.grants[_table("limites")]
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert ("ana@x.io", "USE_SCHEMA") in world.uc.grants[_schema()]
+    assert world.state("limites", "ana@x.io") is None
+
+
+async def test_a_scoped_pass_keeps_the_schema_another_port_needs(world):
+    """Both ports write to the product's schema; ana reads only `alerta`."""
+    world.contracts.versions[(CONTRACT, "1.0.0")] = {"schema": [{"name": "exposicao"}]}
+    other = uuid.uuid4()
+    world.contracts.versions[(other, "1.0.0")] = {"schema": [{"name": "alerta"}]}
+    world.product = DataProduct(
+        id=world.product.id,
+        name="Exposicao",
+        domain_id=world.risco.id,
+        domain="Risco",
+        output_ports=[
+            OutputPort("exposicao", CONTRACT, "1.0.0"),
+            OutputPort("alerta", other, "1.0.0"),
+        ],
+    )
+    world.uc.grants[_table("alerta")] = {("ana@x.io", "SELECT")}
+    world.uc.grants[_schema()] = {("ana@x.io", "USE_SCHEMA")}
+    world.approve(user=world.ana, port="alerta")
+    await world.reconciler().run(Scope(world.product.id, "exposicao"))
+    assert ("ana@x.io", "USE_SCHEMA") in world.uc.grants[_schema()]
+
+
+async def test_a_port_without_a_contract_grants_nothing(world):
+    world.product = DataProduct(
+        id=world.product.id,
+        name="Exposicao",
+        domain_id=world.risco.id,
+        domain="Risco",
+        output_ports=[OutputPort("exposicao")],
+    )
+    summary = await world.reconciler().run()
+    assert (summary.added, world.uc.patches) == (0, [])
+
+
+async def test_grants_outside_the_platform_are_reported_per_product(world):
+    world.uc.grants[_table("exposicao")].add(("manual-group", "SELECT"))
+    world.uc.grants[Securable("catalog", "dev")] = {("account users", "USE_CATALOG")}
+    summary = await world.reconciler().run()
+    unmanaged = summary.unmanaged[str(world.product.id)]
+    assert {
+        "securable": f"{DEV}.exposicao",
+        "principal": "manual-group",
+        "privilege": "SELECT",
+    } in unmanaged
+    assert {
+        "securable": "dev",
+        "principal": "account users",
+        "privilege": "USE_CATALOG",
+    } in unmanaged
+    assert ("manual-group", "SELECT") in world.uc.grants[_table("exposicao")]
+
+
+async def test_a_full_pass_records_its_summary_and_a_scoped_one_does_not(world):
+    full = await world.reconciler().run()
+    await world.reconciler().run(Scope(world.product.id))
+    assert world.requests.runs == [full]
+    assert (full.started_at, full.finished_at) == (NOW, NOW)
+
+
+async def test_without_databricks_nothing_happens(world):
+    world.approve(user=world.ana, expires_at=NOW - timedelta(minutes=1))
+    summary = await world.reconciler(grants=None).run()
+    assert (summary.stopped, summary.stop_reason) == (
+        True,
+        "Databricks is not configured",
+    )
+    assert world.requests.runs == []
+    assert world.requests.expired_at == []
+
+
+def test_the_dependency_changes_no_grants_without_databricks():
+    from backend.infra.unity_catalog_grants import UnityCatalogGrants
+    from backend.interface.dependencies import get_reconcile_access
+
+    repos = [object()] * 5
+    assert get_reconcile_access(*repos, databricks=None)._grants is None
+    with_client = get_reconcile_access(*repos, databricks=object())
+    assert isinstance(with_client._grants, UnityCatalogGrants)

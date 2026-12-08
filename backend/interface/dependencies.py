@@ -1,9 +1,12 @@
+from datetime import UTC, datetime
 from functools import cache
 
 import httpx
 from fastapi import Depends
 
 from backend.infra.config import (
+    ACCESS_MAX_REMOVAL_RATIO,
+    ACCESS_MAX_REMOVALS,
     CI_WORKFLOWS_REPO,
     DATABRICKS_HOST,
     GITHUB_APP_CLIENT_ID,
@@ -36,9 +39,11 @@ from backend.infra.repositories.stakeholder_repository import (
 )
 from backend.infra.repositories.user_repository import PostgresUserRepository
 from backend.infra.scaffold_renderer import ScaffoldRenderer
+from backend.infra.unity_catalog_grants import UnityCatalogGrants
 from backend.use_cases.auth.login import LoginUseCase
 from backend.use_cases.auth.logout import LogoutUseCase
 from backend.use_cases.auth.refresh import RefreshUseCase
+from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.data_contract.create import CreateDataContractUseCase
 from backend.use_cases.data_contract.delete import DeleteDataContractUseCase
 from backend.use_cases.data_contract.get import GetDataContractUseCase
@@ -384,3 +389,28 @@ def get_remove_stakeholder_use_case(
     repo=Depends(get_stakeholder_repository),
 ) -> RemoveStakeholderUseCase:
     return RemoveStakeholderUseCase(repo)
+
+
+# --- Access requests ---
+
+
+def get_reconcile_access(
+    requests=Depends(get_access_request_repository),
+    products=Depends(get_data_product_repository),
+    contracts=Depends(get_data_contract_repository),
+    domains=Depends(get_domain_repository),
+    users=Depends(get_user_repository),
+    databricks: DatabricksClient | None = Depends(get_databricks_client),
+) -> ReconcileAccess:
+    """Grants stay untouched when Databricks is not configured: the pass says so."""
+    return ReconcileAccess(
+        requests,
+        products,
+        contracts,
+        domains,
+        users,
+        UnityCatalogGrants(databricks) if databricks else None,
+        now=lambda: datetime.now(UTC),
+        max_ratio=ACCESS_MAX_REMOVAL_RATIO,
+        max_count=ACCESS_MAX_REMOVALS,
+    )
