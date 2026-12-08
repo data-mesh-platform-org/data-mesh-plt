@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 USER_REMOVED = "User removed"
 DOMAIN_REMOVED = "Domain removed"
 PORT_GONE = "Port removed or its contract changed"
+PRODUCT_REMOVED = "Product removed"
 
 
 async def reconcile_quietly(
@@ -74,6 +75,19 @@ async def end_access_of_domain(
         return
     pairs = await requests.revoke_for(domain_id=domain_id, reason=DOMAIN_REMOVED)
     await reconcile_quietly(reconcile, _scopes(pairs))
+
+
+async def end_access_to_product(
+    product: DataProduct, requests, reconcile: ReconcileAccess
+) -> None:
+    """Before a product is deleted: the requests to its ports are revoked and
+    every grant on its tables removed. Its requests and grant states go with it,
+    so afterwards nothing would ever read those tables again."""
+    for port in product.output_ports:
+        await requests.revoke_for(
+            product_port=(product.id, port.name), reason=PRODUCT_REMOVED
+        )
+    await reconcile_quietly(reconcile, [Scope(product.id, gone=True)])
 
 
 async def after_membership_change(

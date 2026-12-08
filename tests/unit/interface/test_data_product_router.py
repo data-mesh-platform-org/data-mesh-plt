@@ -897,3 +897,42 @@ def test_a_failed_reconcile_does_not_block_the_update(admin_client):
         _ports(OutputPort("orders", CONTRACT_ID, "2.0.0", id=PORT_ID)),
     )
     assert _put(admin_client).status_code == 200
+
+
+# ── Deleting a product ends the access to its tables first ─────────────────
+
+
+def _deleting(spies, product):
+    _use(get_get_data_product_use_case).execute.return_value = product
+    delete = _use(get_delete_data_product_use_case)
+    delete.execute.side_effect = spies.record("delete", True)
+
+
+def test_deleting_a_product_revokes_and_reconciles_before_the_delete(admin_client):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    _deleting(
+        spies,
+        _ports(
+            OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+            OutputPort("old", None, None, id=uuid.uuid4()),
+        ),
+    )
+    assert admin_client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 204
+    assert spies.names() == ["revoke", "revoke", "reconcile", "delete"]
+    assert {c[1]["product_port"] for c in spies.calls[:2]} == {
+        (PRODUCT_ID, "orders"),
+        (PRODUCT_ID, "old"),
+    }
+    assert spies.calls[2][1] == Scope(PRODUCT_ID, gone=True)
+
+
+def test_a_failed_reconcile_does_not_block_deleting_a_product(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies(reconcile_error=RuntimeError("down")).install()
+    _deleting(spies, _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)))
+    assert admin_client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 204
+    assert spies.names() == ["revoke", "reconcile", "delete"]

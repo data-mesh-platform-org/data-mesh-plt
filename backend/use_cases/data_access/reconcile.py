@@ -63,10 +63,12 @@ Port = tuple["uuid.UUID", str]
 
 @dataclass(frozen=True)
 class Scope:
-    """One product, or one of its ports."""
+    """One product, or one of its ports. `gone`: the product is being deleted, so
+    nothing of it is desired anymore and every grant on its tables goes."""
 
     product_id: uuid.UUID
     port_name: str | None = None
+    gone: bool = False
 
     def covers(self, product_id: uuid.UUID, port_name: str) -> bool:
         return product_id == self.product_id and self.port_name in (None, port_name)
@@ -175,9 +177,13 @@ class ReconcileAccess:
         for n in in_scope:
             tables_of[n.product_id].add(n.table)
         for s in previous:
-            tables_of[s.product_id].add(s.securable)
+            # A failure recorded after a decision names no table.
+            if s.securable.count(".") == 2:
+                tables_of[s.product_id].add(s.securable)
 
         actual = await self._read(tables_of)
+        if scope and scope.gone:
+            needs = [n for n in needs if n.product_id != scope.product_id]
         desired = self._desired_on(needs, actual)
         found = {
             Grant(securable, principal, privilege)

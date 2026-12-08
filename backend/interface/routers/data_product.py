@@ -28,7 +28,10 @@ from backend.domain.interfaces.data_product_repository import IDataProductReposi
 from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
-from backend.interface.access_hooks import after_product_update
+from backend.interface.access_hooks import (
+    after_product_update,
+    end_access_to_product,
+)
 from backend.interface.dependencies import (
     get_access_request_repository,
     get_create_data_product_use_case,
@@ -357,11 +360,14 @@ async def delete_data_product(
     use_case: DeleteDataProductUseCase = Depends(get_delete_data_product_use_case),
     get_use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
     github: GitHubClient | None = Depends(get_github_client),
+    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
     _: User = Depends(get_current_user),
 ):
     product = await get_use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
+    await end_access_to_product(product, requests, reconcile)
     deleted = await use_case.execute(product_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Data product not found")

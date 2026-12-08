@@ -462,3 +462,34 @@ def test_the_dependency_changes_no_grants_without_databricks():
     assert get_reconcile_access(*repos, databricks=None)._grants is None
     with_client = get_reconcile_access(*repos, databricks=object())
     assert isinstance(with_client._grants, UnityCatalogGrants)
+
+
+async def test_a_recorded_failure_without_a_table_is_not_read_as_one(world):
+    """A reconcile that failed after a decision records an error with no table."""
+    world.requests.states[(world.product.id, "exposicao", "", "", "ana@x.io")] = GrantState(
+        world.product.id, "exposicao", "", "", "ana@x.io", "error", "Not applied yet"
+    )
+    read = []
+    current = world.uc.current
+
+    async def spy(securable):
+        read.append(securable)
+        return await current(securable)
+
+    world.uc.current = spy
+    summary = await world.reconciler().run(Scope(world.product.id, "exposicao"))
+    assert all(s.full_name for s in read)
+    assert summary.errors == 0
+    # The pass replaced it with what it found per table.
+    assert not [k for k in world.requests.states if k[3] == ""]
+
+
+async def test_a_product_being_deleted_loses_every_grant_on_its_tables(world):
+    world.approve(user=world.ana)
+    await world.reconciler().run()
+    assert ("olga@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    summary = await world.reconciler().run(Scope(world.product.id, gone=True))
+    for table in ("exposicao", "limites"):
+        assert not {p for p, _ in world.uc.grants[_table(table)]} & {"olga@x.io", "ana@x.io"}
+    assert not {p for p, _ in world.uc.grants[_schema()]} & {"olga@x.io", "ana@x.io"}
+    assert (summary.stopped, summary.removed) == (False, 6)
