@@ -15,6 +15,9 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 // The repository panel has its own tests.
 vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+// The access panel has its own tests.
+const producing = false
+vi.mock('./AccessPanel', () => ({ default: () => <span>access panel</span>, useProducing: () => producing }))
 // Port access has its own tests; here it only says where it rendered.
 vi.mock('./PortAccess', () => ({
   default: ({ kind, port }: { kind: string; port: { name: string } }) => <span>{`access:${kind}:${port.name}`}</span>,

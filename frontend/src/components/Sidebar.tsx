@@ -177,6 +177,9 @@ export default function Sidebar() {
         <NavItemLink to="/access-requests" label="Access requests" icon={ShieldIcon} count={inbox?.length || undefined} />
         <p className="px-2.5 pb-1.5 pt-4 text-[11px] font-medium text-tx3">Admin</p>
         <NavItemLink to="/users" label="Users" icon={UsersIcon} count={users?.length} />
+        {user?.role === 'PLATFORM_ADMIN' && (
+          <NavItemLink to="/admin/access" label="Access reconciliation" icon={ShieldIcon} />
+        )}
       </nav>
 
       {/* Footer */}

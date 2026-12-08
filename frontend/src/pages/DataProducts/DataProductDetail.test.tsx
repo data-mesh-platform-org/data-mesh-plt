@@ -11,6 +11,9 @@ import { makeInput, makeOutput, makeProduct } from '../../test/fixtures'
 
 // The repository panel has its own tests.
 vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+// The access panel has its own tests.
+let producing = false
+vi.mock('./AccessPanel', () => ({ default: () => <span>access panel</span>, useProducing: () => producing }))
 // Port access has its own tests; here it only says where it rendered.
 vi.mock('./PortAccess', () => ({
   default: ({ kind, port }: { kind: string; port: { name: string } }) => <span>{`access:${kind}:${port.name}`}</span>,
@@ -122,5 +125,17 @@ describe('DataProductDetail — access', () => {
     expect(screen.getByText('access:input:cad')).toBeInTheDocument()
     expect(screen.getByText('access:output:exposicao')).toBeInTheDocument()
     expect(screen.getByText('access:output:alerta')).toBeInTheDocument()
+  })
+
+  it('shows who reads the product to its producing domain only', () => {
+    vi.mocked(useDataProduct).mockReturnValue({ data: baseProduct, isLoading: false, error: null } as never)
+    producing = false
+    const { unmount } = renderDetail()
+    expect(screen.queryByText('access panel')).not.toBeInTheDocument()
+    unmount()
+    producing = true
+    renderDetail()
+    expect(screen.getByText('access panel')).toBeInTheDocument()
+    producing = false
   })
 })

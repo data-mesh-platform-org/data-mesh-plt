@@ -68,6 +68,17 @@ describe('Sidebar', () => {
     expect(useAccessRequests).toHaveBeenCalledWith('inbox', false)
   })
 
+  it('links the reconcile page for admins only', () => {
+    renderSidebar()
+    expect(screen.queryByRole('link', { name: 'Access reconciliation' })).not.toBeInTheDocument()
+  })
+
+  it('links the reconcile page for a Platform Admin', () => {
+    role = 'PLATFORM_ADMIN'
+    renderSidebar()
+    expect(screen.getByRole('link', { name: 'Access reconciliation' })).toHaveAttribute('href', '/admin/access')
+  })
+
   it.each(['DATA_OWNER', 'PLATFORM_ADMIN'])('counts the inbox of a decider (%s)', (decider) => {
     role = decider
     renderSidebar()

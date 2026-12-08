@@ -18,11 +18,13 @@ import {
   ProductIcon,
   RepoIcon,
   SchemaIcon,
+  ShieldIcon,
   TrashIcon,
 } from '../../components/icons'
 import { relativeTime } from '../../lib/format'
 import { slugify } from '../../lib/products'
 import DataProductForm from './DataProductForm'
+import AccessPanel, { useProducing } from './AccessPanel'
 import PortAccess from './PortAccess'
 import ProductLineage from './ProductLineage'
 import { productFacts } from './ProductFacts'
@@ -137,6 +139,8 @@ function About({ product }: { product: DataProduct }) {
 
 function Rail({ product }: { product: DataProduct }) {
   const facts = productFacts(product)
+  // Who reads the product is for its producing domain and admins only.
+  const producing = useProducing(product)
   return (
     <aside aria-label="Product details" className="flex min-w-0 flex-[1_1_300px] animate-enter flex-col gap-3.5 [animation-delay:0.14s]">
       {facts.length > 0 && (
@@ -147,6 +151,11 @@ function Rail({ product }: { product: DataProduct }) {
       <Panel title="Repository" icon={<RepoIcon size={15} />}>
         <RepositoryPanel product={product} />
       </Panel>
+      {producing && (
+        <Panel title="Access" icon={<ShieldIcon size={15} />}>
+          <AccessPanel product={product} />
+        </Panel>
+      )}
       <Panel title="Details" icon={<ClockIcon size={15} />}>
         <ul className="px-4 py-1 text-[12.5px]">
           <li className="flex flex-col gap-0.5 border-b border-line py-2.5">
