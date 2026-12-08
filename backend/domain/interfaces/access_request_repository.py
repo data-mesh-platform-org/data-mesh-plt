@@ -94,6 +94,15 @@ class IAccessRequestRepository(ABC):
         domains, in one query."""
 
     @abstractmethod
+    async def domain_access(
+        self,
+        domain_ids: Collection[uuid.UUID],
+        product_ids: Collection[uuid.UUID],
+    ) -> dict[tuple[uuid.UUID, uuid.UUID, str], str]:
+        """(domain, product, port) to "approved" or "pending" for each of these
+        domains, in one query: what an input port's domain reads."""
+
+    @abstractmethod
     async def record_states(
         self, rows: Iterable[GrantState], ports: Collection[Port] = ()
     ) -> None:

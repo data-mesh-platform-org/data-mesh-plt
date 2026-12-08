@@ -660,3 +660,145 @@ def test_odps_export_does_not_provision_a_repository(admin_client):
     github = _github()
     admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}/odps")
     github.create_product_repo.assert_not_awaited()
+
+
+# ── Access per port: one summary for the whole list ─────────────────────────
+
+
+def _access_client(member_of=(), summary=None, domain_access=None, usage=()):
+    from backend.interface.dependencies import get_access_request_repository
+
+    user = User(
+        id=USER_ID,
+        name="Ana",
+        email=Email("ana@example.com"),
+        role=UserRole.DATA_CONSUMER,
+    )
+    db = AsyncMock()
+    db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in member_of]
+    requests = AsyncMock()
+    requests.access_summary.return_value = summary or {}
+    requests.domain_access.return_value = domain_access or {}
+    products = AsyncMock()
+    products.list_port_usage.return_value = list(usage)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_connection] = lambda: db
+    app.dependency_overrides[get_github_client] = lambda: None
+    app.dependency_overrides[get_access_request_repository] = lambda: requests
+    app.dependency_overrides[get_data_product_repository] = lambda: products
+    return TestClient(app), requests
+
+
+@pytest.fixture
+def clear_overrides():
+    yield
+    app.dependency_overrides.clear()
+
+
+def _with_ports(product_id, domain_id, outputs, inputs=(), domain="Marketing"):
+    return _product(
+        id=product_id,
+        domain_id=domain_id,
+        domain=domain,
+        output_ports=outputs,
+        input_ports=list(inputs),
+    )
+
+
+def test_each_output_port_carries_the_callers_access(clear_overrides):
+    other, mine = uuid.uuid4(), uuid.uuid4()
+    products = [
+        _with_ports(
+            PRODUCT_ID,
+            DOMAIN_ID,
+            [
+                OutputPort("approved", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+                OutputPort("pending", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+                OutputPort("none", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+                OutputPort("bare", id=uuid.uuid4()),
+            ],
+        ),
+        _with_ports(
+            other,
+            mine,
+            [OutputPort("own", CONTRACT_ID, "1.0.0", id=uuid.uuid4())],
+            domain="Risco",
+        ),
+    ]
+    client, requests = _access_client(
+        member_of=[mine],
+        summary={
+            (PRODUCT_ID, "approved"): "approved",
+            (PRODUCT_ID, "pending"): "pending",
+        },
+    )
+    _use(get_list_data_products_use_case).execute.return_value = products
+    body = client.get("/api/v1/data-products").json()
+    access = {p["name"]: p["access"] for b in body for p in b["output_ports"]}
+    assert access == {
+        "approved": "approved",
+        "pending": "pending",
+        "none": "none",
+        "bare": "not_requestable",
+        "own": "own_domain",
+    }
+    requests.access_summary.assert_awaited_once()
+    user_id, domain_ids, product_ids = requests.access_summary.await_args.args
+    assert (user_id, set(domain_ids), set(product_ids)) == (
+        USER_ID,
+        {mine},
+        {PRODUCT_ID, other},
+    )
+
+
+def test_the_detail_costs_one_summary_too(clear_overrides):
+    client, requests = _access_client(summary={(PRODUCT_ID, "orders"): "approved"})
+    _use(get_get_data_product_use_case).execute.return_value = _product()
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    assert body["output_ports"][0]["access"] == "approved"
+    requests.access_summary.assert_awaited_once()
+
+
+def test_an_input_port_carries_its_domains_access_to_the_producer(clear_overrides):
+    producer = uuid.uuid4()
+    usage = [
+        PortUsage(producer, "Exposicao", "Risco", "active", "output", "exposicao",
+                  CONTRACT_ID, "2.0.0"),
+        PortUsage(PRODUCT_ID, "Orders Product", "Marketing", "active", "input", "cad",
+                  CONTRACT_ID, "2.0.0"),
+    ]
+    product = _product(
+        input_ports=[
+            InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4()),
+            InputPort("old", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+            InputPort("core", id=uuid.uuid4()),
+        ]
+    )
+    client, requests = _access_client(
+        usage=usage, domain_access={(DOMAIN_ID, producer, "exposicao"): "pending"}
+    )
+    _use(get_get_data_product_use_case).execute.return_value = product
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    inputs = {p["name"]: p for p in body["input_ports"]}
+    assert inputs["cad"]["access"] == "pending"
+    assert inputs["cad"]["access_target"] == {
+        "product_id": str(producer),
+        "port_name": "exposicao",
+    }
+    assert (inputs["old"]["access"], inputs["old"]["access_target"]) == ("none", None)
+    assert inputs["core"]["access"] == "not_requestable"
+    domain_ids, product_ids = requests.domain_access.await_args.args
+    assert (list(domain_ids), list(product_ids)) == ([DOMAIN_ID], [producer])
+
+
+def test_an_input_port_read_from_its_own_domain(clear_overrides):
+    producer = uuid.uuid4()
+    usage = [
+        PortUsage(producer, "Other", "Marketing", "active", "output", "o",
+                  CONTRACT_ID, "2.0.0"),
+    ]
+    product = _product(input_ports=[InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4())])
+    client, _ = _access_client(usage=usage)
+    _use(get_get_data_product_use_case).execute.return_value = product
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    assert body["input_ports"][0]["access"] == "own_domain"

@@ -190,6 +190,7 @@ async def test_scaffold_contract_state_is_two_queries_whatever_the_ports(n1_guar
         ("list_pending_for_domains", ([uuid.uuid4() for _ in range(5)],)),
         ("list_for_user", (uuid.uuid4(), [uuid.uuid4() for _ in range(5)])),
         ("list_for_product", (uuid.uuid4(),)),
+        ("domain_access", ([uuid.uuid4()] * 3, [uuid.uuid4()] * 20)),
         (
             "access_summary",
             (

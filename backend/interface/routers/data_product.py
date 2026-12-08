@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections import defaultdict
 from collections.abc import Awaitable
 from typing import Any, List
 
@@ -15,15 +16,23 @@ from backend.domain.entities.data_product import (
     InputPort,
     ManagementPort,
     OutputPort,
+    PortUsage,
     empty_product_description,
 )
 from backend.domain.entities.user import User
+from backend.domain.interfaces.access_request_repository import (
+    IAccessRequestRepository,
+)
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
+from backend.domain.interfaces.data_product_repository import IDataProductRepository
 from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.infra.github_client import GitHubClient
+from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
+    get_access_request_repository,
     get_create_data_product_use_case,
     get_data_contract_repository,
+    get_data_product_repository,
     get_delete_data_product_use_case,
     get_domain_repository,
     get_get_data_product_use_case,
@@ -32,11 +41,13 @@ from backend.interface.dependencies import (
     get_list_data_products_use_case,
     get_update_data_product_use_case,
 )
+from backend.interface.permissions import member_domain_ids
 from backend.interface.routers.product_repository import (
     refresh_platform_files,
     repo_full_name,
 )
 from backend.interface.schemas.data_product import (
+    AccessTargetModel,
     DataProductResponseModel,
     DataProductWriteModel,
     InputPortModel,
@@ -169,6 +180,98 @@ def _to_response(
     return response.model_copy(update={"warnings": warnings or []})
 
 
+def _output_access(
+    product: DataProduct,
+    port: OutputPort,
+    member_of: set[uuid.UUID],
+    summary: dict[tuple[uuid.UUID, str], str],
+) -> str:
+    if port.contract_id is None:
+        return "not_requestable"
+    if product.domain_id in member_of:
+        return "own_domain"
+    return summary.get((product.id, port.name), "none")
+
+
+def _input_access(
+    product: DataProduct,
+    port: InputPort,
+    producers: dict[tuple[uuid.UUID, str], list[PortUsage]],
+    read: dict[tuple[uuid.UUID, uuid.UUID, str], str],
+) -> tuple[str, dict | None]:
+    """The consuming product's domain's access to the output port that produces
+    the input's contract version, and that port."""
+    if port.contract_id is None:
+        return "not_requestable", None
+    found = producers.get((port.contract_id, port.version), [])
+    if not found:
+        return "none", None
+    if any(u.domain == product.domain for u in found):
+        return "own_domain", None
+    statuses = {read.get((product.domain_id, u.product_id, u.port_name)) for u in found}
+    access = next((s for s in ("approved", "pending") if s in statuses), "none")
+    target = found[0]
+    return access, {"product_id": target.product_id, "port_name": target.port_name}
+
+
+async def _with_access(
+    products: list[DataProduct],
+    user: User,
+    db,
+    requests: IAccessRequestRepository,
+    product_repo: IDataProductRepository,
+) -> list[DataProductResponseModel]:
+    """Each port's access, whatever the number of products: the caller's
+    memberships, the producers of the inputs' contracts, the caller's requests
+    and the consuming domains' requests are one query each."""
+    member_of = await member_domain_ids(user.id, db)
+    contract_ids = {
+        port.contract_id
+        for p in products
+        for port in p.input_ports
+        if port.contract_id is not None and port.version
+    }
+    producers: dict[tuple[uuid.UUID, str], list[PortUsage]] = defaultdict(list)
+    if contract_ids:
+        for usage in await product_repo.list_port_usage(list(contract_ids)):
+            if usage.role == "output":
+                producers[(usage.contract_id, usage.version)].append(usage)
+    summary = await requests.access_summary(
+        user.id, list(member_of), [p.id for p in products]
+    )
+    producer_ids = list(
+        dict.fromkeys(u.product_id for found in producers.values() for u in found)
+    )
+    consuming = list(dict.fromkeys(p.domain_id for p in products if p.input_ports))
+    read = await requests.domain_access(consuming, producer_ids) if producer_ids else {}
+    responses = []
+    for product in products:
+        response = _to_response(product)
+        outputs = [
+            model.model_copy(
+                update={"access": _output_access(product, port, member_of, summary)}
+            )
+            for port, model in zip(product.output_ports, response.output_ports)
+        ]
+        inputs = []
+        for port, model in zip(product.input_ports, response.input_ports):
+            access, target = _input_access(product, port, producers, read)
+            inputs.append(
+                model.model_copy(
+                    update={
+                        "access": access,
+                        "access_target": AccessTargetModel(**target)
+                        if target
+                        else None,
+                    }
+                )
+            )
+        responses.append(
+            response.model_copy(update={"output_ports": outputs, "input_ports": inputs})
+        )
+    return responses
+
+
 @router.post("/data-products", response_model=DataProductResponseModel, status_code=201)
 async def create_data_product(
     body: DataProductWriteModel,
@@ -184,22 +287,29 @@ async def create_data_product(
 @router.get("/data-products", response_model=List[DataProductResponseModel])
 async def list_data_products(
     use_case: ListDataProductsUseCase = Depends(get_list_data_products_use_case),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    db=Depends(get_db_connection),
+    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    product_repo: IDataProductRepository = Depends(get_data_product_repository),
 ):
     products = await use_case.execute()
-    return [_to_response(p) for p in products]
+    return await _with_access(products, user, db, requests, product_repo)
 
 
 @router.get("/data-products/{product_id}", response_model=DataProductResponseModel)
 async def get_data_product(
     product_id: uuid.UUID,
     use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    db=Depends(get_db_connection),
+    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    product_repo: IDataProductRepository = Depends(get_data_product_repository),
 ):
     product = await use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
-    return _to_response(product)
+    (response,) = await _with_access([product], user, db, requests, product_repo)
+    return response
 
 
 @router.get("/data-products/{product_id}/odps", response_class=PlainTextResponse)

@@ -57,6 +57,9 @@ _VIEW_SELECT = """
     LEFT JOIN iam.users du         ON du.id = r.decided_by
 """
 
+# Approved wins over a pending renewal.
+_STATUS = {True: "approved", False: "pending"}
+
 _STATE_COLUMNS = (
     "product_id, port_name, environment, securable, principal, result, detail,"
     " updated_at"
@@ -271,8 +274,31 @@ class PostgresAccessRequestRepository(IAccessRequestRepository):
             list(domain_ids),
             list(product_ids),
         )
-        status = {True: "approved", False: "pending"}
-        return {(r["product_id"], r["port_name"]): status[r["approved"]] for r in rows}
+        return {(r["product_id"], r["port_name"]): _STATUS[r["approved"]] for r in rows}
+
+    async def domain_access(
+        self,
+        domain_ids: Collection[uuid.UUID],
+        product_ids: Collection[uuid.UUID],
+    ) -> dict[tuple[uuid.UUID, uuid.UUID, str], str]:
+        rows = await self.db.fetch(
+            """
+            SELECT grantee_domain_id, product_id, port_name,
+                   bool_or(status = 'approved') AS approved
+            FROM catalog.access_requests
+            WHERE grantee_domain_id = ANY($1) AND product_id = ANY($2)
+              AND status IN ('pending', 'approved')
+            GROUP BY grantee_domain_id, product_id, port_name;
+            """,
+            list(domain_ids),
+            list(product_ids),
+        )
+        return {
+            (r["grantee_domain_id"], r["product_id"], r["port_name"]): _STATUS[
+                r["approved"]
+            ]
+            for r in rows
+        }
 
     async def record_states(
         self, rows: Iterable[GrantState], ports: Collection[Port] = ()

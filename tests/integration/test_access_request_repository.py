@@ -279,6 +279,17 @@ async def test_approved_wins_over_pending_in_the_summary(repo, world):
     assert summary == {(world.product, "exposicao"): "approved"}
 
 
+async def test_domain_access_is_per_domain(repo, world):
+    approved = await repo.create(
+        **world.fields(grantee_user_id=None, grantee_domain_id=world.cobranca)
+    )
+    await repo.transition(approved.id, "pending", "approved", world.owner)
+    await repo.create(**world.fields(port_name="alerta"))
+    found = await repo.domain_access([world.cobranca, world.risco], [world.product])
+    assert found == {(world.cobranca, world.product, "exposicao"): "approved"}
+    assert await repo.domain_access([], [world.product]) == {}
+
+
 def _state(world, principal, result, securable="dev.risco_exposicao.t"):
     return GrantState(
         world.product, "exposicao", "dev", securable, principal, result, "", NOW
