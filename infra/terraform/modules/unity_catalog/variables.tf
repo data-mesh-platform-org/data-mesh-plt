@@ -27,3 +27,13 @@ variable "devops_principal" {
   type        = string
   description = "Principal (application/client id of dmplt-devops) granted automation privileges."
 }
+variable "domain_principals" {
+  type        = map(string)
+  default     = {}
+  description = "Catalog key (dev/pre/pro) to the group whose members (the domain principals) create their products' schemas there."
+}
+variable "backend_principal" {
+  type        = string
+  default     = ""
+  description = "Application id of the backend's managed identity; MANAGE on every catalog, to apply access grants. Empty: no grant."
+}

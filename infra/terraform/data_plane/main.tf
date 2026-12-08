@@ -38,6 +38,38 @@ resource "databricks_group_member" "readers" {
   member_id = each.value.id
 }
 
+# Every domain principal (stack domain_identities) takes its rights from this
+# group: the workspace, the cluster policy, and USE_CATALOG + CREATE_SCHEMA on dev.
+# The catalog grants and policy permissions are authoritative resources here, so
+# the other stack only adds memberships, which never conflict.
+resource "databricks_group" "domain_principals_dev" {
+  provider     = databricks.account
+  display_name = "dmplt-domain-principals-dev"
+}
+
+resource "databricks_mws_permission_assignment" "domain_principals_dev" {
+  provider     = databricks.account
+  workspace_id = local.platform.workspace_numeric_id
+  principal_id = databricks_group.domain_principals_dev.id
+  permissions  = ["USER"]
+}
+
+# The backend's managed identity, as a Databricks principal. MANAGE on every
+# catalog lets it apply approved access requests and transfer schema ownership
+# through the Unity Catalog REST API, with no account-admin right.
+resource "databricks_service_principal" "backend" {
+  provider       = databricks.account
+  application_id = local.platform.backend_identity_client_id
+  display_name   = "dmplt-backend"
+}
+
+resource "databricks_mws_permission_assignment" "backend" {
+  provider     = databricks.account
+  workspace_id = local.platform.workspace_numeric_id
+  principal_id = databricks_service_principal.backend.id
+  permissions  = ["USER"]
+}
+
 module "unity_catalog" {
   source               = "../modules/unity_catalog"
   location             = local.platform.location
@@ -50,6 +82,8 @@ module "unity_catalog" {
   devops_principal     = local.platform.devops_client_id
   deploy_principals    = { dev = module.deploy_identity_dev.application_id }
   readers_group        = databricks_group.readers.display_name
+  domain_principals    = { dev = databricks_group.domain_principals_dev.display_name }
+  backend_principal    = databricks_service_principal.backend.application_id
 
   providers = {
     databricks.account   = databricks.account

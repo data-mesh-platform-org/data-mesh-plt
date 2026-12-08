@@ -187,8 +187,11 @@ its members in `data_plane/terraform.tfvars` (not committed):
 reader_user_names = ["you@example.com"]
 ```
 
-Not `account users`: that built-in group also holds every service principal, so the
-product deploy identity (below) would read `pre` and `pro`.
+Not `account users` for read: that built-in group also holds every service
+principal, so the product principals (below) would read `pre` and `pro`.
+`account users` gets `USE_CATALOG` only, on every catalog. That privilege reads
+nothing: it lets a principal see the catalog, so the platform grants only
+`USE_SCHEMA` and `SELECT` when it applies an access request.
 
 ## 5. Product deploy identity (GitHub OIDC)
 
@@ -204,7 +207,28 @@ Product repositories deploy their Databricks Asset Bundles to the `dev` catalog 
   the schemas products create there.
 - It may create clusters only through the policy `dmplt-product-jobs` (job clusters,
   allowed runtimes and node types, at most 2 workers), which the Scala template's job
-  cluster looks up by name.
+  cluster looks up by name. The policy lives in `data_plane/compute.tf`.
+
+**Domain principals** (spec
+`docs/superpowers/specs/2026-12-07-domain-identities-and-data-access-design.md`)
+replace `dmplt-deploy-dev`, one per domain. They take every right from the group
+`dmplt-domain-principals-dev`, created here:
+
+- the workspace (`USER`);
+- `CAN_USE` on `dmplt-product-jobs`;
+- `USE_CATALOG` and `CREATE_SCHEMA` on `dev`.
+
+The stack `domain_identities` (§6) only adds each principal to the group and assigns
+it to the workspace (a group assignment is not enough for the OIDC token exchange).
+The catalog grants and the policy permissions are authoritative resources of this
+stack, so no other stack writes them.
+
+**The backend principal.** `dmplt-backend` is the Container App's managed identity
+(`platform` output `backend_identity_client_id`) as a Databricks principal, a
+workspace user with `USE_CATALOG`, `USE_SCHEMA` and `MANAGE` on every catalog. It
+grants and revokes approved access through the Unity Catalog REST API and transfers
+schema ownership when a product moves to its domain identity. It holds no account
+right.
 - `github_org`'s `scaffolds_ref` must be a commit SHA of `dmplt-tech-scaffolds`: the
   templates run inside the backend, and a tag can be moved.
 
@@ -223,7 +247,8 @@ After bootstrap + the one-time grant: `terraform apply` in `platform/`, then in
 
 - platform: `admin_client_id`, `devops_client_id`, `workspace_url`,
   `admin_client_secret` (sensitive), plus the wiring outputs the data_plane reads.
-- data_plane: `catalog_names`, `metastore_id`.
+- data_plane: `catalog_names`, `metastore_id`, `deploy_dev_client_id`,
+  `domain_principals_group_id`.
 
 Retrieve sensitive outputs: `terraform output -raw admin_client_secret` (in
 `platform/`).
