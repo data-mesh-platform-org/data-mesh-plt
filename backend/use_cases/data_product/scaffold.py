@@ -302,16 +302,24 @@ def build_scaffold_plan(
     )
 
 
-def platform_files(product: DataProduct, tier: int) -> dict[str, bytes]:
+def platform_files(
+    product: DataProduct, tier: int, client_id: str | None = None
+) -> dict[str, bytes]:
     """The files the platform owns in a scaffolded repository: the product's ODPS
-    document and the platform's own `.dmplt/platform.yaml`, read by CI."""
+    document and the platform's own `.dmplt/platform.yaml`, read by CI. With the
+    domain principal's `client_id`, CI deploys as the product's domain."""
     if product.implementation is None:
         raise ValueError("Platform files need the product's implementation")
-    platform = {
+    implementation = dataclasses.asdict(product.implementation)
+    implementation.pop("identity")
+    platform: dict[str, Any] = {
         "product_id": str(product.id),
         "tier": tier,
-        "implementation": dataclasses.asdict(product.implementation),
+        "implementation": implementation,
     }
+    if client_id:
+        platform["domain_id"] = str(product.domain_id)
+        platform["databricks"] = {"dev": {"client_id": client_id}}
     return {
         "odps.yaml": (_ODPS_HEADER.format(id=product.id) + odps_yaml(product)).encode(),
         ".dmplt/platform.yaml": (

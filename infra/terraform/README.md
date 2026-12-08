@@ -250,9 +250,13 @@ calls the REST endpoint with `gh`, so apply with `GITHUB_TOKEN="$(gh auth token)
 and `gh` on `PATH`, from a token with `admin:org`.
 
 Manual App permissions (no provider manages them): the App `dmplt` needs
-**Custom properties: write** and **Actions: write** (repository permissions), accepted
-on the installation, and the installation must include `data-mesh-plt` so the
-platform can dispatch `domain-identities.yml`.
+**Custom properties: write** (to set `dmplt_domain`) and **Actions: write** (to opt a
+repository in to the template, and to dispatch `domain-identities.yml`), accepted on
+the installation, and the installation must include `data-mesh-plt`. The property is
+editable by organization actors only, so the App may need the organization-level
+Custom properties permission rather than the repository-level one: if Create
+repository answers "The GitHub App needs the Custom properties permission", grant the
+organization one.
 
 ## 6. Domain identities (`domain_identities`)
 

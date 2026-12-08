@@ -25,6 +25,10 @@ class MissingWorkflowsPermission(RuntimeError):
     """GitHub refused to write .github/workflows: the App lacks that permission."""
 
 
+class MissingRepositoryPermission(RuntimeError):
+    """GitHub refused a repository setting the App has no permission for."""
+
+
 class RepositoryArchived(RuntimeError):
     """The repository is archived, so GitHub refuses every write."""
 
@@ -365,6 +369,40 @@ class GitHubClient:
                 json={"ref": ref},
             )
             r.raise_for_status()
+
+    async def _write_setting(
+        self, method: str, url: str, body: dict, permission: str, repo: str
+    ) -> None:
+        async with self._http(10.0) as client:
+            r = await client.request(method, url, headers=self._headers, json=body)
+        if r.status_code == 403:
+            raise MissingRepositoryPermission(
+                f"The GitHub App needs the {permission} permission (write) on {repo}"
+            )
+        self._raise_for_status(r)
+
+    async def set_custom_property(
+        self, repo_full_name: str, name: str, value: str
+    ) -> None:
+        """Set one custom property value on the repository."""
+        await self._write_setting(
+            "PATCH",
+            f"{_API}/repos/{repo_full_name}/properties/values",
+            {"properties": [{"property_name": name, "value": value}]},
+            "Custom properties",
+            repo_full_name,
+        )
+
+    async def opt_in_oidc_template(self, repo_full_name: str) -> None:
+        """Make the repository's Actions OIDC tokens follow the organization's
+        subject template instead of GitHub's default subject."""
+        await self._write_setting(
+            "PUT",
+            f"{_API}/repos/{repo_full_name}/actions/oidc/customization/sub",
+            {"use_default": False},
+            "Actions",
+            repo_full_name,
+        )
 
     async def archive_repo(self, repo_full_name: str) -> None:
         async with self._http(10.0) as client:

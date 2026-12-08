@@ -225,6 +225,7 @@ class ImplementationModel(BaseModel):
     engine: str | None
     template: str | None
     scaffold_ref: str
+    identity: str = "organization"
 
 
 class DataProductResponseModel(DataProductWriteModel):
@@ -267,6 +268,9 @@ class RepositoryPreviewModel(BaseModel):
     outputs: int
     inputs: int
     conventions: list[ConventionModel]
+    # False while the domain's Databricks principal is not ready: the repository
+    # could not deploy yet, so it cannot be created.
+    identity_ready: bool = False
 
 
 class PortUsageResponseModel(BaseModel):

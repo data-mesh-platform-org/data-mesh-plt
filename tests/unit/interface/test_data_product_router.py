@@ -26,6 +26,7 @@ from backend.interface.dependencies import (
     get_data_contract_repository,
     get_data_product_repository,
     get_delete_data_product_use_case,
+    get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_list_contract_ports_use_case,
@@ -162,7 +163,9 @@ def test_create_maps_the_body_to_ports(admin_client):
 
 def test_create_returns_ports_lineage_and_warnings(admin_client):
     uc = _use(get_create_data_product_use_case)
-    uc.execute.return_value = SavedProduct(_product(), ["Contract Orders is deprecated"])
+    uc.execute.return_value = SavedProduct(
+        _product(), ["Contract Orders is deprecated"]
+    )
     resp = admin_client.post("/api/v1/data-products", json=BODY)
     body = resp.json()
     assert body["warnings"] == ["Contract Orders is deprecated"]
@@ -261,12 +264,21 @@ def test_get_returns_input_lineage(admin_client):
     uc = _use(get_get_data_product_use_case)
     uc.execute.return_value = _product(
         input_ports=[
-            InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4(), produced_by=(producer,))
+            InputPort(
+                "cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4(), produced_by=(producer,)
+            )
         ]
     )
-    [port] = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()["input_ports"]
+    [port] = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()[
+        "input_ports"
+    ]
     assert port["produced_by"] == [
-        {"id": str(producer.id), "name": "Cadastro PF", "status": "active", "domain": "Clientes"}
+        {
+            "id": str(producer.id),
+            "name": "Cadastro PF",
+            "status": "active",
+            "domain": "Clientes",
+        }
     ]
     assert port["contract"] is None
 
@@ -302,14 +314,18 @@ def test_delete_data_product(admin_client):
 def test_delete_data_product_not_found(admin_client):
     _use(get_get_data_product_use_case).execute.return_value = None
     _use(get_delete_data_product_use_case)
-    assert admin_client.delete(f"/api/v1/data-products/{uuid.uuid4()}").status_code == 404
+    assert (
+        admin_client.delete(f"/api/v1/data-products/{uuid.uuid4()}").status_code == 404
+    )
 
 
 def test_contract_ports_lists_usage(admin_client):
     product_id = uuid.uuid4()
     uc = _use(get_list_contract_ports_use_case)
     uc.execute.return_value = [
-        PortUsage(product_id, "Risk", "Risco", "active", "output", "exp", CONTRACT_ID, "1.0.0")
+        PortUsage(
+            product_id, "Risk", "Risco", "active", "output", "exp", CONTRACT_ID, "1.0.0"
+        )
     ]
     resp = admin_client.get(f"/api/v1/data-contracts/{CONTRACT_ID}/ports")
     assert resp.status_code == 200
@@ -395,6 +411,56 @@ def test_update_refreshes_the_platform_files_of_a_scaffolded_product(admin_clien
     assert github.commit_files.await_args.kwargs == {"replace": False}
 
 
+def test_update_refresh_names_the_domain_principal(admin_client):
+    from types import SimpleNamespace
+
+    from backend.domain.entities.data_product import Implementation
+    from backend.domain.entities.domain import Domain
+
+    product = _product(
+        repo_url="https://github.com/acme/dp-marketing-orders-product",
+        implementation=Implementation(
+            "python", "pyspark", "pipeline", "v2.0.0", "domain"
+        ),
+    )
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        product, []
+    )
+    contracts = _use(get_data_contract_repository)
+    contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=1)]
+    domains = _use(get_domain_repository)
+    domains.get_by_id.return_value = Domain(
+        id=product.domain_id,
+        name="Marketing",
+        databricks_identity={"dev": {"client_id": "app-of-marketing"}},
+    )
+    github = _github()
+    assert (
+        admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY).status_code
+        == 200
+    )
+    files = github.commit_files.await_args.args[1]
+    assert b"client_id: app-of-marketing" in files[".dmplt/platform.yaml"]
+
+
+def test_update_refresh_of_an_organization_product_reads_no_domain(admin_client):
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _scaffolded(), []
+    )
+    _use(get_data_contract_repository).list_by_ids.return_value = []
+    domains = _use(get_domain_repository)
+    github = _github()
+    assert (
+        admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY).status_code
+        == 200
+    )
+    domains.get_by_id.assert_not_awaited()
+    assert (
+        b"client_id"
+        not in github.commit_files.await_args.args[1][".dmplt/platform.yaml"]
+    )
+
+
 def test_update_survives_a_refresh_failure(admin_client):
     _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
         _scaffolded(), []
@@ -436,11 +502,18 @@ SECTIONS_BODY = {
         "constraints": [{"constraint": "No PII joins"}],
         "verified_statements": [{"question": "Total exposure?"}],
     },
-    "team": {"name": "Risk", "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}]},
+    "team": {
+        "name": "Risk",
+        "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}],
+    },
     "support": [{"channel": "#risk", "url": "${SUPPORT_URL}", "tool": "slack"}],
     "custom_properties": [{"property": "cost_center", "value": 42}],
-    "authoritative_definitions": [{"type": "businessDefinition", "url": "https://wiki"}],
-    "management_ports": [{"name": "metrics", "content": "observability", "url": "https://m"}],
+    "authoritative_definitions": [
+        {"type": "businessDefinition", "url": "https://wiki"}
+    ],
+    "management_ports": [
+        {"name": "metrics", "content": "observability", "url": "https://m"}
+    ],
 }
 STORED_SECTIONS = {
     "version": "${VERSION:-1.0.0}",
@@ -453,10 +526,15 @@ STORED_SECTIONS = {
         "constraints": [{"constraint": "No PII joins"}],
         "verified_statements": [{"question": "Total exposure?"}],
     },
-    "team": {"name": "Risk", "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}]},
+    "team": {
+        "name": "Risk",
+        "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}],
+    },
     "support": [{"channel": "#risk", "url": "${SUPPORT_URL}", "tool": "slack"}],
     "custom_properties": [{"property": "cost_center", "value": 42}],
-    "authoritative_definitions": [{"type": "businessDefinition", "url": "https://wiki"}],
+    "authoritative_definitions": [
+        {"type": "businessDefinition", "url": "https://wiki"}
+    ],
 }
 
 
@@ -467,7 +545,11 @@ def test_create_passes_every_section_compacted_to_the_use_case(admin_client):
     assert resp.status_code == 201, resp.text
     kwargs = uc.execute.await_args.kwargs
     assert {k: kwargs[k] for k in STORED_SECTIONS} == STORED_SECTIONS
-    assert kwargs["description"] == {"purpose": "desc", "usage": "Daily", "limitations": ""}
+    assert kwargs["description"] == {
+        "purpose": "desc",
+        "usage": "Daily",
+        "limitations": "",
+    }
     assert kwargs["management_ports"] == [
         ManagementPort("metrics", "observability", url="https://m")
     ]
@@ -476,24 +558,32 @@ def test_create_passes_every_section_compacted_to_the_use_case(admin_client):
 def test_port_extras_reach_the_use_case(admin_client):
     uc = _use(get_create_data_product_use_case)
     uc.execute.return_value = SavedProduct(_product(), [])
-    body = {**BODY, "output_ports": [{
-        "name": "o",
-        "tags": ["gold"],
-        "synonyms": [{"synonym": "exp"}],
-        "context": {"instructions": "daily"},
-        "sbom": [{"type": "external", "url": "https://sbom"}],
-        "custom_properties": [{"property": "sla", "value": "daily"}],
-    }], "input_ports": [{"name": "i", "tags": ["raw"]}]}
+    body = {
+        **BODY,
+        "output_ports": [
+            {
+                "name": "o",
+                "tags": ["gold"],
+                "synonyms": [{"synonym": "exp"}],
+                "context": {"instructions": "daily"},
+                "sbom": [{"type": "external", "url": "https://sbom"}],
+                "custom_properties": [{"property": "sla", "value": "daily"}],
+            }
+        ],
+        "input_ports": [{"name": "i", "tags": ["raw"]}],
+    }
     admin_client.post("/api/v1/data-products", json=body)
     kwargs = uc.execute.await_args.kwargs
-    assert kwargs["output_ports"] == [OutputPort(
-        "o",
-        tags=("gold",),
-        synonyms=({"synonym": "exp"},),
-        context={"instructions": "daily"},
-        sbom=({"type": "external", "url": "https://sbom"},),
-        custom_properties=({"property": "sla", "value": "daily"},),
-    )]
+    assert kwargs["output_ports"] == [
+        OutputPort(
+            "o",
+            tags=("gold",),
+            synonyms=({"synonym": "exp"},),
+            context={"instructions": "daily"},
+            sbom=({"type": "external", "url": "https://sbom"},),
+            custom_properties=({"property": "sla", "value": "daily"},),
+        )
+    ]
     assert kwargs["input_ports"] == [InputPort("i", tags=("raw",))]
 
 
@@ -513,10 +603,22 @@ def test_response_echoes_sections_and_management_ports(admin_client):
     )
     body = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
     assert body["description"]["usage"] == "u"
-    assert (body["version"], body["tenant"], body["tags"]) == ("${VERSION:-1.0.0}", "acme", ["risk"])
+    assert (body["version"], body["tenant"], body["tags"]) == (
+        "${VERSION:-1.0.0}",
+        "acme",
+        ["risk"],
+    )
     assert body["team"]["members"][0]["date_in"] == "2026-01-01"
     assert body["support"][0]["url"] == "${SUPPORT_URL}"
-    assert body["context"]["constraints"] == [{"constraint": "No PII joins", "id": None, "tags": [], "custom_properties": [], "authoritative_definitions": []}]
+    assert body["context"]["constraints"] == [
+        {
+            "constraint": "No PII joins",
+            "id": None,
+            "tags": [],
+            "custom_properties": [],
+            "authoritative_definitions": [],
+        }
+    ]
     assert body["management_ports"][0]["id"] == str(metrics.id)
     assert body["management_ports"][0]["type"] == "topic"
 
@@ -546,7 +648,9 @@ def test_odps_export_404_for_unknown_product(admin_client):
 
 
 def test_yaml_keeps_accents(admin_client):
-    _use(get_get_data_product_use_case).execute.return_value = _product(name="Exposição de Crédito")
+    _use(get_get_data_product_use_case).execute.return_value = _product(
+        name="Exposição de Crédito"
+    )
     text = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}/odps").text
     assert "name: Exposição de Crédito" in text
 

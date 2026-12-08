@@ -9,6 +9,7 @@ from backend.infra.github_client import (
     PLATFORM_TOPIC,
     ContractFile,
     GitHubClient,
+    MissingRepositoryPermission,
     MissingWorkflowsPermission,
     RepoNameUnavailable,
     RepositoryArchived,
@@ -627,3 +628,64 @@ async def test_dispatch_workflow_raises_on_failure():
     )
     with patched, pytest.raises(httpx.HTTPStatusError):
         await client.dispatch_workflow("acme/data-mesh-plt", "domain-identities.yml")
+
+
+# --- The domain in the repository's OIDC token -------------------------------
+
+
+def _recording(status: int, seen: list, body: dict | None = None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(status, json=body or {})
+
+    return handler
+
+
+async def test_set_custom_property_patches_the_values():
+    seen = []
+    patched, client = _transport_client(_recording(204, seen))
+    with patched:
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+    assert seen == [
+        (
+            "PATCH",
+            "/repos/acme/dp-x/properties/values",
+            {"properties": [{"property_name": "dmplt_domain", "value": "d1"}]},
+        )
+    ]
+
+
+async def test_opt_in_oidc_template_turns_the_default_off():
+    seen = []
+    patched, client = _transport_client(_recording(201, seen))
+    with patched:
+        await client.opt_in_oidc_template("acme/dp-x")
+    assert seen == [
+        (
+            "PUT",
+            "/repos/acme/dp-x/actions/oidc/customization/sub",
+            {"use_default": False},
+        )
+    ]
+
+
+async def test_set_custom_property_403_names_the_permission():
+    patched, client = _transport_client(
+        _recording(403, [], {"message": "Resource not accessible by integration"})
+    )
+    with patched, pytest.raises(MissingRepositoryPermission, match="Custom properties"):
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+
+
+async def test_opt_in_403_names_the_permission():
+    patched, client = _transport_client(
+        _recording(403, [], {"message": "Resource not accessible by integration"})
+    )
+    with patched, pytest.raises(MissingRepositoryPermission, match="Actions"):
+        await client.opt_in_oidc_template("acme/dp-x")
+
+
+async def test_set_custom_property_other_failure_raises():
+    patched, client = _transport_client(_recording(500, [], {"message": "boom"}))
+    with patched, pytest.raises(RuntimeError, match="500"):
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")

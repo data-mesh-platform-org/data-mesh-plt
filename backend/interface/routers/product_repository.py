@@ -9,21 +9,26 @@ an explicit action: its failures reach the user.
 
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend.domain.domain_identity import dev_client_id, identity_status
 from backend.domain.entities.data_product import (
     DataProduct,
     DataProductRuleError,
     Implementation,
 )
+from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
 from backend.domain.interfaces.data_product_repository import IDataProductRepository
+from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.infra.github_client import (
     GitHubClient,
+    MissingRepositoryPermission,
     MissingWorkflowsPermission,
     RepoNameUnavailable,
     RepositoryArchived,
@@ -32,6 +37,7 @@ from backend.infra.scaffold_renderer import ScaffoldError, ScaffoldRenderer
 from backend.interface.dependencies import (
     get_data_contract_repository,
     get_data_product_repository,
+    get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_scaffold_renderer,
@@ -65,6 +71,10 @@ _HAS_CODE = (
     "This repository already has code; the scaffold can only be applied by hand."
 )
 _WORKFLOWS = "The GitHub App needs the Workflows permission to write .github/workflows"
+_WAITING = "Waiting for the domain's Databricks identity"
+# The custom property GitHub puts in the repository's OIDC subject: the domain
+# principal's federation policy accepts only tokens that carry its domain's id.
+DOMAIN_PROPERTY = "dmplt_domain"
 
 
 def repo_full_name(repo_url: str) -> str:
@@ -118,6 +128,17 @@ async def _found(product_id: uuid.UUID, use_case: GetDataProductUseCase) -> Data
     return product
 
 
+def _identity_ready(domain: Domain | None) -> bool:
+    return domain is not None and (
+        identity_status(
+            domain.databricks_identity,
+            domain.identity_requested_at,
+            datetime.now(UTC),
+        )
+        == "ready"
+    )
+
+
 def _existing_name(product: DataProduct) -> str | None:
     return repo_full_name(product.repo_url).split("/")[1] if product.repo_url else None
 
@@ -130,12 +151,15 @@ async def preview_repository(
     product_id: uuid.UUID,
     use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
     contracts: IDataContractRepository = Depends(get_data_contract_repository),
+    domains: IDomainRepository = Depends(get_domain_repository),
     settings: ScaffoldSettings = Depends(get_scaffold_settings),
     _: User = Depends(get_current_user),
 ):
-    """What Create repository will make of this product: name, tier, ports and
-    the outputs whose contract declares no Databricks server for dev."""
+    """What Create repository will make of this product: name, tier, ports, the
+    outputs whose contract declares no Databricks server for dev, and whether
+    the domain's principal is ready."""
     product = await _found(product_id, use_case)
+    domain = await domains.get_by_id(product.domain_id)
     snapshots, tiers = await load_contract_state(product, contracts)
     # The language does not change names, tier or locations.
     plan = build_scaffold_plan(
@@ -152,6 +176,7 @@ async def preview_repository(
         outputs=len(product.output_ports),
         inputs=len(product.input_ports),
         conventions=[{"port": p, "location": loc} for p, loc in plan.conventions],
+        identity_ready=_identity_ready(domain),
     )
 
 
@@ -168,7 +193,7 @@ def _implementation(
             status_code=409, detail="This product already has a scaffolded repository"
         )
     try:
-        return Implementation(body.language, body.engine, body.template, ref)
+        return Implementation(body.language, body.engine, body.template, ref, "domain")
     except DataProductRuleError as e:
         raise HTTPException(
             status_code=422, detail=[{"msg": m} for m in e.messages]
@@ -188,6 +213,8 @@ async def _github(call, *args: Any, **kwargs: Any) -> Any:
         return await call(*args, **kwargs)
     except MissingWorkflowsPermission:
         raise HTTPException(status_code=502, detail=_WORKFLOWS) from None
+    except MissingRepositoryPermission as e:
+        raise HTTPException(status_code=502, detail=str(e)) from None
     except RepositoryArchived as e:
         raise HTTPException(
             status_code=409,
@@ -213,17 +240,22 @@ async def create_repository(
     use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
     products: IDataProductRepository = Depends(get_data_product_repository),
     contracts: IDataContractRepository = Depends(get_data_contract_repository),
+    domains: IDomainRepository = Depends(get_domain_repository),
     github: GitHubClient | None = Depends(get_github_client),
     renderer: ScaffoldRenderer | None = Depends(get_scaffold_renderer),
     settings: ScaffoldSettings = Depends(get_scaffold_settings),
     _: User = Depends(get_current_user),
 ):
     """Render the chosen scaffold and push it as one commit. Rendering comes
-    first, so a scaffold failure creates nothing on GitHub."""
+    first, so a scaffold failure creates nothing on GitHub. The repository
+    deploys as its domain's principal, so the domain's must be ready."""
     product = await _found(product_id, use_case)
     if github is None or renderer is None:
         raise HTTPException(status_code=503, detail="The GitHub integration is off")
     implementation = _implementation(product, body, renderer.ref)
+    domain = await domains.get_by_id(product.domain_id)
+    if not _identity_ready(domain):
+        raise HTTPException(status_code=409, detail=_WAITING)
     snapshots, tiers = await load_contract_state(product, contracts)
 
     def plan_for(name: str | None) -> ScaffoldPlan:
@@ -251,8 +283,15 @@ async def create_repository(
             plan = plan_for(full_name.split("/")[1])
             files = await _render(renderer, plan)
 
+    # Before the first commit, so the first CI run already deploys as the domain.
+    await _github(
+        github.set_custom_property, full_name, DOMAIN_PROPERTY, str(product.domain_id)
+    )
+    await _github(github.opt_in_oidc_template, full_name)
+
     product.implementation = implementation
-    files = {**files, **platform_files(product, plan.tier)}
+    client_id = dev_client_id(domain.databricks_identity)
+    files = {**files, **platform_files(product, plan.tier, client_id)}
     await _github(
         github.commit_files,
         full_name,
@@ -265,9 +304,21 @@ async def create_repository(
     return DataProductResponseModel.model_validate(saved)
 
 
+async def domain_client_id(
+    product: DataProduct, domains: IDomainRepository
+) -> str | None:
+    """The client id a scaffolded repository deploys as, when it deploys as its
+    domain; None for repositories still on the organization-wide principal."""
+    if product.implementation is None or product.implementation.identity != "domain":
+        return None
+    domain = await domains.get_by_id(product.domain_id)
+    return dev_client_id(domain.databricks_identity) if domain else None
+
+
 async def refresh_platform_files(
     github: GitHubClient | None,
     contracts: IDataContractRepository,
+    domains: IDomainRepository,
     product: DataProduct,
 ) -> None:
     """Rewrite odps.yaml and .dmplt/platform.yaml in a scaffolded product's
@@ -278,9 +329,10 @@ async def refresh_platform_files(
     try:
         output_ids = [p.contract_id for p in product.output_ports if p.contract_id]
         tiers = {c.id: c.tier for c in await contracts.list_by_ids(output_ids)}
+        client_id = await domain_client_id(product, domains)
         await github.commit_files(
             repo_full_name(product.repo_url),
-            platform_files(product, product_tier(product, tiers)),
+            platform_files(product, product_tier(product, tiers), client_id),
             f"chore: refresh platform files from product {product.id}",
             replace=False,
         )

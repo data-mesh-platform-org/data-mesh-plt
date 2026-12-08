@@ -265,6 +265,15 @@ def test_platform_files_are_valid_odps_and_platform_yaml():
     }
 
 
+def test_platform_yaml_names_the_domain_principal_when_given_one():
+    product = _product(implementation=PY)
+    files = platform_files(product, 2, client_id="0b6c1d6e-app")
+    platform = yaml.safe_load(files[".dmplt/platform.yaml"])
+    assert platform["domain_id"] == str(product.domain_id)
+    assert platform["databricks"] == {"dev": {"client_id": "0b6c1d6e-app"}}
+    assert "identity" not in platform["implementation"]
+
+
 def test_a_suffixed_repository_gets_its_own_convention_schema():
     """Two products with the same name share neither schema nor tables."""
     plan = build_scaffold_plan(
