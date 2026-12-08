@@ -18,6 +18,9 @@ from backend.infra.databricks_client import DatabricksClient
 from backend.infra.github_auth import build_github_auth
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
+from backend.infra.repositories.access_request_repository import (
+    PostgresAccessRequestRepository,
+)
 from backend.infra.repositories.data_contract_repository import (
     PostgresDataContractRepository,
 )
@@ -174,6 +177,12 @@ def get_delete_user_use_case(
     repo=Depends(get_user_repository),
 ) -> DeleteUserUseCase:
     return DeleteUserUseCase(repo)
+
+
+def get_access_request_repository(
+    db=Depends(get_db_connection),
+) -> PostgresAccessRequestRepository:
+    return PostgresAccessRequestRepository(db)
 
 
 # --- Data Contract use cases ---
