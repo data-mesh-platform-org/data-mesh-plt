@@ -220,7 +220,7 @@ async def request_access(
     db=Depends(get_db_connection),
     products=Depends(get_get_data_product_use_case),
     contracts=Depends(get_data_contract_repository),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
 ):
     product, port = await _output_port(product_id, port_name, products)
     snapshot = await _snapshot(contracts, port)
@@ -238,7 +238,7 @@ async def request_access(
     grantee_user = None if grantee_domain else user.id
     existing = [
         r
-        for r in await requests.list_for_product(product.id)
+        for r in await access_requests.list_for_product(product.id)
         if r.port_name == port.name
         and r.status in LIVE_STATUSES
         and (r.grantee_user_id, r.grantee_domain_id) == (grantee_user, grantee_domain)
@@ -260,7 +260,7 @@ async def request_access(
         raise _refused(e) from None
     accepted = context.terms is not None
     try:
-        created = await requests.create(
+        created = await access_requests.create(
             product_id=product.id,
             port_name=port.name,
             contract_id=port.contract_id,
@@ -275,7 +275,7 @@ async def request_access(
         )
     except LiveRequestExists:
         raise HTTPException(status_code=409, detail=LIVE_EXISTS) from None
-    return _response(await requests.get(created.id), warnings=warnings)
+    return _response(await access_requests.get(created.id), warnings=warnings)
 
 
 # --- lists --------------------------------------------------------------------------
@@ -287,7 +287,7 @@ async def list_access_requests(
     mine: bool = False,
     user: User = Depends(get_current_user),
     db=Depends(get_db_connection),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
     domains=Depends(get_domain_repository),
     users=Depends(get_user_repository),
 ):
@@ -303,16 +303,18 @@ async def list_access_requests(
             domain_ids = list(actor.member_of)
         else:
             return []
-        views = await requests.list_pending_for_domains(domain_ids)
+        views = await access_requests.list_pending_for_domains(domain_ids)
         return [
             _response(v)
             for v in views
             if can_decide(actor, v.producing_domain_id, v.requested_by)
         ]
-    views = await requests.list_for_user(user.id, list(actor.member_of))
+    views = await access_requests.list_for_user(user.id, list(actor.member_of))
     if not views:
         return []
-    states = await requests.states_for_products(list({v.product_id for v in views}))
+    states = await access_requests.states_for_products(
+        list({v.product_id for v in views})
+    )
     principals = await _principals_of(domains, users)
     return [_response(v, _states_for(v, states, principals(v))) for v in views]
 
@@ -320,8 +322,8 @@ async def list_access_requests(
 # --- decisions ------------------------------------------------------------------------
 
 
-async def _found(request_id: uuid.UUID, requests) -> AccessRequestView:
-    view = await requests.get(request_id)
+async def _found(request_id: uuid.UUID, access_requests) -> AccessRequestView:
+    view = await access_requests.get(request_id)
     if view is None:
         raise HTTPException(status_code=404, detail="Access request not found")
     return view
@@ -334,8 +336,10 @@ def _check_move(status: str, action) -> None:
         raise _refused(e) from None
 
 
-async def _moved(requests, view: AccessRequestView, to: str, actor_id, **kwargs):
-    moved = await requests.transition(view.id, view.status, to, actor_id, **kwargs)
+async def _moved(access_requests, view: AccessRequestView, to: str, actor_id, **kwargs):
+    moved = await access_requests.transition(
+        view.id, view.status, to, actor_id, **kwargs
+    )
     if moved is None:
         raise HTTPException(
             status_code=409, detail="This request changed meanwhile; reload it"
@@ -344,7 +348,7 @@ async def _moved(requests, view: AccessRequestView, to: str, actor_id, **kwargs)
 
 
 async def _reconcile(
-    reconcile: ReconcileAccess, requests, domains, users, view: AccessRequestView
+    reconcile: ReconcileAccess, access_requests, domains, users, view: AccessRequestView
 ) -> None:
     """Applies the decision to its port now. A failure leaves the request decided
     and shows as the grantee's state until the next pass applies it."""
@@ -356,7 +360,7 @@ async def _reconcile(
         )
         try:
             principals = (await _principals_of(domains, users))(view)
-            await requests.record_states(
+            await access_requests.record_states(
                 [
                     GrantState(
                         view.product_id,
@@ -382,12 +386,12 @@ async def approve_access_request(
     body: ApproveModel,
     user: User = Depends(get_current_user),
     db=Depends(get_db_connection),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
     domains=Depends(get_domain_repository),
     users=Depends(get_user_repository),
 ):
-    view = await _found(request_id, requests)
+    view = await _found(request_id, access_requests)
     actor = await _actor(user, db)
     if not can_decide(actor, view.producing_domain_id, view.requested_by):
         raise HTTPException(status_code=403, detail="You cannot decide on this request")
@@ -398,9 +402,9 @@ async def approve_access_request(
         )
     except AccessRefused as e:
         raise _refused(e) from None
-    await _moved(requests, view, "approved", user.id, expires_at=expires_at)
-    await _reconcile(reconcile, requests, domains, users, view)
-    return _response(await requests.get(request_id))
+    await _moved(access_requests, view, "approved", user.id, expires_at=expires_at)
+    await _reconcile(reconcile, access_requests, domains, users, view)
+    return _response(await access_requests.get(request_id))
 
 
 @router.post(
@@ -411,15 +415,15 @@ async def reject_access_request(
     body: RejectModel,
     user: User = Depends(get_current_user),
     db=Depends(get_db_connection),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
 ):
-    view = await _found(request_id, requests)
+    view = await _found(request_id, access_requests)
     actor = await _actor(user, db)
     if not can_decide(actor, view.producing_domain_id, view.requested_by):
         raise HTTPException(status_code=403, detail="You cannot decide on this request")
     _check_move(view.status, "reject")
-    await _moved(requests, view, "rejected", user.id, note=body.note)
-    return _response(await requests.get(request_id))
+    await _moved(access_requests, view, "rejected", user.id, note=body.note)
+    return _response(await access_requests.get(request_id))
 
 
 @router.post(
@@ -429,20 +433,20 @@ async def cancel_access_request(
     request_id: uuid.UUID,
     user: User = Depends(get_current_user),
     db=Depends(get_db_connection),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
     domains=Depends(get_domain_repository),
     users=Depends(get_user_repository),
 ):
-    view = await _found(request_id, requests)
+    view = await _found(request_id, access_requests)
     if not can_cancel(await _actor(user, db), view.requested_by):
         raise HTTPException(
             status_code=403, detail="Only the requester can cancel this request"
         )
     _check_move(view.status, "cancel")
-    await _moved(requests, view, "cancelled", user.id)
-    await _reconcile(reconcile, requests, domains, users, view)
-    return _response(await requests.get(request_id))
+    await _moved(access_requests, view, "cancelled", user.id)
+    await _reconcile(reconcile, access_requests, domains, users, view)
+    return _response(await access_requests.get(request_id))
 
 
 @router.post(
@@ -453,13 +457,13 @@ async def revoke_access_request(
     body: NoteModel,
     user: User = Depends(get_current_user),
     db=Depends(get_db_connection),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
     domains=Depends(get_domain_repository),
     users=Depends(get_user_repository),
 ):
     """The producing domain's owner revokes, or the grantee relinquishes."""
-    view = await _found(request_id, requests)
+    view = await _found(request_id, access_requests)
     actor = await _actor(user, db)
     if not (
         can_decide(actor, view.producing_domain_id, view.requested_by)
@@ -467,9 +471,9 @@ async def revoke_access_request(
     ):
         raise HTTPException(status_code=403, detail="You cannot revoke this access")
     _check_move(view.status, "revoke")
-    await _moved(requests, view, "revoked", user.id, note=body.note)
-    await _reconcile(reconcile, requests, domains, users, view)
-    return _response(await requests.get(request_id))
+    await _moved(access_requests, view, "revoked", user.id, note=body.note)
+    await _reconcile(reconcile, access_requests, domains, users, view)
+    return _response(await access_requests.get(request_id))
 
 
 # --- who reads a product --------------------------------------------------------------
@@ -481,7 +485,7 @@ async def get_product_access(
     user: User = Depends(get_current_user),
     db=Depends(get_db_connection),
     products=Depends(get_get_data_product_use_case),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
     domains=Depends(get_domain_repository),
     users=Depends(get_user_repository),
 ):
@@ -496,7 +500,7 @@ async def get_product_access(
     )
     grants = [
         v
-        for v in await requests.list_for_product(product_id)
+        for v in await access_requests.list_for_product(product_id)
         if v.status == "approved"
         and (
             producing
@@ -504,7 +508,7 @@ async def get_product_access(
             or v.grantee_domain_id in actor.member_of
         )
     ]
-    states = await requests.states_for_product(product_id)
+    states = await access_requests.states_for_product(product_id)
     principals = await _principals_of(domains, users)
     per_grant = {v.id: principals(v) for v in grants}
     if not producing:
@@ -512,7 +516,7 @@ async def get_product_access(
         states = [s for s in states if s.principal in visible]
     outside = []
     if producing:
-        run = await requests.latest_run()
+        run = await access_requests.latest_run()
         outside = run.unmanaged.get(str(product_id), []) if run else []
     return ProductAccessModel(
         grants=[_response(v, _states_for(v, states, per_grant[v.id])) for v in grants],
@@ -538,6 +542,6 @@ async def reconcile_access_now(
 @router.get("/admin/access/reconcile/latest", response_model=RunSummaryModel | None)
 async def latest_reconcile(
     _: User = Depends(require_roles(UserRole.PLATFORM_ADMIN)),
-    requests: IAccessRequestRepository = Depends(get_access_request_repository),
+    access_requests: IAccessRequestRepository = Depends(get_access_request_repository),
 ):
-    return await requests.latest_run()
+    return await access_requests.latest_run()
