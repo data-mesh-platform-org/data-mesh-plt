@@ -128,7 +128,7 @@ export default function CreateRepositoryModal({ product, mode, open, onClose }: 
         )}
 
         {error && (
-          <p role="alert" className="rounded-md border border-bad/30 bg-bad/10 px-2.5 py-1.5 text-bad">
+          <p role="alert" className="break-words rounded-md border border-bad/30 bg-bad/10 px-2.5 py-1.5 text-bad">
             {error}
           </p>
         )}
