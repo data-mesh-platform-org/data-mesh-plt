@@ -493,3 +493,22 @@ async def test_a_product_being_deleted_loses_every_grant_on_its_tables(world):
         assert not {p for p, _ in world.uc.grants[_table(table)]} & {"olga@x.io", "ana@x.io"}
     assert not {p for p, _ in world.uc.grants[_schema()]} & {"olga@x.io", "ana@x.io"}
     assert (summary.stopped, summary.removed) == (False, 6)
+
+
+async def test_a_retired_principal_loses_its_grants_to_the_new_one(world):
+    # ana's email changed from ana.old@x.io: Unity Catalog still holds the old one.
+    for table in ("exposicao", "limites"):
+        world.uc.grants[_table(table)] |= {("ana.old@x.io", "SELECT")}
+    world.uc.grants[_schema()] |= {("ana.old@x.io", "USE_SCHEMA")}
+    world.approve(user=world.ana)
+    await world.reconciler().run(Scope(world.product.id), retired={"ana.old@x.io"})
+    assert not any(p == "ana.old@x.io" for g in world.uc.grants.values() for p, _ in g)
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+
+
+async def test_without_being_told_the_old_principal_is_left_alone(world):
+    world.uc.grants[_table("exposicao")] |= {("ana.old@x.io", "SELECT")}
+    world.approve(user=world.ana)
+    summary = await world.reconciler().run(Scope(world.product.id))
+    assert ("ana.old@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert summary.unmanaged

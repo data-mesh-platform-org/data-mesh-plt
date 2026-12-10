@@ -43,7 +43,7 @@ from backend.use_cases.data_product.locations import TARGETS, output_tables
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Collection, Iterable
     from datetime import datetime
 
     from backend.domain.entities.access_request import AccessRequest
@@ -140,8 +140,16 @@ class ReconcileAccess:
         self._max_count = max_count
 
     async def run(
-        self, scope: Scope | None = None, *, dry_run: bool = False, force: bool = False
+        self,
+        scope: Scope | None = None,
+        *,
+        dry_run: bool = False,
+        force: bool = False,
+        retired: Collection[str] = (),
     ) -> RunSummary:
+        """`retired` names principals the platform managed until now, as a
+        person's email before it changed: no one manages them any more, so
+        without them their grants would be left behind as someone else's."""
         summary = RunSummary(started_at=self._now(), dry_run=dry_run, forced=force)
         if self._grants is None:
             summary.stopped, summary.stop_reason = True, NOT_CONFIGURED
@@ -152,6 +160,7 @@ class ReconcileAccess:
             await self._requests.expire_due(summary.started_at)
 
         needs, managed, products = await self._desired()
+        managed |= set(retired)
         covers = scope.covers if scope else (lambda _product, _port: True)
         in_scope = [n for n in needs if covers(n.product_id, n.port_name)]
         product_ids = [p.id for p in products if not scope or p.id == scope.product_id]

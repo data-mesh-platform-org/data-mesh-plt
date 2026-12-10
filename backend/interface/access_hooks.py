@@ -6,7 +6,8 @@ and the reason recorded) and Unity Catalog is reconciled. For deletes this
 happens before the row goes: once a person or a domain is gone, the platform no
 longer manages their principal and would never remove its grants. A membership
 change reconciles the domain's products, since members read their own domain's
-ports.
+ports. A person's new email moves their grants: the old one is named to the pass,
+since the platform no longer manages it and would otherwise leave its grants.
 
 A reconcile failure never blocks the change itself: it is logged, and the next
 full pass applies it.
@@ -17,7 +18,9 @@ import uuid
 from collections.abc import Collection, Iterable
 
 from backend.domain.entities.data_product import DataProduct
+from backend.domain.entities.user import User
 from backend.interface.permissions import member_domain_ids
+from backend.use_cases.data_access.principals import databricks_principal
 from backend.use_cases.data_access.reconcile import ReconcileAccess, Scope
 
 logger = logging.getLogger(__name__)
@@ -29,11 +32,13 @@ PRODUCT_REMOVED = "Product removed"
 
 
 async def reconcile_quietly(
-    reconcile: ReconcileAccess, scopes: Iterable[Scope]
+    reconcile: ReconcileAccess,
+    scopes: Iterable[Scope],
+    retired: Collection[str] = (),
 ) -> None:
     for scope in dict.fromkeys(scopes):
         try:
-            await reconcile.run(scope)
+            await reconcile.run(scope, retired=retired)
         except Exception:
             logger.exception("Reconciling %s failed; the next pass retries", scope)
 
@@ -121,3 +126,27 @@ async def after_product_update(
         await requests.revoke_for(product_port=(after.id, name), reason=PORT_GONE)
     if lost or _shape(before) != _shape(after):
         await reconcile_quietly(reconcile, [Scope(after.id)])
+
+
+async def after_principal_change(
+    before: User, after: User, db, products, requests, reconcile: ReconcileAccess
+) -> None:
+    """After a person's email changed: every port they read, through their own
+    requests or their domains, is reconciled with the old principal retired.
+    Unlike the other hooks, a failure here is not retried: the next full pass no
+    longer knows the old principal, so its grants show as outside the platform,
+    for an admin to remove."""
+    old = databricks_principal(before)
+    if old == databricks_principal(after):
+        return
+    pairs = [
+        (r.product_id, r.port_name)
+        for r in await requests.list_for_user(after.id, ())
+        if r.status == "approved" and r.grantee_user_id == after.id
+    ]
+    member_of = await member_domain_ids(after.id, db)
+    await reconcile_quietly(
+        reconcile,
+        [*_scopes(pairs), *await _products_of(products, member_of)],
+        retired={old},
+    )

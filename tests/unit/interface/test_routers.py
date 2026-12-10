@@ -300,7 +300,15 @@ def test_get_user_not_found(admin_client):
     assert resp.status_code == 404
 
 
+def _existing_user(user):
+    """The update reads the user first, to judge the edit."""
+    mock_get = AsyncMock()
+    mock_get.execute.return_value = user
+    app.dependency_overrides[get_get_user_use_case] = lambda: mock_get
+
+
 def test_update_user(admin_client):
+    _existing_user(_user())
     mock_uc = AsyncMock()
     mock_uc.execute.return_value = _user()
     app.dependency_overrides[get_update_user_use_case] = lambda: mock_uc
@@ -309,6 +317,7 @@ def test_update_user(admin_client):
 
 
 def test_update_user_not_found(admin_client):
+    _existing_user(None)
     mock_uc = AsyncMock()
     mock_uc.execute.return_value = None
     app.dependency_overrides[get_update_user_use_case] = lambda: mock_uc
@@ -367,6 +376,7 @@ def test_create_user_value_error(admin_client):
 
 
 def test_update_user_value_error(admin_client):
+    _existing_user(_user())
     mock_uc = AsyncMock()
     mock_uc.execute.side_effect = ValueError("Invalid email format")
     app.dependency_overrides[get_update_user_use_case] = lambda: mock_uc
