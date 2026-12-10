@@ -77,11 +77,33 @@ describe('AccessPanel', () => {
     expect(within(cobranca).getByText('No expiry')).toBeInTheDocument()
   })
 
-  it('revokes a grant', async () => {
+  it('revokes a grant once confirmed', async () => {
     setup()
     const ana = screen.getByRole('listitem', { name: 'ana' })
     fireEvent.click(within(ana).getByRole('button', { name: 'Revoke' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('ana will no longer read')
+    expect(mutateAsync).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'r1', action: 'revoke' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('keeps a grant when revoking is cancelled', () => {
+    setup()
+    fireEvent.click(within(screen.getByRole('listitem', { name: 'ana' })).getByRole('button', { name: 'Revoke' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('shows why revoking failed, in the dialog', async () => {
+    setup()
+    mutateAsync.mockRejectedValue(new Error('This access already ended'))
+    fireEvent.click(within(screen.getByRole('listitem', { name: 'ana' })).getByRole('button', { name: 'Revoke' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This access already ended')
   })
 
   it('shows access outside the platform, read-only', () => {

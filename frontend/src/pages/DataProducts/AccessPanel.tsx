@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Button from '../../components/ui/Button'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import Spinner from '../../components/ui/Spinner'
 import { useAuth } from '../../contexts/AuthContext'
 import { useDecideAccessRequest, useProductAccess } from '../../hooks/useAccess'
@@ -69,6 +70,7 @@ export default function AccessPanel({ product }: { product: DataProduct }) {
   const access = useProductAccess(product.id, producing)
   const decide = useDecideAccessRequest()
   const [error, setError] = useState<string | null>(null)
+  const [revoking, setRevoking] = useState<AccessRequest | null>(null)
 
   if (!producing) return null
   if (access.isLoading) return <Spinner size="sm" />
@@ -79,9 +81,15 @@ export default function AccessPanel({ product }: { product: DataProduct }) {
     setError(null)
     try {
       await decide.mutateAsync({ id: grant.id, action: 'revoke' })
+      setRevoking(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
+  }
+
+  function closeDialog() {
+    setRevoking(null)
+    setError(null)
   }
 
   const grants = [...data.grants].sort((a, b) => a.port_name.localeCompare(b.port_name))
@@ -92,16 +100,30 @@ export default function AccessPanel({ product }: { product: DataProduct }) {
       ) : (
         <ul>
           {grants.map((g) => (
-            <Grant key={g.id} grant={g} busy={decide.isPending} onRevoke={() => revoke(g)} />
+            <Grant key={g.id} grant={g} busy={decide.isPending} onRevoke={() => setRevoking(g)} />
           ))}
         </ul>
       )}
-      {error && (
-        <p role="alert" className="text-bad">
-          {error}
-        </p>
-      )}
       {data.outside_platform.length > 0 && <Outside grants={data.outside_platform} />}
+      <ConfirmDialog
+        open={!!revoking}
+        title="Revoke access"
+        confirmLabel="Revoke"
+        busy={decide.isPending}
+        error={error}
+        onConfirm={() => revoking && revoke(revoking)}
+        onClose={closeDialog}
+      >
+        {revoking && (
+          <>
+            <p>
+              <span className="font-medium text-tx">{label(revoking)}</span> will no longer read{' '}
+              <span className="font-mono text-tx">{`${product.name} · ${revoking.port_name}`}</span>.
+            </p>
+            <p className="text-xs text-tx3">The access ends right away. They can ask again with a new request.</p>
+          </>
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

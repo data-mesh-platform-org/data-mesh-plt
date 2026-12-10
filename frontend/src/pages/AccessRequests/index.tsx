@@ -8,6 +8,7 @@ import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess
 import { useAllDomains } from '../../hooks/useDomains'
 import { decides, stateLine } from '../../lib/access'
 import { expiresIn, inRenewalWindow } from '../DataProducts/accessDates'
+import RelinquishDialog from '../DataProducts/RelinquishDialog'
 import RequestAccessModal from '../DataProducts/RequestAccessModal'
 import DecideButtons from './DecideButtons'
 import type { AccessRequest, AccessRequestStatus } from '../../types'
@@ -59,14 +60,22 @@ function MineActions({
 }) {
   const decide = useDecideAccessRequest()
   const [error, setError] = useState<string | null>(null)
+  const [relinquishing, setRelinquishing] = useState(false)
 
   async function run(action: 'cancel' | 'revoke') {
     setError(null)
     try {
       await decide.mutateAsync({ id: request.id, action })
+      return true
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      return false
     }
+  }
+
+  function closeDialog() {
+    setRelinquishing(false)
+    setError(null)
   }
 
   const pending = request.status === 'pending' && request.requested_by === userId
@@ -84,15 +93,25 @@ function MineActions({
         </Button>
       )}
       {approved && (
-        <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => run('revoke')}>
+        <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => setRelinquishing(true)}>
           Relinquish
         </Button>
       )}
-      {error && (
+      {error && !relinquishing && (
         <p role="alert" className="w-full text-bad">
           {error}
         </p>
       )}
+      <RelinquishDialog
+        request={request}
+        open={relinquishing}
+        busy={decide.isPending}
+        error={error}
+        onConfirm={async () => {
+          if (await run('revoke')) setRelinquishing(false)
+        }}
+        onClose={closeDialog}
+      />
     </div>
   )
 }

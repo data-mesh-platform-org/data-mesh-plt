@@ -131,11 +131,36 @@ describe('Access requests — mine', () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'a', action: 'cancel' }))
   })
 
-  it('relinquishes approved access', async () => {
-    openMine([makeAccessRequest({ id: 'b', status: 'approved', expires_at: new Date(Date.now() + 60 * DAY).toISOString() })])
+  const approved = () =>
+    makeAccessRequest({ id: 'b', status: 'approved', expires_at: new Date(Date.now() + 60 * DAY).toISOString() })
+
+  it('relinquishes approved access once confirmed', async () => {
+    openMine([approved()])
     expect(screen.queryByRole('button', { name: 'Renew' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('You will no longer read')
+    expect(mutateAsync).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Relinquish' }))
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'b', action: 'revoke' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('keeps the access when relinquishing is cancelled', () => {
+    openMine([approved()])
+    fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('shows why relinquishing failed, in the dialog', async () => {
+    openMine([approved()])
+    mutateAsync.mockRejectedValue(new Error('This access already ended'))
+    fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Relinquish' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This access already ended')
   })
 
   it('renews inside the renewal window', () => {

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import PortAccess from './PortAccess'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
@@ -33,13 +33,45 @@ function setup(port: OutputPort | InputPort, { mine = [] as AccessRequest[], kin
 beforeEach(() => vi.clearAllMocks())
 
 describe('PortAccess on an output port', () => {
-  it('shows approved access with its role and lets the grantee relinquish it', async () => {
-    const mine = [makeAccessRequest({ id: 'r1', status: 'approved', role: 'analyst', expires_at: inDays(40) })]
-    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine })
+  const approved = (over: Partial<AccessRequest> = {}) => [
+    makeAccessRequest({ id: 'r1', status: 'approved', role: 'analyst', expires_at: inDays(40), ...over }),
+  ]
+
+  it('shows approved access with its role and relinquishes it once confirmed', async () => {
+    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine: approved() })
     expect(screen.getByText('Approved · analyst')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Renew' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveTextContent('You will no longer read')
+    expect(mutateAsync).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Relinquish' }))
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ id: 'r1', action: 'revoke' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('keeps the access when relinquishing is cancelled', () => {
+    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine: approved() })
+    fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('names the domain when its grant is relinquished, since every member loses it', () => {
+    const mine = approved({ grantee_user_id: null, grantee_domain_id: 'd9', grantee_label: 'Cobranca' })
+    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine })
+    fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Cobranca (domain) will no longer read')
+  })
+
+  it('shows why relinquishing failed, in the dialog', async () => {
+    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine: approved() })
+    mutateAsync.mockRejectedValue(new Error('This access already ended'))
+    fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Relinquish' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This access already ended')
   })
 
   it('offers Renew inside the renewal window', () => {

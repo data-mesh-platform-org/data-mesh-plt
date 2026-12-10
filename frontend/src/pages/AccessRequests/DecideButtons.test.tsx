@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import DecideButtons from './DecideButtons'
 import { useDecideAccessRequest } from '../../hooks/useAccess'
@@ -56,5 +56,33 @@ describe('DecideButtons', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm approval' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('This request changed meanwhile; reload it')
+  })
+
+  it('swaps the buttons for the open panel, and Cancel brings them back', () => {
+    setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('button', { name: 'Confirm approval' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('keeps the validity of each request apart', () => {
+    mutateAsync = vi.fn().mockResolvedValue({})
+    vi.mocked(useDecideAccessRequest).mockReturnValue({ mutateAsync, isPending: false } as never)
+    render(
+      <>
+        <DecideButtons request={makeAccessRequest({ id: 'r1' })} isAdmin={false} />
+        <DecideButtons request={makeAccessRequest({ id: 'r2' })} isAdmin={false} />
+      </>,
+    )
+    for (const approve of screen.getAllByRole('button', { name: 'Approve' })) fireEvent.click(approve)
+    const [first, second] = screen.getAllByRole('group', { name: 'Valid for' })
+    fireEvent.click(within(first).getByLabelText('30 days'))
+    expect(within(first).getByLabelText('30 days')).toBeChecked()
+    expect(within(second).getByLabelText('90 days')).toBeChecked()
   })
 })

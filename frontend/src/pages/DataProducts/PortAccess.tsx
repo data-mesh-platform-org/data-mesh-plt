@@ -3,6 +3,7 @@ import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
 import { expiresIn, inRenewalWindow } from './accessDates'
+import RelinquishDialog from './RelinquishDialog'
 import RequestAccessModal from './RequestAccessModal'
 import type { AccessRequest, DataProduct, InputPort, OutputPort, PortAccessState } from '../../types'
 
@@ -45,18 +46,31 @@ function targetOf(product: DataProduct, port: OutputPort | InputPort, kind: Prop
   }
 }
 
-/** Renew inside the renewal window, and Relinquish, for the caller's approved access. */
-function GranteeActions({
-  current,
-  busy,
-  onRenew,
-  onRelinquish,
-}: {
-  current: AccessRequest
-  busy: boolean
-  onRenew: () => void
-  onRelinquish: () => void
-}) {
+/**
+ * Renew inside the renewal window, and Relinquish, for the caller's approved
+ * access. Relinquishing asks first: the access ends at once, and reading again
+ * takes a new approval.
+ */
+function GranteeActions({ current, onRenew }: { current: AccessRequest; onRenew: () => void }) {
+  const decide = useDecideAccessRequest()
+  const [relinquishing, setRelinquishing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function relinquish() {
+    setError(null)
+    try {
+      await decide.mutateAsync({ id: current.id, action: 'revoke' })
+      setRelinquishing(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  function closeDialog() {
+    setRelinquishing(false)
+    setError(null)
+  }
+
   return (
     <>
       {inRenewalWindow(current.expires_at) && (
@@ -67,9 +81,17 @@ function GranteeActions({
           </Button>
         </>
       )}
-      <Button size="sm" variant="ghost" disabled={busy} onClick={onRelinquish}>
+      <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => setRelinquishing(true)}>
         Relinquish
       </Button>
+      <RelinquishDialog
+        request={current}
+        open={relinquishing}
+        busy={decide.isPending}
+        error={error}
+        onConfirm={relinquish}
+        onClose={closeDialog}
+      />
     </>
   )
 }
@@ -81,9 +103,7 @@ function GranteeActions({
  */
 export default function PortAccess({ product, port, kind }: Props) {
   const mine = useAccessRequests('mine')
-  const decide = useDecideAccessRequest()
   const [opened, setOpened] = useState<Opened | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const access = port.access ?? 'none'
 
   if (access === 'not_requestable') {
@@ -96,35 +116,19 @@ export default function PortAccess({ product, port, kind }: Props) {
     ? mine.data?.find((r) => r.product_id === product.id && r.port_name === port.name && r.status === 'approved')
     : undefined
 
-  async function relinquish(request: AccessRequest) {
-    setError(null)
-    try {
-      await decide.mutateAsync({ id: request.id, action: 'revoke' })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }
-
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Chip access={access} role={current?.role ?? 'read'} />
       {current && (
         <GranteeActions
           current={current}
-          busy={decide.isPending}
           onRenew={() => setOpened({ renews: current, presetDomainId: current.grantee_domain_id ?? undefined })}
-          onRelinquish={() => relinquish(current)}
         />
       )}
       {access === 'none' && target && (
         <Button size="sm" variant="secondary" onClick={() => setOpened(output ? {} : { presetDomainId: product.domain_id })}>
           {output ? 'Request access' : `Request access for ${product.domain}`}
         </Button>
-      )}
-      {error && (
-        <p role="alert" className="w-full text-xs text-bad">
-          {error}
-        </p>
       )}
       {target && (
         <RequestAccessModal
