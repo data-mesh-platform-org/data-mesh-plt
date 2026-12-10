@@ -91,6 +91,7 @@ describe('Sidebar', () => {
   })
 
   it('creates a contract or a product from the New menu', () => {
+    role = 'DATA_STEWARD'
     renderSidebar()
     fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Data contract' }))
@@ -99,6 +100,13 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Data product' }))
     expect(screen.getByTestId('where')).toHaveTextContent('/data-products?new=1')
+  })
+
+  it('offers no new product to a consumer', () => {
+    role = 'DATA_CONSUMER'
+    renderSidebar()
+    fireEvent.click(screen.getByRole('button', { name: 'New' }))
+    expect(screen.queryByRole('menuitem', { name: 'Data product' })).not.toBeInTheDocument()
   })
 
   it('closes the New menu on Escape and on an outside click', () => {

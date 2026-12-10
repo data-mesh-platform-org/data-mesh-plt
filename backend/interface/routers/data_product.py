@@ -26,6 +26,7 @@ from backend.domain.interfaces.access_request_repository import (
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
 from backend.domain.interfaces.data_product_repository import IDataProductRepository
 from backend.domain.interfaces.domain_repository import IDomainRepository
+from backend.domain.value_objects.user_role import UserRole
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
 from backend.interface.access_hooks import (
@@ -76,6 +77,30 @@ from backend.use_cases.data_product.save import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# A product belongs to its domain: the domain's owners and stewards create and edit
+# it, and only its owners delete it, as for the domain's contracts. Consumers read.
+_EDITORS = frozenset({UserRole.DATA_OWNER, UserRole.DATA_STEWARD})
+_DELETERS = frozenset({UserRole.DATA_OWNER})
+_ROLE_REFUSALS = {
+    _EDITORS: "Only Data Owners and Data Stewards of its domain can change a product",
+    _DELETERS: "Only a Data Owner of the product's domain or an admin can delete it",
+}
+
+
+async def _ensure_may_change(
+    user: User, db, domain_ids: set[uuid.UUID], roles=_EDITORS
+) -> None:
+    """403 unless the caller is an admin, or holds one of `roles` and is a member
+    of every domain in `domain_ids` (a moved product's old and new domains)."""
+    if user.role == UserRole.PLATFORM_ADMIN:
+        return
+    if user.role not in roles:
+        raise HTTPException(status_code=403, detail=_ROLE_REFUSALS[roles])
+    if not domain_ids <= await member_domain_ids(user.id, db):
+        raise HTTPException(
+            status_code=403, detail="Not a member of this product's domain"
+        )
 
 
 async def _archive_product_repo(
@@ -282,10 +307,12 @@ async def _with_access(
 async def create_data_product(
     body: DataProductWriteModel,
     use_case: CreateDataProductUseCase = Depends(get_create_data_product_use_case),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    db=Depends(get_db_connection),
 ):
     """Creates the product only: its repository is created from the product page
     (POST /data-products/{id}/repository), with the language chosen there."""
+    await _ensure_may_change(user, db, {body.domain_id})
     saved = await _saving(use_case.execute(**_fields(body)))
     return _to_response(saved.product, saved.warnings)
 
@@ -342,9 +369,12 @@ async def update_data_product(
     get_use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
     requests: IAccessRequestRepository = Depends(get_access_request_repository),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    db=Depends(get_db_connection),
 ):
     before = await get_use_case.execute(product_id)
+    touched = {body.domain_id} | ({before.domain_id} if before else set())
+    await _ensure_may_change(user, db, touched)
     saved = await _saving(use_case.execute(product_id, **_fields(body)))
     if saved is None:
         raise HTTPException(status_code=404, detail="Data product not found")
@@ -362,11 +392,13 @@ async def delete_data_product(
     github: GitHubClient | None = Depends(get_github_client),
     requests: IAccessRequestRepository = Depends(get_access_request_repository),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    db=Depends(get_db_connection),
 ):
     product = await get_use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
+    await _ensure_may_change(user, db, {product.domain_id}, roles=_DELETERS)
     await end_access_to_product(product, requests, reconcile)
     deleted = await use_case.execute(product_id)
     if not deleted:

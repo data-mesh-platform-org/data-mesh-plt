@@ -936,3 +936,127 @@ def test_a_failed_reconcile_does_not_block_deleting_a_product(admin_client):
     _deleting(spies, _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)))
     assert admin_client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 204
     assert spies.names() == ["revoke", "reconcile", "delete"]
+
+
+# ── Who changes a product: its domain's owners and stewards, or an admin ────
+
+OTHER_DOMAIN_ID = uuid.uuid4()
+
+
+def _caller(role, member_of=()):
+    """A non-admin caller, member of `member_of`, about the product of DOMAIN_ID."""
+    user = User(id=USER_ID, name="Ana", email=Email("ana@example.com"), role=role)
+    db = AsyncMock()
+    db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in member_of]
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_connection] = lambda: db
+    app.dependency_overrides[get_github_client] = lambda: None
+    _use(get_get_data_product_use_case).execute.return_value = _product()
+    return TestClient(app)
+
+
+def _create(client, body=BODY):
+    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
+        _product(), []
+    )
+    return client.post("/api/v1/data-products", json=body)
+
+
+def _update(client, body=BODY):
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _product(), []
+    )
+    return client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=body)
+
+
+def _delete(client):
+    _use(get_delete_data_product_use_case).execute.return_value = True
+    return client.delete(f"/api/v1/data-products/{PRODUCT_ID}")
+
+
+@pytest.mark.parametrize("change", [_create, _update, _delete])
+def test_a_consumer_changes_no_product_even_in_their_domain(change, clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(UserRole.DATA_CONSUMER, member_of=[DOMAIN_ID])
+    resp = change(client)
+    assert resp.status_code == 403
+    assert resp.json()["detail"]
+
+
+@pytest.mark.parametrize("role", [UserRole.DATA_OWNER, UserRole.DATA_STEWARD])
+@pytest.mark.parametrize("change", [_create, _update, _delete])
+def test_owners_and_stewards_change_no_product_of_another_domain(
+    role, change, clear_overrides
+):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(role, member_of=[OTHER_DOMAIN_ID])
+    assert change(client).status_code == 403
+
+
+@pytest.mark.parametrize("role", [UserRole.DATA_OWNER, UserRole.DATA_STEWARD])
+def test_owners_and_stewards_create_and_edit_in_their_domain(role, clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(role, member_of=[DOMAIN_ID])
+    assert _create(client).status_code == 201
+    assert _update(client).status_code == 200
+
+
+def test_moving_a_product_needs_both_domains(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    moved = {**BODY, "domain_id": str(OTHER_DOMAIN_ID)}
+    client = _caller(UserRole.DATA_STEWARD, member_of=[DOMAIN_ID])
+    resp = _update(client, moved)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "Not a member of this product's domain"
+    client = _caller(UserRole.DATA_STEWARD, member_of=[DOMAIN_ID, OTHER_DOMAIN_ID])
+    assert _update(client, moved).status_code == 200
+
+
+def test_only_the_domains_owner_deletes_a_product(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    steward = _caller(UserRole.DATA_STEWARD, member_of=[DOMAIN_ID])
+    resp = _delete(steward)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == (
+        "Only a Data Owner of the product's domain or an admin can delete it"
+    )
+    outsider = _caller(UserRole.DATA_OWNER, member_of=[OTHER_DOMAIN_ID])
+    resp = _delete(outsider)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "Not a member of this product's domain"
+    owner = _caller(UserRole.DATA_OWNER, member_of=[DOMAIN_ID])
+    assert _delete(owner).status_code == 204
+
+
+def test_a_refused_delete_ends_no_access_and_deletes_nothing(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    client = _caller(UserRole.DATA_CONSUMER, member_of=[DOMAIN_ID])
+    delete = _use(get_delete_data_product_use_case)
+    delete.execute.side_effect = spies.record("delete", True)
+    assert client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 403
+    assert spies.names() == []
+
+
+def test_a_refused_create_or_update_saves_nothing(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(UserRole.DATA_CONSUMER)
+    create = _use(get_create_data_product_use_case)
+    update = _use(get_update_data_product_use_case)
+    client.post("/api/v1/data-products", json=BODY)
+    client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+    create.execute.assert_not_awaited()
+    update.execute.assert_not_awaited()

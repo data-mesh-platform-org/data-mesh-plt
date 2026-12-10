@@ -10,6 +10,7 @@ import { useAllDomains } from '../hooks/useDomains'
 import { useUsers } from '../hooks/useUsers'
 import { useAccessRequests } from '../hooks/useAccess'
 import { decides } from '../lib/access'
+import { createsProducts } from '../lib/products'
 import Mark from './brand/Mark'
 import { Avatar } from './ui/Glyphs'
 import {
@@ -65,6 +66,7 @@ function NavItemLink({ to, label, icon: Icon, count }: NavItem) {
 }
 
 function NewMenu() {
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
@@ -116,15 +118,17 @@ function NewMenu() {
             <NewContractIcon className="text-tx3" />
             Data contract
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => go('/data-products?new=1')}
-            className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-tx2 hover:bg-hover hover:text-tx"
-          >
-            <ProductIcon className="text-tx3" />
-            Data product
-          </button>
+          {createsProducts(user) && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => go('/data-products?new=1')}
+              className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-tx2 hover:bg-hover hover:text-tx"
+            >
+              <ProductIcon className="text-tx3" />
+              Data product
+            </button>
+          )}
         </div>
       )}
     </div>

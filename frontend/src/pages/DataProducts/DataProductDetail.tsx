@@ -25,6 +25,7 @@ import { relativeTime } from '../../lib/format'
 import { slugify } from '../../lib/products'
 import DataProductForm from './DataProductForm'
 import AccessPanel, { useProducing } from './AccessPanel'
+import { useProductRights } from '../../hooks/useProductRights'
 import PortAccess from './PortAccess'
 import ProductLineage from './ProductLineage'
 import { productFacts } from './ProductFacts'
@@ -62,8 +63,9 @@ function Header({
 }: {
   product: DataProduct
   onExport: () => void
-  onEdit: () => void
-  onDelete: () => void
+  /** Absent for who may not edit or delete the product. */
+  onEdit?: () => void
+  onDelete?: () => void
 }) {
   return (
     <div className="flex animate-enter flex-wrap items-start gap-4">
@@ -97,18 +99,22 @@ function Header({
           <CodeFileIcon size={14} />
           View YAML
         </Button>
-        <Button variant="secondary" onClick={onEdit}>
-          <EditIcon size={14} />
-          Edit
-        </Button>
-        <button
-          type="button"
-          onClick={onDelete}
-          className="inline-flex h-8 items-center gap-2 rounded-lg border border-bad/25 bg-bad/10 px-3 text-[13px] font-medium text-bad transition-colors hover:bg-bad/15 focus:outline-none focus-visible:ring-[3px] focus-visible:ring-bad/30"
-        >
-          <TrashIcon size={14} />
-          Delete
-        </button>
+        {onEdit && (
+          <Button variant="secondary" onClick={onEdit}>
+            <EditIcon size={14} />
+            Edit
+          </Button>
+        )}
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="inline-flex h-8 items-center gap-2 rounded-lg border border-bad/25 bg-bad/10 px-3 text-[13px] font-medium text-bad transition-colors hover:bg-bad/15 focus:outline-none focus-visible:ring-[3px] focus-visible:ring-bad/30"
+          >
+            <TrashIcon size={14} />
+            Delete
+          </button>
+        )}
       </div>
     </div>
   )
@@ -189,6 +195,7 @@ export default function DataProductDetail() {
   const updateMutation = useUpdateDataProduct()
   const deleteMutation = useDeleteDataProduct()
   const odps = useDataProductOdps(id ?? '', exportOpen)
+  const rights = useProductRights()
 
   const save = async (values: DataProductInput) => {
     if (!id) return
@@ -241,8 +248,8 @@ export default function DataProductDetail() {
       <Header
         product={product}
         onExport={() => setExportOpen(true)}
-        onEdit={() => setEditOpen(true)}
-        onDelete={() => setDeleteConfirm(true)}
+        onEdit={rights.edits(product) ? () => setEditOpen(true) : undefined}
+        onDelete={rights.deletes(product) ? () => setDeleteConfirm(true) : undefined}
       />
 
       <SaveWarnings warnings={warnings} onDismiss={() => setWarnings([])} />
@@ -253,7 +260,7 @@ export default function DataProductDetail() {
           <Panel title="Lineage" icon={<SchemaIcon size={15} />}>
             <ProductLineage
               product={product}
-              onChange={handleMove}
+              onChange={rights.edits(product) ? handleMove : undefined}
               saving={updateMutation.isPending}
               access={(port, kind) => <PortAccess product={product} port={port} kind={kind} />}
             />
