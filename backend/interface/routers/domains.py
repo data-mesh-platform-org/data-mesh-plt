@@ -13,14 +13,21 @@ from backend.domain.value_objects.user_role import UserRole
 from backend.infra.config import IDENTITY_WORKFLOW_FILE, IDENTITY_WORKFLOW_REPO
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
+from backend.interface.access_hooks import (
+    after_membership_change,
+    end_access_of_domain,
+)
 from backend.interface.dependencies import (
+    get_access_request_repository,
     get_add_domain_member_use_case,
     get_create_domain_use_case,
     get_data_contract_repository,
+    get_data_product_repository,
     get_delete_domain_use_case,
     get_domain_repository,
     get_github_client,
     get_list_domains_use_case,
+    get_reconcile_access,
     get_remove_domain_member_use_case,
     get_update_domain_member_use_case,
     get_update_domain_use_case,
@@ -35,6 +42,7 @@ from backend.interface.schemas.domain import (
     DomainWithMembersResponse,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.domain.add_member import AddDomainMemberUseCase
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.delete import DeleteDomainUseCase
@@ -219,7 +227,12 @@ async def delete_domain(
     domain_id: uuid.UUID,
     use_case: DeleteDomainUseCase = Depends(get_delete_domain_use_case),
     _: User = Depends(_admin_only),
+    domains: IDomainRepository = Depends(get_domain_repository),
+    requests=Depends(get_access_request_repository),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
+    await end_access_of_domain(domain_id, domains, products, requests, reconcile)
     try:
         deleted = await use_case.execute(domain_id)
     except ValueError as e:
@@ -239,6 +252,8 @@ async def add_domain_member(
     use_case: AddDomainMemberUseCase = Depends(get_add_domain_member_use_case),
     current_user: User = Depends(_admin_or_owner),
     db=Depends(get_db_connection),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
     if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
         current_user.id, domain_id, db
@@ -249,6 +264,8 @@ async def add_domain_member(
         user_id=body.user_id,
         role=body.role,
     )
+    # Members read every port of their domain's products.
+    await after_membership_change(domain_id, products, reconcile)
     return _member_to_response(member)
 
 
@@ -282,9 +299,12 @@ async def remove_domain_member(
     use_case: RemoveDomainMemberUseCase = Depends(get_remove_domain_member_use_case),
     current_user: User = Depends(_admin_or_owner),
     db=Depends(get_db_connection),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
     if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
         current_user.id, domain_id, db
     ):
         raise HTTPException(status_code=403, detail="Not a member of this domain")
     await use_case.execute(domain_id=domain_id, user_id=user_id)
+    await after_membership_change(domain_id, products, reconcile)

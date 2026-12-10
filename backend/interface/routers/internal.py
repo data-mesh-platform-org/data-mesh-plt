@@ -10,16 +10,19 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from backend.domain.naming import slugify
 from backend.infra.github_oidc import require_workflow
-from backend.interface.dependencies import get_domain_repository
+from backend.interface.dependencies import get_domain_repository, get_reconcile_access
+from backend.interface.schemas.access_request import RunSummaryModel
 from backend.interface.schemas.domain import (
     DomainIdentityModel,
     InternalDomainResponse,
 )
+from backend.use_cases.data_access.reconcile import ReconcileAccess
 
 router = APIRouter()
 
 # Bound once, so tests and callers share the same dependency object.
 domain_identities_caller = require_workflow("domain-identities.yml")
+access_reconcile_caller = require_workflow("access-reconcile.yml")
 
 
 @router.get("/internal/domains", response_model=list[InternalDomainResponse])
@@ -44,3 +47,14 @@ async def report_domain_identity(
     """The identity workflow reports the client id of a domain's principal."""
     if not await repo.set_identity(domain_id, body.model_dump()):
         raise HTTPException(status_code=404, detail="Domain not found")
+
+
+@router.post("/internal/access/reconcile", response_model=RunSummaryModel)
+async def reconcile_access(
+    dry_run: bool = False,
+    _claims: dict = Depends(access_reconcile_caller),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+):
+    """The hourly full pass: expire what is due, then keep Unity Catalog in step.
+    The Container App scales to zero, so the schedule lives in GitHub Actions."""
+    return await reconcile.run(None, dry_run=dry_run, force=False)

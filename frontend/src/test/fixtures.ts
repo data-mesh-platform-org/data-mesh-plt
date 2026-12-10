@@ -1,5 +1,5 @@
 import { toInput } from '../lib/products'
-import type { DataContract, DataProduct, DataProductInput, DomainWithMembers, InputPort, OutputPort, User } from '../types'
+import type { AccessRequest, DataContract, DataProduct, DataProductInput, DomainWithMembers, InputPort, OutputPort, User } from '../types'
 
 // Small builders for the catalog types; each test overrides only what it cares about.
 
@@ -116,4 +116,35 @@ export function makeDomain(over: Partial<DomainWithMembers> = {}): DomainWithMem
 
 export function makeUser(over: Partial<User> = {}): User {
   return { id: 'u1', username: 'alice', email: 'alice@example.com', role: 'admin', ...over }
+}
+
+export function makeAccessRequest(over: Partial<AccessRequest> = {}): AccessRequest {
+  return {
+    id: 'r1',
+    product_id: 'p1',
+    port_name: 'exposicao',
+    contract_id: 'c1',
+    role: 'read',
+    grantee_user_id: 'u1',
+    grantee_domain_id: null,
+    status: 'pending',
+    reason: '',
+    decision_note: '',
+    terms_version: null,
+    terms_accepted_at: null,
+    expires_at: null,
+    renews_id: null,
+    requested_by: 'u1',
+    decided_by: null,
+    created_at: '2026-12-01T00:00:00Z',
+    decided_at: null,
+    product_name: 'Exposicao',
+    producing_domain_id: 'd1',
+    grantee_label: 'ana',
+    requested_by_name: 'ana',
+    decided_by_name: '',
+    states: [],
+    warnings: [],
+    ...over,
+  }
 }

@@ -15,6 +15,8 @@ type FormValues = z.infer<typeof schema>
 
 interface UserFormProps {
   defaultValues?: User
+  /** Read-only for anyone but an admin: Databricks grants go to the email. */
+  emailLocked?: boolean
   onSubmit: (values: FormValues) => void
   onCancel: () => void
   isSubmitting: boolean
@@ -23,6 +25,7 @@ interface UserFormProps {
 
 export default function UserForm({
   defaultValues,
+  emailLocked = false,
   onSubmit,
   onCancel,
   isSubmitting,
@@ -61,13 +64,20 @@ export default function UserForm({
         error={errors.username?.message}
         {...register('username')}
       />
-      <Input
-        label="Email"
-        type="email"
-        placeholder="jane@example.com"
-        error={errors.email?.message}
-        {...register('email')}
-      />
+      <div>
+        <Input
+          label="Email"
+          type="email"
+          placeholder="jane@example.com"
+          readOnly={emailLocked}
+          className={emailLocked ? 'cursor-not-allowed text-tx2' : ''}
+          error={errors.email?.message}
+          {...register('email')}
+        />
+        {emailLocked && (
+          <p className="mt-1.5 text-xs text-tx3">Only an admin can change an email: Databricks grants go to it.</p>
+        )}
+      </div>
 
       {apiError && !/email already in use/i.test(apiError) && (
         <p className="text-sm text-bad">{apiError}</p>
