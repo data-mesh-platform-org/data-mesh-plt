@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-22
 **Branch:** feature/login-frontpage
-**Status:** Approved — ready for implementation
+**Status:** Implemented — PR #12 (released in v0.2.0). The [Entra ID sign-in](2026-12-07-entra-id-sign-in-design.md) design (draft) would replace this page with a Microsoft sign-in.
 
 ---
 

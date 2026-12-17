@@ -1,7 +1,7 @@
 # Product Repository Scaffolds Design
 
 **Date:** 2026-12-05
-**Status:** Draft
+**Status:** Implemented — plans 2 and 3 in PR #69, on `develop`, not released yet. Plan 1 runs in `dmplt-tech-scaffolds` and `dmplt-gh-workflows`; the platform renders `dmplt-tech-scaffolds` at `SCAFFOLDS_REF` (default `v2.0.0`). The "Next Phase: CI Reads From the Platform" section has no plan yet.
 **Repositories:** `data-mesh-plt` (backend, frontend, infra), `dmplt-tech-scaffolds`,
 `dmplt-gh-workflows`, all in `data-mesh-platform-org`
 **Standards:** ODPS `v1.1.0` and ODCS `v3.2.0`, as the platform already emits them

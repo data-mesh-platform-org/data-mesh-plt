@@ -1,7 +1,7 @@
 # GitHub App Authentication Design
 
 **Date:** 2026-11-22
-**Status:** Implemented; App activation pending the next release
+**Status:** Implemented — PRs #46 and #48 (released in v0.4.0 and v0.4.1). Still to do: rollout step 8, the cleanup of the personal access token (`cd.yml` still passes `GH_CONTRACT_TOKEN` to the backend as `GITHUB_TOKEN`).
 
 > **Express environment (2026-11-23).** `dmplt-cae` runs in `environmentMode: Express` (visible from Microsoft.App API `2026-07-01`), which rejects system-assigned managed identities. The provider's older API accepted the identity, but the next `az containerapp update` in `cd.yml` (release v0.4.0) failed with `ExpressSystemAssignedIdentityNotSupported`. The backend now uses a **user-assigned** identity instead, which Express accepts: tested on 2026-11-23 with a throwaway app (create, `az containerapp update`, and a Key Vault sign from inside the container). Access to the key goes through a custom least-privilege role instead of the built-in *Crypto* roles.
 

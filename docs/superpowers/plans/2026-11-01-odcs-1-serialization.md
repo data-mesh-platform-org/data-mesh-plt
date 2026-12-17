@@ -1,5 +1,7 @@
 # ODCS Serialization Implementation Plan
 
+**Status:** Implemented — PR #30 (released in v0.3.0). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the platform emit valid ODCS `v3.2.0`, read ODCS back without loss, keep syncing legacy files, and lint a generated contract in CI.

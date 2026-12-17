@@ -7,6 +7,7 @@ Tracked security improvements that were deferred during the initial login implem
 ## 1. Migrate token storage from localStorage to httpOnly cookies
 
 **Priority:** High
+**Status (2026-12-15):** Not done. Tokens are still in `localStorage` (`frontend/src/lib/auth.ts`). The [Entra ID sign-in design](../superpowers/specs/2026-12-07-entra-id-sign-in-design.md) (draft) would supersede this item: the platform would stop issuing its own tokens and MSAL would keep the Entra tokens in session storage. That design rejects httpOnly cookies (backend-for-frontend) for now, because the Static Web App and the Container App are on different sites.
 **Current state:** Access and refresh tokens are stored in `localStorage`. This is readable by any JavaScript on the page, making it vulnerable to XSS token theft.
 
 **Target state:** Tokens delivered and stored in `httpOnly`, `SameSite=Strict` cookies. JavaScript cannot access these — even a successful XSS attack cannot steal them.
@@ -41,6 +42,7 @@ Tracked security improvements that were deferred during the initial login implem
 ## 2. Rate limiting on the login endpoint
 
 **Priority:** Medium
+**Status (2026-12-15):** Not done. The [Entra ID sign-in design](../superpowers/specs/2026-12-07-entra-id-sign-in-design.md) (draft) would remove `POST /auth/login`, leaving password attempts to Entra ID; until it ships, the endpoint stays unthrottled.
 **Current state:** `POST /api/v1/auth/login` has no brute-force protection. An attacker can try unlimited password combinations against any email address.
 
 **Target state:** Login attempts throttled per IP and per email address, with exponential backoff and lockout.

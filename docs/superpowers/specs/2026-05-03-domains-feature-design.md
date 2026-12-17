@@ -1,7 +1,7 @@
 # Domains Feature Design
 
 **Date:** 2026-05-03
-**Status:** Approved
+**Status:** Implemented — PR #18 (released in v0.2.3)
 **Hierarchy:** Domain > Data Contract > Data Product
 
 ---

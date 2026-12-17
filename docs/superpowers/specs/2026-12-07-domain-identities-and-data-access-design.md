@@ -1,7 +1,7 @@
 # Domain Identities and Data Access Requests Design
 
 **Date:** 2026-12-07
-**Status:** Approved by the owner (2026-12-07)
+**Status:** Approved by the owner (2026-12-07). Part A (plan 1) implemented in PR #71, on `develop`, not released yet. Part B (plan 2) in review in PR #72.
 
 ## Why
 

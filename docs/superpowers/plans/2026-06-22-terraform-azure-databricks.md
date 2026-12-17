@@ -1,5 +1,7 @@
 # Terraform Azure Deploy + Databricks (Unity Catalog) Implementation Plan
 
+**Status:** Implemented — PR #22 (released in v0.2.7). The stacks were later split into `bootstrap/`, `platform/`, `databricks_bootstrap/` and `data_plane/` (see `infra/terraform/README.md`), so some paths below no longer exist. The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Migrate all Azure provisioning to Terraform (importing existing resources) and add a Databricks workspace with Unity Catalog (3 catalogs, dedicated ADLS Gen2 storage) governed by two Azure AD service principals.

@@ -1,5 +1,7 @@
 # ODPS Plan 3 — Export Implementation Plan
 
+**Status:** Implemented — PR #61 (released in v0.5.0). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Export a data product as an ODPS v1.1.0 document that validates against the official JSON Schema, serve it at `GET /data-products/{id}/odps`, validate it in the tests and in CI, and let people view, copy and download it from the product page.

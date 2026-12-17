@@ -1,7 +1,7 @@
 # Per-Product GitHub Repository Design
 
 **Date:** 2026-06-10
-**Status:** Draft
+**Status:** Implemented — PR #21, hardened in PR #28 (released in v0.2.7 and v0.3.0). Since the [product scaffolds](2026-12-05-product-scaffolds-design.md) (PR #69), a product no longer gets its repository automatically: its page creates one from a scaffold.
 
 ---
 
