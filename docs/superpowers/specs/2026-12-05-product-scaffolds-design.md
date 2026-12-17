@@ -341,6 +341,13 @@ owner accepts the new permission on the installation. Nothing else changes.
 
 ### 12. Databricks identity and infrastructure
 
+> **Superseded in part.** The
+> [domain identities and data access design](2026-12-07-domain-identities-and-data-access-design.md)
+> replaces `dmplt-deploy-dev` with one Databricks principal per domain (Part A,
+> PR #71) and `dmplt-readers` with access requests (Part B, PR #72). Both are retired
+> at the end of that design's rollout (its step 10); until then, this section
+> describes what runs.
+
 **Terraform** (the `data_plane` stack, next to the Unity Catalog grants; an operator
 applies it, since the federation policy needs account admin):
 
