@@ -1,7 +1,7 @@
 # Admin Domain Access — Design Spec
 
 **Date:** 2026-05-03
-**Status:** Approved
+**Status:** Implemented — PR #18 (released in v0.2.3)
 
 ## Problem
 

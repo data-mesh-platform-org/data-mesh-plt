@@ -1,5 +1,7 @@
 # GitHub Code Quality Validation Implementation Plan
 
+**Status:** Implemented — PRs #16 and #17 (released in v0.2.3). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add two GitHub Actions workflows enforcing mutation testing, coverage (80%), complexity (≤15), N+1 detection, static race/leak analysis, secret scanning, security linting, and dependency auditing as blocking PR gates.

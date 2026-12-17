@@ -1,5 +1,7 @@
 # Per-Product GitHub Repository Implementation Plan
 
+**Status:** Implemented — PR #21, hardened in PR #28 (released in v0.2.7 and v0.3.0). Automatic repository creation was later removed by scaffolds plan 3 (PR #69). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Provision a dedicated private GitHub repository for every Data Product entity (on create, lazily on access, archive on delete) without changing the existing central contracts repository flow.

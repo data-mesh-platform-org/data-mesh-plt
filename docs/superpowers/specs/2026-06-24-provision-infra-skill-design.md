@@ -1,5 +1,7 @@
 # Skill `provision-infra` — Design
 
+**Status:** Implementado — PR #22 (`.claude/skills/provision-infra/SKILL.md`), copiado para `.agents/skills/` no PR #36
+
 ## Objetivo
 
 Skill de projeto do Claude Code que guia o provisionamento completo da infra do

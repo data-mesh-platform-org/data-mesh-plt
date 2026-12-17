@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-28\
 **Branch:** feature/roles\
-**Status:** Approved
+**Status:** Implemented — PR #15 (released in v0.2.3)
 
 > Contract access (who reads, who moves a contract's status, what a stakeholder
 > is) is implemented as described in

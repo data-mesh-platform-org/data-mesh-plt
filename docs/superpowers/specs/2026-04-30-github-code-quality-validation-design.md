@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-30  
 **Branch:** feature/code-quality-improvement  
-**Status:** Approved
+**Status:** Implemented — PRs #16 and #17 (released in v0.2.3)
 
 ---
 

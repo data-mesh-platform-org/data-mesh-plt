@@ -320,10 +320,12 @@ Este repositório (`data_mesh_plt`) contém o **código da plataforma**, não os
 └── README.md             # Este arquivo
 ```
 
-Os contratos e produtos vivem em **repositórios separados**, gerenciados pela plataforma:
+Os contratos e produtos vivem em **repositórios separados** na organização `data-mesh-platform-org`, gerenciados pela plataforma:
 
-- `data-contracts` (repositório central de contratos)
-- `<dominio>-data-products` (um repositório por domínio para o código)
+- `dmplt-data-contract` (repositório central de contratos)
+- um repositório por Data Product, criado pela página do produto a partir de um scaffold de `dmplt-tech-scaffolds`
+
+Os designs e planos de implementação ficam em `docs/superpowers/`; o estado de cada um está em [`docs/superpowers/README.md`](docs/superpowers/README.md).
 
 ---
 
@@ -345,10 +347,10 @@ A política específica de cada tier (janelas de notificação, deprecation, apr
 **Limitações conhecidas**\
 A plataforma aplica esta política com quatro limitações, aceitas e documentadas em vez de corrigidas:
 
-- As regras valem apenas para contratos `active` ou `deprecated`. Mover um contrato `active` para `draft`, editá-lo e devolvê-lo a `active` contorna a política.
+- As regras valem apenas para contratos `active` ou `deprecated`. Pela plataforma, nenhum contrato publicado volta a `draft` (camadas de acesso, PR #67). A sincronização com o GitHub, restrita a Platform Admins, ainda importa os status como estão no repositório: um commit que move um contrato `active` para `draft`, outro que o edita e um terceiro que o devolve a `active` contornam a política.
 - O histórico grava um snapshot só quando a versão muda. Edições feitas depois, na mesma versão, podem divergir do snapshot dessa versão.
 - A lista de mudanças MAJOR é fechada: remover ou renomear uma propriedade, mudar seu `logicalType` ou torná-la obrigatória. A plataforma não detecta mudança de significado semântico, e qualquer outra alteração conta como MINOR ou PATCH.
-- `GET /data-contracts` devolve os contratos completos também para consumidores.
+- `GET /data-contracts` devolve os contratos publicados completos também para consumidores. Rascunhos só aparecem para Platform Admins, para stewards e owners do domínio do contrato e para os stakeholders convidados.
 
 ---
 
