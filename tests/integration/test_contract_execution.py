@@ -31,7 +31,7 @@ CLI = ["uvx", "--exclude-newer", "2026-11-01T00:00:00Z",
 FIXTURES = Path(__file__).parents[1] / "fixtures/odcs/orders"
 pytestmark = pytest.mark.skipif(shutil.which("uvx") is None, reason="uvx is not installed")
 
-def _on_local_server(data):  # a server row stored through Plan 3's keys, emitted by to_odcs
+def _on_local_server(data):  # a server row as the platform stores it, emitted by to_odcs
     contract = orders_contract()
     contract.servers = [{**empty_server(), "server": "local", "type": "local",
                          "path": (FIXTURES / data / "orders.csv").as_posix(), "format": "csv"}]

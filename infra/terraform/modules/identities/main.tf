@@ -71,3 +71,16 @@ resource "azurerm_role_assignment" "devops_contributor" {
   role_definition_name = "Contributor"
   principal_id         = azuread_service_principal.devops.object_id
 }
+
+# domain-identities.yml creates the domain principals as dmplt-admin (a Databricks
+# account admin), through these credentials: only jobs in the repository's
+# environments domain-identities (main only) and domain-identities-review (a
+# reviewer approves) can sign in. No secret.
+resource "azuread_application_federated_identity_credential" "admin_domain_identities" {
+  for_each       = toset(["domain-identities", "domain-identities-review"])
+  application_id = azuread_application.admin.id
+  display_name   = "github-${each.key}"
+  audiences      = ["api://AzureADTokenExchange"]
+  issuer         = "https://token.actions.githubusercontent.com"
+  subject        = "repo:${var.github_repo}:environment:${each.key}"
+}

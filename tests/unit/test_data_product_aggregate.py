@@ -93,12 +93,15 @@ def test_input_contracts_must_cite_own_inputs():
 
 def test_input_contracts_must_match_the_inputs_version():
     output = OutputPort(name="exposure", input_contracts=(ContractRef(C1, "2.0.0"),))
-    assert len(
-        _broken(
-            input_ports=[InputPort(name="cad", contract_id=C1, version="1.0.0")],
-            output_ports=[output],
+    assert (
+        len(
+            _broken(
+                input_ports=[InputPort(name="cad", contract_id=C1, version="1.0.0")],
+                output_ports=[output],
+            )
         )
-    ) == 1
+        == 1
+    )
 
 
 def test_input_contracts_may_cite_an_own_input():
@@ -112,9 +115,15 @@ def test_input_contracts_may_cite_an_own_input():
 
 def test_an_external_input_cannot_be_cited():
     output = OutputPort(name="exposure", input_contracts=(ContractRef(C1, "1.0.0"),))
-    assert len(
-        _broken(input_ports=[InputPort(name="core", version="1.0.0")], output_ports=[output])
-    ) == 1
+    assert (
+        len(
+            _broken(
+                input_ports=[InputPort(name="core", version="1.0.0")],
+                output_ports=[output],
+            )
+        )
+        == 1
+    )
 
 
 def test_all_broken_rules_are_reported_together():
@@ -231,14 +240,22 @@ SECTIONS = {
     "team": {"name": "Risk", "members": [{"username": "ana"}]},
     "support": [{"channel": "#risk", "url": "https://chat/risk"}],
     "custom_properties": [{"property": "cost_center", "value": 42}],
-    "authoritative_definitions": [{"type": "businessDefinition", "url": "https://wiki"}],
+    "authoritative_definitions": [
+        {"type": "businessDefinition", "url": "https://wiki"}
+    ],
 }
 
 
 def test_sections_default_to_empty():
     product = _product()
     assert (product.version, product.type, product.tenant) == (None, None, None)
-    for section in ("tags", "synonyms", "support", "custom_properties", "authoritative_definitions"):
+    for section in (
+        "tags",
+        "synonyms",
+        "support",
+        "custom_properties",
+        "authoritative_definitions",
+    ):
         assert getattr(product, section) == []
     assert (product.context, product.team) == ({}, {})
     assert product.management_ports == ()
@@ -246,14 +263,24 @@ def test_sections_default_to_empty():
 
 
 def test_description_defaults_to_the_three_texts():
-    assert empty_product_description() == {"purpose": "", "usage": "", "limitations": ""}
+    assert empty_product_description() == {
+        "purpose": "",
+        "usage": "",
+        "limitations": "",
+    }
 
 
 def test_the_sections_are_the_odps_ones():
     assert PRODUCT_SECTIONS == tuple(SECTIONS)
     assert set(EDITABLE_FIELDS) == {
-        "name", "description", "domain_id", "status", *SECTIONS,
-        "input_ports", "output_ports", "management_ports",
+        "name",
+        "description",
+        "domain_id",
+        "status",
+        *SECTIONS,
+        "input_ports",
+        "output_ports",
+        "management_ports",
     }
 
 
@@ -300,5 +327,80 @@ def test_revised_refuses_an_unknown_field():
 
 def test_output_port_extras_compare_by_value():
     a = OutputPort("o", context={"instructions": "x"}, synonyms=({"synonym": "s"},))
-    assert a == OutputPort("o", context={"instructions": "x"}, synonyms=({"synonym": "s"},))
+    assert a == OutputPort(
+        "o", context={"instructions": "x"}, synonyms=({"synonym": "s"},)
+    )
     assert a != OutputPort("o")
+
+
+# --- Implementation: the scaffold a product's repository was created from -----
+
+from backend.domain.entities.data_product import Implementation  # noqa: E402
+
+
+def _impl_errors(*args) -> list[str]:
+    with pytest.raises(DataProductRuleError) as e:
+        Implementation(*args)
+    return e.value.messages
+
+
+def test_python_needs_engine_and_template():
+    assert _impl_errors("python", None, None, "v2.0.0") == [
+        "A Python product needs an engine: pyspark or polars",
+        "A Python product needs a template: pipeline or ml-model",
+    ]
+
+
+def test_python_refuses_an_unknown_engine_or_template():
+    assert _impl_errors("python", "duckdb", "notebook", "v2.0.0") == [
+        "A Python product needs an engine: pyspark or polars",
+        "A Python product needs a template: pipeline or ml-model",
+    ]
+
+
+def test_scala_takes_no_engine_or_template():
+    assert _impl_errors("scala", "pyspark", None, "v2.0.0") == [
+        "A Scala product takes no engine or template"
+    ]
+
+
+def test_unknown_language():
+    assert _impl_errors("rust", None, None, "v2.0.0") == [
+        "Language must be python or scala"
+    ]
+
+
+def test_valid_implementations():
+    assert Implementation("python", "polars", "ml-model", "v2.0.0").engine == "polars"
+    assert Implementation("scala", None, None, "v2.0.0").template is None
+
+
+def test_an_implementation_stored_before_domain_identities_deploys_as_the_organization():
+    stored = {
+        "language": "python",
+        "engine": "pyspark",
+        "template": "pipeline",
+        "scaffold_ref": "v2.0.0",
+    }
+    assert Implementation(**stored).identity == "organization"
+
+
+def test_an_implementation_deploys_as_its_domain_or_the_organization():
+    assert Implementation("scala", None, None, "v2.0.0", "domain").identity == "domain"
+    assert _impl_errors("scala", None, None, "v2.0.0", "product") == [
+        "Identity must be organization or domain"
+    ]
+
+
+def test_a_product_has_no_implementation_until_its_repository_is_scaffolded():
+    assert _product().implementation is None
+
+
+def test_revised_keeps_the_implementation():
+    impl = Implementation("scala", None, None, "v2.0.0")
+    assert _product(implementation=impl).revised(name="Other").implementation == impl
+
+
+def test_implementation_is_not_editable():
+    with pytest.raises(TypeError, match="implementation"):
+        _product().revised(implementation=None)

@@ -152,15 +152,11 @@ terraform apply
 No gate: it authenticates purely as the `dmplt-admin` SP (id/secret pulled from the
 platform stack's remote state). Outputs: `catalog_names`, `metastore_id`.
 
-## Phase 5 — Grant read to all users (optional)
+## Phase 5 — Read for all users (part of Phase 4)
 
-Catalogs are owned by `dmplt-admin`, so humans don't see them until granted. To give
-every account user read (`USE_CATALOG`+`USE_SCHEMA`+`SELECT`), **run in Git Bash**:
-```bash
-cd ../data_plane
-bash grant-read-all-users.sh
-```
-Additive and idempotent.
+Catalogs are owned by `dmplt-admin`. Every account user gets read
+(`USE_CATALOG`+`USE_SCHEMA`+`SELECT`) from the `account users` grant in
+`modules/unity_catalog`, applied with `data_plane`: nothing to run by hand.
 
 ## Steady state (after first full run)
 

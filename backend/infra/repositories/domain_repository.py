@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import TYPE_CHECKING
 
 import asyncpg
 
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.interfaces.domain_repository import IDomainRepository
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 _RICH_SELECT = """
     SELECT
@@ -17,6 +21,8 @@ _RICH_SELECT = """
         COALESCE(ou.name, '')      AS owner_username,
         d.created_at,
         d.updated_at,
+        d.databricks_identity,
+        d.identity_requested_at,
         COUNT(DISTINCT dc.id)::int AS contract_count,
         COALESCE(
             json_agg(
@@ -58,7 +64,15 @@ def _row_to_domain(row) -> Domain:
         contract_count=row["contract_count"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        databricks_identity=_json_or_none(row["databricks_identity"]),
+        identity_requested_at=row["identity_requested_at"],
     )
+
+
+def _json_or_none(raw) -> dict | None:
+    if raw is None:
+        return None
+    return json.loads(raw) if isinstance(raw, str) else raw
 
 
 class PostgresDomainRepository(IDomainRepository):
@@ -97,7 +111,8 @@ class PostgresDomainRepository(IDomainRepository):
         query = (
             _RICH_SELECT
             + " GROUP BY d.id, d.name, d.description, d.owner_id,"
-            + " ou.name, d.created_at, d.updated_at ORDER BY d.name;"
+            + " ou.name, d.created_at, d.updated_at,"
+            + " d.databricks_identity, d.identity_requested_at ORDER BY d.name;"
         )
         rows = await self.db.fetch(query)
         return [_row_to_domain(r) for r in rows]
@@ -211,12 +226,28 @@ class PostgresDomainRepository(IDomainRepository):
         )
         return row is not None
 
+    async def set_identity(self, domain_id: uuid.UUID, identity: dict) -> bool:
+        result = await self.db.execute(
+            "UPDATE catalog.domains SET databricks_identity = $1::jsonb WHERE id = $2;",
+            json.dumps(identity),
+            domain_id,
+        )
+        return result != "UPDATE 0"
+
+    async def mark_identity_requested(self, domain_id: uuid.UUID, at: datetime) -> None:
+        await self.db.execute(
+            "UPDATE catalog.domains SET identity_requested_at = $1 WHERE id = $2;",
+            at,
+            domain_id,
+        )
+
     async def _get_rich(self, domain_id: uuid.UUID) -> Domain | None:
         query = (
             _RICH_SELECT
             + " WHERE d.id = $1"
             + " GROUP BY d.id, d.name, d.description, d.owner_id,"
-            + " ou.name, d.created_at, d.updated_at;"
+            + " ou.name, d.created_at, d.updated_at,"
+            + " d.databricks_identity, d.identity_requested_at;"
         )
         row = await self.db.fetchrow(query, domain_id)
         return _row_to_domain(row) if row else None

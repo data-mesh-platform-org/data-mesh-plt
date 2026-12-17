@@ -3,6 +3,10 @@ import {
   MANAGEMENT_CONTENTS,
   PRODUCT_STATUSES,
   PRODUCT_TYPES,
+  canManageRepository,
+  createsProducts,
+  deletesProduct,
+  editsProduct,
   isMajorMove,
   newerVersion,
   producersByContract,
@@ -13,7 +17,7 @@ import {
   switchInput,
   toInput,
 } from './products'
-import { makeInput, makeOutput, makeProduct } from '../test/fixtures'
+import { makeDomain, makeInput, makeOutput, makeProduct } from '../test/fixtures'
 import type { ContractSummary } from '../types'
 
 const v11: ContractSummary = { title: 'Orders', status: 'active', version: '1.1.0', domain: 'Sales' }
@@ -36,8 +40,17 @@ describe('slugify', () => {
 describe('toInput', () => {
   it('keeps what the API takes and drops what it computes', () => {
     const product = makeProduct({
-      input_ports: [makeInput({ id: 'i1', tags: ['raw'], contract: v11, produced_by: [{ id: 'p9', name: 'X', status: 'active' }] })],
-      output_ports: [makeOutput({ id: 'o1', contract: v11, consumed_by: [], sbom: [{ url: 'https://sbom' }] })],
+      input_ports: [
+        makeInput({
+          id: 'i1',
+          tags: ['raw'],
+          contract: v11,
+          produced_by: [{ id: 'p9', name: 'X', status: 'active' }],
+          access: 'pending',
+          access_target: { product_id: 'p9', port_name: 'orders' },
+        }),
+      ],
+      output_ports: [makeOutput({ id: 'o1', contract: v11, consumed_by: [], sbom: [{ url: 'https://sbom' }], access: 'approved' })],
       management_ports: [{ id: 'm1', name: 'metrics', content: 'observability', type: 'rest', url: null, deprecated: false }],
     })
     const input = toInput(product)
@@ -204,5 +217,59 @@ describe('producersByContract', () => {
     const producers = producersByContract([a, b])
     expect(producers.get('c1')).toEqual([{ id: 'pa', name: 'A', status: 'active' }])
     expect([...producers.keys()]).toEqual(['c1'])
+  })
+})
+
+describe('canManageRepository', () => {
+  const domains = [
+    makeDomain({ id: 'd1', owner_id: 'u1', members: [{ user_id: 'u2', username: 'bob', role: 'maintainer' }] }),
+  ]
+  const product = makeProduct({ domain_id: 'd1' })
+
+  it('lets admins and the domain owner and members manage the repository', () => {
+    expect(canManageRepository(product, domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(true)
+    expect(canManageRepository(product, domains, { id: 'u1', role: 'user' })).toBe(true)
+    expect(canManageRepository(product, domains, { id: 'u2', role: 'user' })).toBe(true)
+  })
+
+  it('refuses outsiders and signed-out users', () => {
+    expect(canManageRepository(product, domains, { id: 'u9', role: 'user' })).toBe(false)
+    expect(canManageRepository(product, domains, null)).toBe(false)
+  })
+
+  it('refuses deprecated and retired products, even to admins', () => {
+    for (const status of ['deprecated', 'retired'] as const) {
+      expect(canManageRepository(makeProduct({ domain_id: 'd1', status }), domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(false)
+    }
+  })
+})
+
+describe('product rights', () => {
+  const as = (role: string) => ({ role })
+
+  it('lets admins and domain owners and stewards create products, never consumers', () => {
+    expect(createsProducts(as('PLATFORM_ADMIN'))).toBe(true)
+    expect(createsProducts(as('DATA_OWNER'))).toBe(true)
+    expect(createsProducts(as('DATA_STEWARD'))).toBe(true)
+    expect(createsProducts(as('DATA_CONSUMER'))).toBe(false)
+    expect(createsProducts(null)).toBe(false)
+  })
+
+  it('lets owners and stewards edit only the products of their domains', () => {
+    expect(editsProduct(as('PLATFORM_ADMIN'), [], 'd1')).toBe(true)
+    expect(editsProduct(as('DATA_STEWARD'), ['d1'], 'd1')).toBe(true)
+    expect(editsProduct(as('DATA_OWNER'), ['d1'], 'd1')).toBe(true)
+    expect(editsProduct(as('DATA_STEWARD'), ['d2'], 'd1')).toBe(false)
+    expect(editsProduct(as('DATA_CONSUMER'), ['d1'], 'd1')).toBe(false)
+    expect(editsProduct(null, ['d1'], 'd1')).toBe(false)
+  })
+
+  it('lets only the domain owners and admins delete a product', () => {
+    expect(deletesProduct(as('PLATFORM_ADMIN'), [], 'd1')).toBe(true)
+    expect(deletesProduct(as('DATA_OWNER'), ['d1'], 'd1')).toBe(true)
+    expect(deletesProduct(as('DATA_OWNER'), ['d2'], 'd1')).toBe(false)
+    expect(deletesProduct(as('DATA_STEWARD'), ['d1'], 'd1')).toBe(false)
+    expect(deletesProduct(as('DATA_CONSUMER'), ['d1'], 'd1')).toBe(false)
+    expect(deletesProduct(null, ['d1'], 'd1')).toBe(false)
   })
 })

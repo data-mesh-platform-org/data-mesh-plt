@@ -16,6 +16,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
   return { ...mod, useNavigate: () => mockNavigate }
 })
 
+// Who may change the product; each test that cares narrows it.
+type Judge = (product: { id: string; domain_id: string }) => boolean
+const rights: { creates: boolean; edits: Judge; deletes: Judge } = { creates: true, edits: () => true, deletes: () => true }
+vi.mock('../../hooks/useProductRights', () => ({ useProductRights: () => rights }))
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProducts: vi.fn(),
   useCreateDataProduct: vi.fn(),
@@ -96,6 +100,17 @@ describe('DataProductsList — states & flows', () => {
     } as never)
     renderList()
     expect(screen.getByText('No data products yet')).toBeInTheDocument()
+  })
+
+  it('shows None for a product without a repository: nothing provisions on its own', () => {
+    vi.mocked(useDataProducts).mockReturnValue({
+      data: [product],
+      isLoading: false,
+      error: null,
+    } as never)
+    renderList()
+    expect(screen.getAllByText('None').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Provisioning')).not.toBeInTheDocument()
   })
 
   it('opens the create modal from the header button', () => {

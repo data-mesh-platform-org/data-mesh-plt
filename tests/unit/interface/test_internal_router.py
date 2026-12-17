@@ -1,0 +1,115 @@
+"""The /internal endpoints the platform's own workflows call."""
+
+import uuid
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.domain.entities.domain import Domain
+from backend.infra.github_oidc import InvalidOidcToken, get_oidc_verifier
+from backend.infra.postgres import get_db_connection
+from backend.interface.dependencies import get_domain_repository
+from backend.main import app
+
+NOW = datetime.now(tz=UTC)
+RISCO = uuid.uuid4()
+COBRANCA = uuid.uuid4()
+BEARER = {"Authorization": "Bearer a-github-actions-token"}
+
+
+class StubVerifier:
+    def __init__(self, error: Exception | None = None):
+        self.error = error
+        self.calls: list[tuple[str, str]] = []
+
+    def verify(self, token: str, workflow: str) -> dict:
+        self.calls.append((token, workflow))
+        if self.error:
+            raise self.error
+        return {"repository_id": "1087487046"}
+
+
+def _domain(domain_id, name) -> Domain:
+    return Domain(id=domain_id, name=name, created_at=NOW, updated_at=NOW)
+
+
+@pytest.fixture
+def repo():
+    repo = AsyncMock()
+    repo.list.return_value = [_domain(RISCO, "Risco"), _domain(COBRANCA, "Cobrança")]
+    repo.set_identity.return_value = True
+    return repo
+
+
+@pytest.fixture
+def verifier():
+    return StubVerifier()
+
+
+@pytest.fixture
+def client(repo, verifier):
+    app.dependency_overrides[get_db_connection] = lambda: AsyncMock()
+    app.dependency_overrides[get_domain_repository] = lambda: repo
+    app.dependency_overrides[get_oidc_verifier] = lambda: verifier
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def test_list_domains_returns_ids_and_slugs(client, verifier):
+    response = client.get("/api/v1/internal/domains", headers=BEARER)
+    assert response.status_code == 200
+    assert response.json() == [
+        {"id": str(RISCO), "slug": "risco"},
+        {"id": str(COBRANCA), "slug": "cobranca"},
+    ]
+    assert verifier.calls == [("a-github-actions-token", "domain-identities.yml")]
+
+
+def test_put_identity_stores_it(client, repo):
+    response = client.put(
+        f"/api/v1/internal/domains/{RISCO}/identity",
+        headers=BEARER,
+        json={"dev": {"client_id": "0b6c1d6e-1111-4c1f-9a43-5a1c5bb0e8f2"}},
+    )
+    assert response.status_code == 204
+    repo.set_identity.assert_awaited_once_with(
+        RISCO, {"dev": {"client_id": "0b6c1d6e-1111-4c1f-9a43-5a1c5bb0e8f2"}}
+    )
+
+
+def test_put_identity_unknown_domain_404(client, repo):
+    repo.set_identity.return_value = False
+    response = client.put(
+        f"/api/v1/internal/domains/{uuid.uuid4()}/identity",
+        headers=BEARER,
+        json={"dev": {"client_id": "x"}},
+    )
+    assert response.status_code == 404
+    repo.set_identity.assert_awaited_once()
+
+
+def test_put_identity_empty_client_id_422(client, repo):
+    response = client.put(
+        f"/api/v1/internal/domains/{RISCO}/identity",
+        headers=BEARER,
+        json={"dev": {"client_id": ""}},
+    )
+    assert response.status_code == 422
+    repo.set_identity.assert_not_awaited()
+
+
+def test_no_token_401(client, repo):
+    assert client.get("/api/v1/internal/domains").status_code == 401
+    response = client.put(
+        f"/api/v1/internal/domains/{RISCO}/identity", json={"dev": {"client_id": "x"}}
+    )
+    assert response.status_code == 401
+    repo.set_identity.assert_not_awaited()
+
+
+def test_verifier_raising_401(client, verifier, repo):
+    verifier.error = InvalidOidcToken("not from domain-identities.yml on main")
+    assert client.get("/api/v1/internal/domains", headers=BEARER).status_code == 401
+    repo.list.assert_not_awaited()

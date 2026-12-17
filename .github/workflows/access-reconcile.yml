@@ -1,0 +1,60 @@
+name: Access reconcile
+
+# Keeps Unity Catalog in step with who may read each output port: every hour the
+# platform expires approved requests past their expiry, grants what approved
+# requests and domain membership give, and removes what nothing gives anymore.
+# The Container App scales to zero, so the schedule lives here.
+#
+# The platform accepts the call only with this workflow's GitHub OIDC token, from
+# main: no secret. A pass that would remove more than its limits allow stops and
+# applies nothing; the run then fails so the owner sees it, reviews a dry run on
+# the admin page (Access reconciliation) and forces it there.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List the changes without applying them
+        type: boolean
+        default: false
+  schedule:
+    - cron: "23 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: access-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    name: Reconcile access
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # The API's public URL, which is also the audience the platform expects.
+      API: ${{ vars.PLATFORM_OIDC_AUDIENCE }}
+      DRY_RUN: ${{ inputs.dry_run == true }}
+    steps:
+      - name: Run the full pass
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$API" | jq -r .value)
+          echo "::add-mask::$token"
+          curl -fsS -X POST -H "Authorization: Bearer $token" \
+            "$API/api/v1/internal/access/reconcile?dry_run=$DRY_RUN" -o summary.json
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          jq . summary.json
+          jq -r '"Added \(.added), removed \(.removed), waiting for a table \(.waiting), errors \(.errors)"' \
+            summary.json >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(jq -r .stopped summary.json)" = "true" ]; then
+            echo "::error::The pass stopped: $(jq -r .stop_reason summary.json)"
+            exit 1
+          fi

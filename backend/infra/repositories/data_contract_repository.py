@@ -146,6 +146,23 @@ class PostgresDataContractRepository(IDataContractRepository):
             version,
         )
 
+    async def get_version_yamls(
+        self, refs: list[tuple[uuid.UUID, str]]
+    ) -> dict[tuple[uuid.UUID, str], str]:
+        if not refs:
+            return {}
+        rows = await self.db.fetch(
+            """
+            SELECT v.contract_id, v.version, v.yaml_content
+            FROM catalog.contract_versions v
+            JOIN unnest($1::uuid[], $2::text[]) AS r(contract_id, version)
+              ON v.contract_id = r.contract_id AND v.version = r.version;
+            """,
+            [contract_id for contract_id, _ in refs],
+            [version for _, version in refs],
+        )
+        return {(r["contract_id"], r["version"]): r["yaml_content"] for r in rows}
+
     async def create(
         self,
         title: str,

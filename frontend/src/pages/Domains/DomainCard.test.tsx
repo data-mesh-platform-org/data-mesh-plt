@@ -69,4 +69,50 @@ describe('DomainCard', () => {
     expect(screen.getByText('Admin')).toBeInTheDocument()
     expect(screen.getByTestId('domain-card')).toHaveAttribute('data-access', 'admin')
   })
+
+  describe('Databricks identity', () => {
+    const withIdentity = (identity_status: DomainWithMembers['identity_status']) => ({ ...domain, identity_status })
+
+    it.each([
+      ['ready', 'Identity ready'],
+      ['pending', 'Identity pending'],
+      ['failed', 'Identity failed'],
+    ] as const)('shows %s as "%s"', (status, label) => {
+      render(<DomainCard domain={withIdentity(status)} access="member" isSelected={false} onClick={vi.fn()} />)
+      expect(screen.getByText(label)).toBeInTheDocument()
+    })
+
+    it('shows no identity state for a domain that never asked for one', () => {
+      render(<DomainCard domain={withIdentity('none')} access="admin" isSelected={false} onClick={vi.fn()} />)
+      expect(screen.queryByText(/^Identity /)).not.toBeInTheDocument()
+    })
+
+    it('lets an admin retry a failed identity without selecting the card', () => {
+      const onClick = vi.fn()
+      const onRetryIdentity = vi.fn()
+      render(
+        <DomainCard
+          domain={withIdentity('failed')}
+          access="admin"
+          isSelected={false}
+          onClick={onClick}
+          onRetryIdentity={onRetryIdentity}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(onRetryIdentity).toHaveBeenCalledOnce()
+      expect(onClick).not.toHaveBeenCalled()
+    })
+
+    it('offers Retry to admins on a failed identity only', () => {
+      const { rerender } = render(
+        <DomainCard domain={withIdentity('pending')} access="admin" isSelected={false} onClick={vi.fn()} onRetryIdentity={vi.fn()} />,
+      )
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+      rerender(
+        <DomainCard domain={withIdentity('failed')} access="member" isSelected={false} onClick={vi.fn()} onRetryIdentity={vi.fn()} />,
+      )
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    })
+  })
 })

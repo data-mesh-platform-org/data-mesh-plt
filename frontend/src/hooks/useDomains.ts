@@ -34,6 +34,15 @@ export function useUpdateDomain() {
   })
 }
 
+/** Asks the platform to start the domain's identity workflow again (admins). */
+export function useRetryDomainIdentity() {
+  const qc = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => post<void>(`/domains/${id}/identity/retry`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+  })
+}
+
 export function useDeleteDomain() {
   const qc = useQueryClient()
   return useMutation<void, Error, string>({

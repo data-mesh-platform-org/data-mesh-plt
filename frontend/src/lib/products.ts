@@ -1,11 +1,14 @@
+import { getDomainAccess } from './domains'
 import type {
   DataProduct,
   DataProductInput,
+  DomainWithMembers,
   InputPort,
   ManagementPort,
   OutputPort,
   ProductRef,
   ProductStatus,
+  User,
 } from '../types'
 
 // The ODPS product lifecycle, in order.
@@ -33,7 +36,7 @@ function inputOf(port: InputPort): InputPort {
 
 function outputOf(port: OutputPort): OutputPort {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- computed by the API
-  const { id, contract, consumed_by, ...writable } = port
+  const { id, contract, consumed_by, access, ...writable } = port
   return writable
 }
 
@@ -135,4 +138,44 @@ export function producersByContract(products: DataProduct[]): Map<string, Produc
     }
   }
   return producers
+}
+
+const CLOSED_STATUSES: ProductStatus[] = ['deprecated', 'retired']
+
+/**
+ * Who may create a product's repository (or apply its scaffold): a platform
+ * admin or anyone in the product's domain, as for the product form; never on a
+ * deprecated or retired product.
+ */
+export function canManageRepository(
+  product: DataProduct,
+  domains: DomainWithMembers[],
+  user: Pick<User, 'id' | 'role'> | null,
+): boolean {
+  if (!user || CLOSED_STATUSES.includes(product.status)) return false
+  if (user.role === 'PLATFORM_ADMIN') return true
+  const domain = domains.find((d) => d.id === product.domain_id)
+  return !!domain && getDomainAccess(domain, user.id, user.role) !== 'none'
+}
+
+// A product belongs to its domain: the domain's owners and stewards create and
+// edit it, only its owners delete it, and admins do everything. Consumers read.
+// The API enforces the same rule; this only hides what would be refused.
+const PRODUCT_EDITORS = ['DATA_OWNER', 'DATA_STEWARD']
+
+type Caller = Pick<User, 'role'> | null
+
+export function createsProducts(user: Caller): boolean {
+  return !!user && (user.role === 'PLATFORM_ADMIN' || PRODUCT_EDITORS.includes(user.role))
+}
+
+/** Edit a product of `domainId`, as a member of the domains in `memberOf`. */
+export function editsProduct(user: Caller, memberOf: string[], domainId: string): boolean {
+  if (user?.role === 'PLATFORM_ADMIN') return true
+  return !!user && PRODUCT_EDITORS.includes(user.role) && memberOf.includes(domainId)
+}
+
+export function deletesProduct(user: Caller, memberOf: string[], domainId: string): boolean {
+  if (user?.role === 'PLATFORM_ADMIN') return true
+  return user?.role === 'DATA_OWNER' && memberOf.includes(domainId)
 }

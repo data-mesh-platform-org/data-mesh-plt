@@ -49,6 +49,12 @@ class IDataContractRepository(ABC):
     ) -> str | None: ...
 
     @abstractmethod
+    async def get_version_yamls(
+        self, refs: list[tuple[uuid.UUID, str]]
+    ) -> dict[tuple[uuid.UUID, str], str]:
+        """The YAML snapshot of each (contract, version) that exists, in one query."""
+
+    @abstractmethod
     async def create(
         self,
         title: str,

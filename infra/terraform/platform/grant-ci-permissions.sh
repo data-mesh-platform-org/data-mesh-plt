@@ -15,6 +15,8 @@
 # Grants (all least-privilege):
 #   1. Signed-in user  -> Storage Blob Data Contributor on dmplttfstate
 #   2. dmplt-devops SP -> Storage Blob Data Contributor on dmplttfstate
+#   2b. dmplt-admin SP -> Storage Blob Data Contributor on dmplttfstate (the
+#      domain-identities workflow signs in as it and keeps domain_identities.tfstate)
 #   3. dmplt-devops SP -> Graph app role Application.ReadWrite.OwnedBy (admin consent)
 #   4. dmplt-devops SP -> owner of the dmplt-admin and dmplt-devops apps and SPs
 #   5. GitHub repository variables AZURE_CLIENT_ID / AZURE_TENANT_ID /
@@ -93,6 +95,7 @@ echo "==> dmplt-devops SP $DEVOPS_SP_ID, dmplt-admin SP $ADMIN_SP_ID"
 
 # --- 2. CI: blob access to the state backend ----------------------------------------
 grant_blob_role "$DEVOPS_SP_ID" "ServicePrincipal" "dmplt-devops"
+grant_blob_role "$ADMIN_SP_ID" "ServicePrincipal" "dmplt-admin"
 
 # --- 3. CI: Graph Application.ReadWrite.OwnedBy (manage the apps it owns) -----------
 GRAPH_SP_ID="$(az ad sp show --id "$GRAPH_APP_ID" --query id -o tsv)"

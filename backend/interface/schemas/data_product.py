@@ -5,6 +5,7 @@ in responses."""
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -197,22 +198,51 @@ class ProductRefModel(BaseModel):
     id: uuid.UUID
     name: str
     status: str
+    domain: str = ""
+
+
+# The caller's read access to a port: their domain produces it, a request is
+# approved or pending, none, or the port has no contract and cannot be requested.
+PortAccess = Literal["own_domain", "approved", "pending", "none", "not_requestable"]
+
+
+class AccessTargetModel(BaseModel):
+    """The producer's output port an input port's domain requests access to."""
+
+    product_id: uuid.UUID
+    port_name: str
 
 
 class InputPortResponseModel(InputPortModel):
     id: uuid.UUID
     contract: ContractSummaryModel | None = None
     produced_by: list[ProductRefModel] = []
+    # For the consuming product's domain, not the caller.
+    access: PortAccess = "none"
+    access_target: AccessTargetModel | None = None
 
 
 class OutputPortResponseModel(OutputPortModel):
     id: uuid.UUID
     contract: ContractSummaryModel | None = None
     consumed_by: list[ProductRefModel] = []
+    access: PortAccess = "none"
 
 
 class ManagementPortResponseModel(ManagementPortModel):
     id: uuid.UUID
+
+
+class ImplementationModel(BaseModel):
+    """The scaffold the product's repository was created from (platform-only)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    language: str
+    engine: str | None
+    template: str | None
+    scaffold_ref: str
+    identity: str = "organization"
 
 
 class DataProductResponseModel(DataProductWriteModel):
@@ -225,9 +255,39 @@ class DataProductResponseModel(DataProductWriteModel):
     output_ports: list[OutputPortResponseModel]
     management_ports: list[ManagementPortResponseModel] = []
     repo_url: str | None = None
+    implementation: ImplementationModel | None = None
     created_at: datetime
     updated_at: datetime
     warnings: list[str] = []
+
+
+class RepositoryRequestModel(BaseModel):
+    """Which scaffold creates the product's repository. The aggregate checks the
+    combination (Python needs an engine and a template; Scala takes neither)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: str
+    engine: str | None = None
+    template: str | None = None
+
+
+class ConventionModel(BaseModel):
+    port: str
+    location: str
+
+
+class RepositoryPreviewModel(BaseModel):
+    """What Create repository will do, for the modal: no GitHub call."""
+
+    repo_name: str
+    tier: int
+    outputs: int
+    inputs: int
+    conventions: list[ConventionModel]
+    # False while the domain's Databricks principal is not ready: the repository
+    # could not deploy yet, so it cannot be created.
+    identity_ready: bool = False
 
 
 class PortUsageResponseModel(BaseModel):

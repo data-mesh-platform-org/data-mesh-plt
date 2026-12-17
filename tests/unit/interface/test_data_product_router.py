@@ -20,12 +20,13 @@ from backend.domain.entities.data_product import (
 from backend.domain.entities.user import User
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
-from backend.infra.github_client import RepoNameUnavailable
 from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
     get_create_data_product_use_case,
+    get_data_contract_repository,
     get_data_product_repository,
     get_delete_data_product_use_case,
+    get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_list_contract_ports_use_case,
@@ -108,6 +109,11 @@ def admin_client():
     app.dependency_overrides[get_current_user] = lambda: _admin()
     app.dependency_overrides[get_db_connection] = lambda: AsyncMock()
     app.dependency_overrides[get_github_client] = lambda: None
+    # An update reads the product first, to revoke the access of the ports it
+    # loses; tests that care override it.
+    previous = AsyncMock()
+    previous.execute.return_value = None
+    app.dependency_overrides[get_get_data_product_use_case] = lambda: previous
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -162,7 +168,9 @@ def test_create_maps_the_body_to_ports(admin_client):
 
 def test_create_returns_ports_lineage_and_warnings(admin_client):
     uc = _use(get_create_data_product_use_case)
-    uc.execute.return_value = SavedProduct(_product(), ["Contract Orders is deprecated"])
+    uc.execute.return_value = SavedProduct(
+        _product(), ["Contract Orders is deprecated"]
+    )
     resp = admin_client.post("/api/v1/data-products", json=BODY)
     body = resp.json()
     assert body["warnings"] == ["Contract Orders is deprecated"]
@@ -257,16 +265,25 @@ def test_deprecated_is_derived_in_the_response(admin_client, status, deprecated)
 
 
 def test_get_returns_input_lineage(admin_client):
-    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active")
+    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active", "Clientes")
     uc = _use(get_get_data_product_use_case)
     uc.execute.return_value = _product(
         input_ports=[
-            InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4(), produced_by=(producer,))
+            InputPort(
+                "cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4(), produced_by=(producer,)
+            )
         ]
     )
-    [port] = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()["input_ports"]
+    [port] = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()[
+        "input_ports"
+    ]
     assert port["produced_by"] == [
-        {"id": str(producer.id), "name": "Cadastro PF", "status": "active"}
+        {
+            "id": str(producer.id),
+            "name": "Cadastro PF",
+            "status": "active",
+            "domain": "Clientes",
+        }
     ]
     assert port["contract"] is None
 
@@ -302,14 +319,18 @@ def test_delete_data_product(admin_client):
 def test_delete_data_product_not_found(admin_client):
     _use(get_get_data_product_use_case).execute.return_value = None
     _use(get_delete_data_product_use_case)
-    assert admin_client.delete(f"/api/v1/data-products/{uuid.uuid4()}").status_code == 404
+    assert (
+        admin_client.delete(f"/api/v1/data-products/{uuid.uuid4()}").status_code == 404
+    )
 
 
 def test_contract_ports_lists_usage(admin_client):
     product_id = uuid.uuid4()
     uc = _use(get_list_contract_ports_use_case)
     uc.execute.return_value = [
-        PortUsage(product_id, "Risk", "Risco", "active", "output", "exp", CONTRACT_ID, "1.0.0")
+        PortUsage(
+            product_id, "Risk", "Risco", "active", "output", "exp", CONTRACT_ID, "1.0.0"
+        )
     ]
     resp = admin_client.get(f"/api/v1/data-contracts/{CONTRACT_ID}/ports")
     assert resp.status_code == 200
@@ -334,103 +355,125 @@ def test_contract_ports_404_for_unknown_contract(admin_client):
     assert resp.json()["detail"] == "Data contract not found"
 
 
-# ── GitHub repository provisioning (warn-only) ───────────────────────────────
+# ── Repositories: created only from the product page; refreshed on update ───
 
 
-def test_repo_name_uses_the_products_domain(admin_client):
-    uc = _use(get_create_data_product_use_case)
-    uc.execute.return_value = SavedProduct(
-        _product(name="Exposição de Crédito", domain="Risco"), []
-    )
-    product_repo = _use(get_data_product_repository)
-    github = _github("acme/dp-risco-exposicao-de-credito")
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    assert resp.status_code == 201
-    assert github.create_product_repo.await_args.args[0] == "dp-risco-exposicao-de-credito"
-    product_repo.update_repo_url.assert_awaited_once_with(
-        PRODUCT_ID, "https://github.com/acme/dp-risco-exposicao-de-credito"
-    )
-    readme = github.push_scaffold.await_args.args[1]["README.md"]
-    assert "**Domain:** Risco" in readme
-    assert resp.json()["repo_url"] == "https://github.com/acme/dp-risco-exposicao-de-credito"
-
-
-def test_create_without_github_leaves_repo_url_empty(admin_client):
+def test_create_never_creates_a_repository(admin_client):
     _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
         _product(), []
     )
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    assert resp.json()["repo_url"] is None
-
-
-def test_create_swallows_github_errors(admin_client):
-    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
-        _product(), []
-    )
-    product_repo = _use(get_data_product_repository)
-    _github().create_product_repo.side_effect = RuntimeError("boom")
+    github = _github()
     resp = admin_client.post("/api/v1/data-products", json=BODY)
     assert resp.status_code == 201
     assert resp.json()["repo_url"] is None
-    product_repo.update_repo_url.assert_not_awaited()
-
-
-def test_create_retries_with_a_suffixed_name_when_the_name_is_taken(admin_client):
-    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
-        _product(), []
-    )
-    _use(get_data_product_repository)
-    suffixed = f"dp-marketing-orders-product-{PRODUCT_ID.hex[:8]}"
-    github = _github()
-    github.create_product_repo.side_effect = [
-        RepoNameUnavailable("archived repo holds the name"),
-        {"html_url": f"https://github.com/acme/{suffixed}", "full_name": f"acme/{suffixed}"},
-    ]
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    attempted = [c.args[0] for c in github.create_product_repo.await_args_list]
-    assert attempted == ["dp-marketing-orders-product", suffixed]
-    assert resp.json()["repo_url"] == f"https://github.com/acme/{suffixed}"
-
-
-def test_create_keeps_the_repo_url_when_the_scaffold_fails(admin_client):
-    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
-        _product(), []
-    )
-    product_repo = _use(get_data_product_repository)
-    github = _github()
-    github.push_scaffold.side_effect = RuntimeError("scaffold boom")
-    resp = admin_client.post("/api/v1/data-products", json=BODY)
-    url = "https://github.com/acme/dp-marketing-orders-product"
-    product_repo.update_repo_url.assert_awaited_once_with(PRODUCT_ID, url)
-    assert resp.json()["repo_url"] == url
-
-
-def test_get_backfills_the_repo_when_missing(admin_client):
-    _use(get_get_data_product_use_case).execute.return_value = _product()
-    _use(get_data_product_repository)
-    github = _github()
-    resp = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}")
-    github.create_product_repo.assert_awaited_once()
-    assert resp.json()["repo_url"] == "https://github.com/acme/dp-marketing-orders-product"
-
-
-def test_get_skips_the_backfill_when_the_repo_exists(admin_client):
-    _use(get_get_data_product_use_case).execute.return_value = _product(
-        repo_url="https://github.com/acme/dp-existing"
-    )
-    github = _github()
-    admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}")
     github.create_product_repo.assert_not_awaited()
 
 
-def test_update_backfills_the_repo_when_missing(admin_client):
+def test_get_never_creates_a_repository(admin_client):
+    _use(get_get_data_product_use_case).execute.return_value = _product()
+    github = _github()
+    assert admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 200
+    github.create_product_repo.assert_not_awaited()
+
+
+def test_update_never_creates_a_repository(admin_client):
     _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
         _product(), []
     )
-    _use(get_data_product_repository)
+    _use(get_data_contract_repository)
     github = _github()
     admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
-    github.create_product_repo.assert_awaited_once()
+    github.create_product_repo.assert_not_awaited()
+    github.commit_files.assert_not_awaited()
+
+
+def _scaffolded(**kw):
+    from backend.domain.entities.data_product import Implementation
+
+    return _product(
+        repo_url="https://github.com/acme/dp-marketing-orders-product",
+        implementation=Implementation("python", "pyspark", "pipeline", "v2.0.0"),
+        **kw,
+    )
+
+
+def test_update_refreshes_the_platform_files_of_a_scaffolded_product(admin_client):
+    from types import SimpleNamespace
+
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _scaffolded(), []
+    )
+    contracts = _use(get_data_contract_repository)
+    contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=1)]
+    github = _github()
+    resp = admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+    assert resp.status_code == 200
+    full_name, files, message = github.commit_files.await_args.args
+    assert full_name == "acme/dp-marketing-orders-product"
+    assert set(files) == {"odps.yaml", ".dmplt/platform.yaml"}
+    assert b"tier: 1" in files[".dmplt/platform.yaml"]
+    assert message == f"chore: refresh platform files from product {PRODUCT_ID}"
+    assert github.commit_files.await_args.kwargs == {"replace": False}
+
+
+def test_update_refresh_names_the_domain_principal(admin_client):
+    from types import SimpleNamespace
+
+    from backend.domain.entities.data_product import Implementation
+    from backend.domain.entities.domain import Domain
+
+    product = _product(
+        repo_url="https://github.com/acme/dp-marketing-orders-product",
+        implementation=Implementation(
+            "python", "pyspark", "pipeline", "v2.0.0", "domain"
+        ),
+    )
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        product, []
+    )
+    contracts = _use(get_data_contract_repository)
+    contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=1)]
+    domains = _use(get_domain_repository)
+    domains.get_by_id.return_value = Domain(
+        id=product.domain_id,
+        name="Marketing",
+        databricks_identity={"dev": {"client_id": "app-of-marketing"}},
+    )
+    github = _github()
+    assert (
+        admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY).status_code
+        == 200
+    )
+    files = github.commit_files.await_args.args[1]
+    assert b"client_id: app-of-marketing" in files[".dmplt/platform.yaml"]
+
+
+def test_update_refresh_of_an_organization_product_reads_no_domain(admin_client):
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _scaffolded(), []
+    )
+    _use(get_data_contract_repository).list_by_ids.return_value = []
+    domains = _use(get_domain_repository)
+    github = _github()
+    assert (
+        admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY).status_code
+        == 200
+    )
+    domains.get_by_id.assert_not_awaited()
+    assert (
+        b"client_id"
+        not in github.commit_files.await_args.args[1][".dmplt/platform.yaml"]
+    )
+
+
+def test_update_survives_a_refresh_failure(admin_client):
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _scaffolded(), []
+    )
+    _use(get_data_contract_repository).list_by_ids.return_value = []
+    _github().commit_files.side_effect = RuntimeError("protected branch")
+    resp = admin_client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+    assert resp.status_code == 200
 
 
 def test_delete_archives_the_repo(admin_client):
@@ -451,7 +494,7 @@ def test_delete_without_repo_does_not_archive(admin_client):
     github.archive_repo.assert_not_awaited()
 
 
-# ── ODPS plan 2: every other ODPS field ──────────────────────────────────────
+# ── Every other ODPS field ───────────────────────────────────────────────────
 
 SECTIONS_BODY = {
     "version": "${VERSION:-1.0.0}",
@@ -464,11 +507,18 @@ SECTIONS_BODY = {
         "constraints": [{"constraint": "No PII joins"}],
         "verified_statements": [{"question": "Total exposure?"}],
     },
-    "team": {"name": "Risk", "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}]},
+    "team": {
+        "name": "Risk",
+        "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}],
+    },
     "support": [{"channel": "#risk", "url": "${SUPPORT_URL}", "tool": "slack"}],
     "custom_properties": [{"property": "cost_center", "value": 42}],
-    "authoritative_definitions": [{"type": "businessDefinition", "url": "https://wiki"}],
-    "management_ports": [{"name": "metrics", "content": "observability", "url": "https://m"}],
+    "authoritative_definitions": [
+        {"type": "businessDefinition", "url": "https://wiki"}
+    ],
+    "management_ports": [
+        {"name": "metrics", "content": "observability", "url": "https://m"}
+    ],
 }
 STORED_SECTIONS = {
     "version": "${VERSION:-1.0.0}",
@@ -481,10 +531,15 @@ STORED_SECTIONS = {
         "constraints": [{"constraint": "No PII joins"}],
         "verified_statements": [{"question": "Total exposure?"}],
     },
-    "team": {"name": "Risk", "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}]},
+    "team": {
+        "name": "Risk",
+        "members": [{"username": "ana", "role": "owner", "date_in": "2026-01-01"}],
+    },
     "support": [{"channel": "#risk", "url": "${SUPPORT_URL}", "tool": "slack"}],
     "custom_properties": [{"property": "cost_center", "value": 42}],
-    "authoritative_definitions": [{"type": "businessDefinition", "url": "https://wiki"}],
+    "authoritative_definitions": [
+        {"type": "businessDefinition", "url": "https://wiki"}
+    ],
 }
 
 
@@ -495,7 +550,11 @@ def test_create_passes_every_section_compacted_to_the_use_case(admin_client):
     assert resp.status_code == 201, resp.text
     kwargs = uc.execute.await_args.kwargs
     assert {k: kwargs[k] for k in STORED_SECTIONS} == STORED_SECTIONS
-    assert kwargs["description"] == {"purpose": "desc", "usage": "Daily", "limitations": ""}
+    assert kwargs["description"] == {
+        "purpose": "desc",
+        "usage": "Daily",
+        "limitations": "",
+    }
     assert kwargs["management_ports"] == [
         ManagementPort("metrics", "observability", url="https://m")
     ]
@@ -504,24 +563,32 @@ def test_create_passes_every_section_compacted_to_the_use_case(admin_client):
 def test_port_extras_reach_the_use_case(admin_client):
     uc = _use(get_create_data_product_use_case)
     uc.execute.return_value = SavedProduct(_product(), [])
-    body = {**BODY, "output_ports": [{
-        "name": "o",
-        "tags": ["gold"],
-        "synonyms": [{"synonym": "exp"}],
-        "context": {"instructions": "daily"},
-        "sbom": [{"type": "external", "url": "https://sbom"}],
-        "custom_properties": [{"property": "sla", "value": "daily"}],
-    }], "input_ports": [{"name": "i", "tags": ["raw"]}]}
+    body = {
+        **BODY,
+        "output_ports": [
+            {
+                "name": "o",
+                "tags": ["gold"],
+                "synonyms": [{"synonym": "exp"}],
+                "context": {"instructions": "daily"},
+                "sbom": [{"type": "external", "url": "https://sbom"}],
+                "custom_properties": [{"property": "sla", "value": "daily"}],
+            }
+        ],
+        "input_ports": [{"name": "i", "tags": ["raw"]}],
+    }
     admin_client.post("/api/v1/data-products", json=body)
     kwargs = uc.execute.await_args.kwargs
-    assert kwargs["output_ports"] == [OutputPort(
-        "o",
-        tags=("gold",),
-        synonyms=({"synonym": "exp"},),
-        context={"instructions": "daily"},
-        sbom=({"type": "external", "url": "https://sbom"},),
-        custom_properties=({"property": "sla", "value": "daily"},),
-    )]
+    assert kwargs["output_ports"] == [
+        OutputPort(
+            "o",
+            tags=("gold",),
+            synonyms=({"synonym": "exp"},),
+            context={"instructions": "daily"},
+            sbom=({"type": "external", "url": "https://sbom"},),
+            custom_properties=({"property": "sla", "value": "daily"},),
+        )
+    ]
     assert kwargs["input_ports"] == [InputPort("i", tags=("raw",))]
 
 
@@ -541,27 +608,27 @@ def test_response_echoes_sections_and_management_ports(admin_client):
     )
     body = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
     assert body["description"]["usage"] == "u"
-    assert (body["version"], body["tenant"], body["tags"]) == ("${VERSION:-1.0.0}", "acme", ["risk"])
+    assert (body["version"], body["tenant"], body["tags"]) == (
+        "${VERSION:-1.0.0}",
+        "acme",
+        ["risk"],
+    )
     assert body["team"]["members"][0]["date_in"] == "2026-01-01"
     assert body["support"][0]["url"] == "${SUPPORT_URL}"
-    assert body["context"]["constraints"] == [{"constraint": "No PII joins", "id": None, "tags": [], "custom_properties": [], "authoritative_definitions": []}]
+    assert body["context"]["constraints"] == [
+        {
+            "constraint": "No PII joins",
+            "id": None,
+            "tags": [],
+            "custom_properties": [],
+            "authoritative_definitions": [],
+        }
+    ]
     assert body["management_ports"][0]["id"] == str(metrics.id)
     assert body["management_ports"][0]["type"] == "topic"
 
 
-def test_readme_and_repo_description_use_the_purpose(admin_client):
-    uc = _use(get_create_data_product_use_case)
-    uc.execute.return_value = SavedProduct(
-        _product(description={"purpose": "Credit exposure by client", "usage": "", "limitations": ""}), []
-    )
-    _use(get_data_product_repository)
-    github = _github()
-    admin_client.post("/api/v1/data-products", json=BODY)
-    assert github.create_product_repo.await_args.args[1] == "Credit exposure by client"
-    assert "Credit exposure by client" in github.push_scaffold.await_args.args[1]["README.md"]
-
-
-# ── ODPS plan 3: export ──────────────────────────────────────────────────────
+# ── ODPS export ──────────────────────────────────────────────────────────────
 
 
 def test_odps_export_is_yaml_of_to_odps(admin_client):
@@ -586,7 +653,9 @@ def test_odps_export_404_for_unknown_product(admin_client):
 
 
 def test_yaml_keeps_accents(admin_client):
-    _use(get_get_data_product_use_case).execute.return_value = _product(name="Exposição de Crédito")
+    _use(get_get_data_product_use_case).execute.return_value = _product(
+        name="Exposição de Crédito"
+    )
     text = admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}/odps").text
     assert "name: Exposição de Crédito" in text
 
@@ -596,3 +665,398 @@ def test_odps_export_does_not_provision_a_repository(admin_client):
     github = _github()
     admin_client.get(f"/api/v1/data-products/{PRODUCT_ID}/odps")
     github.create_product_repo.assert_not_awaited()
+
+
+# ── Access per port: one summary for the whole list ─────────────────────────
+
+
+def _access_client(member_of=(), summary=None, domain_access=None, usage=()):
+    from backend.interface.dependencies import get_access_request_repository
+
+    user = User(
+        id=USER_ID,
+        name="Ana",
+        email=Email("ana@example.com"),
+        role=UserRole.DATA_CONSUMER,
+    )
+    db = AsyncMock()
+    db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in member_of]
+    requests = AsyncMock()
+    requests.access_summary.return_value = summary or {}
+    requests.domain_access.return_value = domain_access or {}
+    products = AsyncMock()
+    products.list_port_usage.return_value = list(usage)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_connection] = lambda: db
+    app.dependency_overrides[get_github_client] = lambda: None
+    app.dependency_overrides[get_access_request_repository] = lambda: requests
+    app.dependency_overrides[get_data_product_repository] = lambda: products
+    return TestClient(app), requests
+
+
+@pytest.fixture
+def clear_overrides():
+    yield
+    app.dependency_overrides.clear()
+
+
+def _with_ports(product_id, domain_id, outputs, inputs=(), domain="Marketing"):
+    return _product(
+        id=product_id,
+        domain_id=domain_id,
+        domain=domain,
+        output_ports=outputs,
+        input_ports=list(inputs),
+    )
+
+
+def test_each_output_port_carries_the_callers_access(clear_overrides):
+    other, mine = uuid.uuid4(), uuid.uuid4()
+    products = [
+        _with_ports(
+            PRODUCT_ID,
+            DOMAIN_ID,
+            [
+                OutputPort("approved", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+                OutputPort("pending", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+                OutputPort("none", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+                OutputPort("bare", id=uuid.uuid4()),
+            ],
+        ),
+        _with_ports(
+            other,
+            mine,
+            [OutputPort("own", CONTRACT_ID, "1.0.0", id=uuid.uuid4())],
+            domain="Risco",
+        ),
+    ]
+    client, requests = _access_client(
+        member_of=[mine],
+        summary={
+            (PRODUCT_ID, "approved"): "approved",
+            (PRODUCT_ID, "pending"): "pending",
+        },
+    )
+    _use(get_list_data_products_use_case).execute.return_value = products
+    body = client.get("/api/v1/data-products").json()
+    access = {p["name"]: p["access"] for b in body for p in b["output_ports"]}
+    assert access == {
+        "approved": "approved",
+        "pending": "pending",
+        "none": "none",
+        "bare": "not_requestable",
+        "own": "own_domain",
+    }
+    requests.access_summary.assert_awaited_once()
+    user_id, domain_ids, product_ids = requests.access_summary.await_args.args
+    assert (user_id, set(domain_ids), set(product_ids)) == (
+        USER_ID,
+        {mine},
+        {PRODUCT_ID, other},
+    )
+
+
+def test_the_detail_costs_one_summary_too(clear_overrides):
+    client, requests = _access_client(summary={(PRODUCT_ID, "orders"): "approved"})
+    _use(get_get_data_product_use_case).execute.return_value = _product()
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    assert body["output_ports"][0]["access"] == "approved"
+    requests.access_summary.assert_awaited_once()
+
+
+def test_an_input_port_carries_its_domains_access_to_the_producer(clear_overrides):
+    producer = uuid.uuid4()
+    usage = [
+        PortUsage(producer, "Exposicao", "Risco", "active", "output", "exposicao",
+                  CONTRACT_ID, "2.0.0"),
+        PortUsage(PRODUCT_ID, "Orders Product", "Marketing", "active", "input", "cad",
+                  CONTRACT_ID, "2.0.0"),
+    ]
+    product = _product(
+        input_ports=[
+            InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4()),
+            InputPort("old", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+            InputPort("core", id=uuid.uuid4()),
+        ]
+    )
+    client, requests = _access_client(
+        usage=usage, domain_access={(DOMAIN_ID, producer, "exposicao"): "pending"}
+    )
+    _use(get_get_data_product_use_case).execute.return_value = product
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    inputs = {p["name"]: p for p in body["input_ports"]}
+    assert inputs["cad"]["access"] == "pending"
+    assert inputs["cad"]["access_target"] == {
+        "product_id": str(producer),
+        "port_name": "exposicao",
+    }
+    assert (inputs["old"]["access"], inputs["old"]["access_target"]) == ("none", None)
+    assert inputs["core"]["access"] == "not_requestable"
+    domain_ids, product_ids = requests.domain_access.await_args.args
+    assert (list(domain_ids), list(product_ids)) == ([DOMAIN_ID], [producer])
+
+
+def test_an_input_port_read_from_its_own_domain(clear_overrides):
+    producer = uuid.uuid4()
+    usage = [
+        PortUsage(producer, "Other", "Marketing", "active", "output", "o",
+                  CONTRACT_ID, "2.0.0"),
+    ]
+    product = _product(input_ports=[InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4())])
+    client, _ = _access_client(usage=usage)
+    _use(get_get_data_product_use_case).execute.return_value = product
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    assert body["input_ports"][0]["access"] == "own_domain"
+
+
+# ── Access follows the product's ports ─────────────────────────────────────
+
+
+def _update_with(spies, before, after):
+    _use(get_get_data_product_use_case).execute.return_value = before
+    update = _use(get_update_data_product_use_case)
+    update.execute.side_effect = spies.record("save", SavedProduct(after, []))
+
+
+def _ports(*ports):
+    return _product(output_ports=list(ports))
+
+
+def _put(client):
+    return client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+
+
+@pytest.mark.parametrize(
+    "after_ports",
+    [
+        [OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)],
+        [
+            OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+            OutputPort("old", None, None, id=uuid.uuid4()),
+        ],
+        [
+            OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+            OutputPort("old", uuid.uuid4(), "1.0.0", id=uuid.uuid4()),
+        ],
+    ],
+    ids=["removed", "contract-dropped", "contract-changed"],
+)
+def test_a_port_that_lost_its_basis_is_revoked_after_the_save(
+    admin_client, after_ports
+):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    before = _ports(
+        OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+        OutputPort("old", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+    )
+    _update_with(spies, before, _ports(*after_ports))
+    assert _put(admin_client).status_code == 200
+    assert spies.names() == ["save", "revoke", "reconcile"]
+    assert spies.calls[1][1] == {
+        "product_port": (PRODUCT_ID, "old"),
+        "reason": "Port removed or its contract changed",
+    }
+    assert spies.calls[2][1] == Scope(PRODUCT_ID)
+
+
+def test_a_new_contract_version_reconciles_without_revoking(admin_client):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    _update_with(
+        spies,
+        _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)),
+        _ports(OutputPort("orders", CONTRACT_ID, "2.0.0", id=PORT_ID)),
+    )
+    assert _put(admin_client).status_code == 200
+    assert spies.names() == ["save", "reconcile"]
+    assert spies.calls[1][1] == Scope(PRODUCT_ID)
+
+
+def test_an_update_that_keeps_the_ports_reconciles_nothing(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    same = _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID))
+    _update_with(spies, same, same)
+    assert _put(admin_client).status_code == 200
+    assert spies.names() == ["save"]
+
+
+def test_a_failed_reconcile_does_not_block_the_update(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies(reconcile_error=RuntimeError("down")).install()
+    _update_with(
+        spies,
+        _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)),
+        _ports(OutputPort("orders", CONTRACT_ID, "2.0.0", id=PORT_ID)),
+    )
+    assert _put(admin_client).status_code == 200
+
+
+# ── Deleting a product ends the access to its tables first ─────────────────
+
+
+def _deleting(spies, product):
+    _use(get_get_data_product_use_case).execute.return_value = product
+    delete = _use(get_delete_data_product_use_case)
+    delete.execute.side_effect = spies.record("delete", True)
+
+
+def test_deleting_a_product_revokes_and_reconciles_before_the_delete(admin_client):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    _deleting(
+        spies,
+        _ports(
+            OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID),
+            OutputPort("old", None, None, id=uuid.uuid4()),
+        ),
+    )
+    assert admin_client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 204
+    assert spies.names() == ["revoke", "revoke", "reconcile", "delete"]
+    assert {c[1]["product_port"] for c in spies.calls[:2]} == {
+        (PRODUCT_ID, "orders"),
+        (PRODUCT_ID, "old"),
+    }
+    assert spies.calls[2][1] == Scope(PRODUCT_ID, gone=True)
+
+
+def test_a_failed_reconcile_does_not_block_deleting_a_product(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies(reconcile_error=RuntimeError("down")).install()
+    _deleting(spies, _ports(OutputPort("orders", CONTRACT_ID, "1.0.0", id=PORT_ID)))
+    assert admin_client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 204
+    assert spies.names() == ["revoke", "reconcile", "delete"]
+
+
+# ── Who changes a product: its domain's owners and stewards, or an admin ────
+
+OTHER_DOMAIN_ID = uuid.uuid4()
+
+
+def _caller(role, member_of=()):
+    """A non-admin caller, member of `member_of`, about the product of DOMAIN_ID."""
+    user = User(id=USER_ID, name="Ana", email=Email("ana@example.com"), role=role)
+    db = AsyncMock()
+    db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in member_of]
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_connection] = lambda: db
+    app.dependency_overrides[get_github_client] = lambda: None
+    _use(get_get_data_product_use_case).execute.return_value = _product()
+    return TestClient(app)
+
+
+def _create(client, body=BODY):
+    _use(get_create_data_product_use_case).execute.return_value = SavedProduct(
+        _product(), []
+    )
+    return client.post("/api/v1/data-products", json=body)
+
+
+def _update(client, body=BODY):
+    _use(get_update_data_product_use_case).execute.return_value = SavedProduct(
+        _product(), []
+    )
+    return client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=body)
+
+
+def _delete(client):
+    _use(get_delete_data_product_use_case).execute.return_value = True
+    return client.delete(f"/api/v1/data-products/{PRODUCT_ID}")
+
+
+@pytest.mark.parametrize("change", [_create, _update, _delete])
+def test_a_consumer_changes_no_product_even_in_their_domain(change, clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(UserRole.DATA_CONSUMER, member_of=[DOMAIN_ID])
+    resp = change(client)
+    assert resp.status_code == 403
+    assert resp.json()["detail"]
+
+
+@pytest.mark.parametrize("role", [UserRole.DATA_OWNER, UserRole.DATA_STEWARD])
+@pytest.mark.parametrize("change", [_create, _update, _delete])
+def test_owners_and_stewards_change_no_product_of_another_domain(
+    role, change, clear_overrides
+):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(role, member_of=[OTHER_DOMAIN_ID])
+    assert change(client).status_code == 403
+
+
+@pytest.mark.parametrize("role", [UserRole.DATA_OWNER, UserRole.DATA_STEWARD])
+def test_owners_and_stewards_create_and_edit_in_their_domain(role, clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(role, member_of=[DOMAIN_ID])
+    assert _create(client).status_code == 201
+    assert _update(client).status_code == 200
+
+
+def test_moving_a_product_needs_both_domains(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    moved = {**BODY, "domain_id": str(OTHER_DOMAIN_ID)}
+    client = _caller(UserRole.DATA_STEWARD, member_of=[DOMAIN_ID])
+    resp = _update(client, moved)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "Not a member of this product's domain"
+    client = _caller(UserRole.DATA_STEWARD, member_of=[DOMAIN_ID, OTHER_DOMAIN_ID])
+    assert _update(client, moved).status_code == 200
+
+
+def test_only_the_domains_owner_deletes_a_product(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    steward = _caller(UserRole.DATA_STEWARD, member_of=[DOMAIN_ID])
+    resp = _delete(steward)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == (
+        "Only a Data Owner of the product's domain or an admin can delete it"
+    )
+    outsider = _caller(UserRole.DATA_OWNER, member_of=[OTHER_DOMAIN_ID])
+    resp = _delete(outsider)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "Not a member of this product's domain"
+    owner = _caller(UserRole.DATA_OWNER, member_of=[DOMAIN_ID])
+    assert _delete(owner).status_code == 204
+
+
+def test_a_refused_delete_ends_no_access_and_deletes_nothing(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    client = _caller(UserRole.DATA_CONSUMER, member_of=[DOMAIN_ID])
+    delete = _use(get_delete_data_product_use_case)
+    delete.execute.side_effect = spies.record("delete", True)
+    assert client.delete(f"/api/v1/data-products/{PRODUCT_ID}").status_code == 403
+    assert spies.names() == []
+
+
+def test_a_refused_create_or_update_saves_nothing(clear_overrides):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies().install()
+    client = _caller(UserRole.DATA_CONSUMER)
+    create = _use(get_create_data_product_use_case)
+    update = _use(get_update_data_product_use_case)
+    client.post("/api/v1/data-products", json=BODY)
+    client.put(f"/api/v1/data-products/{PRODUCT_ID}", json=BODY)
+    create.execute.assert_not_awaited()
+    update.execute.assert_not_awaited()

@@ -1,5 +1,6 @@
 import uuid
 from abc import ABC, abstractmethod
+from datetime import datetime
 
 from backend.domain.entities.domain import Domain, DomainMember
 
@@ -46,3 +47,12 @@ class IDomainRepository(ABC):
 
     @abstractmethod
     async def is_member(self, domain_id: uuid.UUID, user_id: uuid.UUID) -> bool: ...
+
+    @abstractmethod
+    async def set_identity(self, domain_id: uuid.UUID, identity: dict) -> bool:
+        """Store the reported identity; False when the domain is unknown."""
+
+    @abstractmethod
+    async def mark_identity_requested(
+        self, domain_id: uuid.UUID, at: datetime
+    ) -> None: ...

@@ -126,14 +126,20 @@ jobs:
         working-directory: frontend
 
   mutation-python:
-    name: Python Mutation Score (>=70%)
+    name: Python Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    # A cold run of every mutant (any change under tests/ re-runs them all) takes
-    # 45-60 minutes. The cache is saved even when the job is cancelled, so a
-    # re-run resumes instead of starting over; the limit only stops a runaway job.
-    timeout-minutes: 75
+    # mutmut tests one mutant at a time, so the shards split the mutants between
+    # runners (mutmut_config.py). From cold a shard takes about 13 minutes; the
+    # limit only stops a runaway job.
+    timeout-minutes: 30
     needs: coverage-python
     if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      MUTMUT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@v4
 
@@ -145,37 +151,79 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Mutmut cache key
+        id: mutmut-key
+        # Hashed before any test runs: the .pyc files a run leaves next to the
+        # sources would change a key hashed after it, and no run would ever hit
+        # the entry saved before it.
+        run: echo "key=mutmut-${{ matrix.shard }}of${{ strategy.job-total }}-${{ hashFiles('backend/**/*.py', 'tests/**/*.py', 'mutmut_config.py', 'pyproject.toml', 'uv.lock') }}" >> "$GITHUB_OUTPUT"
+
       - name: Restore mutmut cache
         id: mutmut-cache
         uses: actions/cache/restore@v4
         with:
           path: .mutmut-cache
-          # One entry per version of the mutated code; an older entry still
-          # gives a partial head start.
-          key: mutmut-${{ hashFiles('backend/domain/entities/**', 'backend/domain/value_objects/**', 'backend/use_cases/**') }}
-          restore-keys: mutmut-
+          key: ${{ steps.mutmut-key.outputs.key }}
+          # An older entry of the same shard gives a head start: a killed mutant
+          # stays killed, and a mutant whose line did not change is re-tested
+          # only when the tests change.
+          restore-keys: mutmut-${{ matrix.shard }}of${{ strategy.job-total }}-
 
       - run: uv sync --extra dev
 
       - name: Generate coverage data for mutmut
-        run: uv run pytest tests/unit/ --cov=backend -q --no-header
+        # Per-test contexts tell mutmut_config.py which tests reach each line.
+        # The sys.monitoring core (the default from Python 3.14) records a line
+        # only for the first test that reaches it, so pin the C tracer.
+        env:
+          COVERAGE_CORE: ctrace
+        run: uv run pytest tests/unit/ --cov=backend --cov-context=test -q --no-header
 
       - name: Run mutmut
-        run: uv run mutmut run --use-coverage || true
+        # --CI: exit 1 only when mutmut itself fails; surviving mutants are the
+        # score job's to judge.
+        run: uv run mutmut run --use-coverage --no-progress --CI
 
       - name: Save mutmut cache
-        # always(): a run cut by the timeout still keeps its progress. Saved once
-        # per key, so entries do not pile up run after run.
+        # always(): a cancelled run still keeps its progress. Saved once per key,
+        # so entries do not pile up run after run.
         if: always() && steps.mutmut-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .mutmut-cache
-          key: mutmut-${{ hashFiles('backend/domain/entities/**', 'backend/domain/value_objects/**', 'backend/use_cases/**') }}
+          key: ${{ steps.mutmut-key.outputs.key }}
+
+      - name: Count the shard's mutants
+        run: |
+          KILLED=$(uv run mutmut result-ids killed | wc -w)
+          SURVIVED=$(uv run mutmut result-ids survived | wc -w)
+          echo "Shard ${MUTMUT_SHARD}: ${KILLED} killed, ${SURVIVED} survived"
+          echo "${KILLED} ${SURVIVED}" > "mutmut-shard-${{ matrix.shard }}.txt"
+          echo "::group::Surviving mutants"
+          for id in $(uv run mutmut result-ids survived); do
+            uv run mutmut show "$id"
+          done
+          echo "::endgroup::"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutmut-shard-${{ matrix.shard }}
+          path: mutmut-shard-${{ matrix.shard }}.txt
+          retention-days: 1
+
+  mutation-python-score:
+    name: Python Mutation Score (>=70%)
+    runs-on: ubuntu-latest
+    needs: mutation-python
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutmut-shard-*
+          merge-multiple: true
 
       - name: Check mutation score threshold
         run: |
-          KILLED=$(uv run mutmut result-ids killed 2>/dev/null | wc -w | tr -d ' ')
-          SURVIVED=$(uv run mutmut result-ids survived 2>/dev/null | wc -w | tr -d ' ')
+          read -r KILLED SURVIVED < <(awk '{k += $1; s += $2} END {print k + 0, s + 0}' mutmut-shard-*.txt)
           TOTAL=$((KILLED + SURVIVED))
           if [ "$TOTAL" -eq 0 ]; then
             echo "ERROR: No mutants were generated"
@@ -185,7 +233,7 @@ jobs:
           echo "Mutation score: ${SCORE}% (${KILLED}/${TOTAL} killed)"
           if [ "$SCORE" -lt 70 ]; then
             echo "FAIL: Mutation score ${SCORE}% is below the 70% threshold"
-            uv run mutmut results
+            echo "Each shard's log lists its surviving mutants."
             exit 1
           fi
           echo "PASS: Mutation score ${SCORE}% meets the 70% threshold"

@@ -6,6 +6,12 @@ import { useDataProducts, useCreateDataProduct, useDeleteDataProduct } from '../
 import { makeInput, makeOutput, makeProduct, makeProductInput } from '../../test/fixtures'
 import type { DataProductInput } from '../../types'
 
+// Who may change the product; each test that cares narrows it.
+type Judge = (product: { id: string; domain_id: string }) => boolean
+const rights: { creates: boolean; edits: Judge; deletes: Judge } = { creates: true, edits: () => true, deletes: () => true }
+vi.mock('../../hooks/useProductRights', () => ({ useProductRights: () => rights }))
+
+beforeEach(() => Object.assign(rights, { creates: true, edits: () => true, deletes: () => true }))
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProducts: vi.fn(),
   useCreateDataProduct: vi.fn(),
@@ -75,7 +81,7 @@ describe('Marketplace', () => {
     expect(within(exposure).getByText('Risk')).toBeInTheDocument()
     expect(within(exposure).getByText('Draft')).toBeInTheDocument()
     expect(within(exposure).getByText('1 output · 2 inputs')).toBeInTheDocument()
-    expect(within(exposure).getByText('Provisioning')).toBeInTheDocument()
+    expect(within(exposure).getByText('None')).toBeInTheDocument()
     expect(cardNames()).toEqual(['Orders', 'Exposure', 'Ledger'])
   })
 
@@ -134,5 +140,24 @@ describe('Marketplace', () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith(CREATED))
     expect(await screen.findByRole('status')).toHaveTextContent('already published by Billing')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('offers a reader no New and no Delete, and ignores ?new=1', () => {
+    rights.creates = false
+    rights.deletes = () => false
+    renderAt('/data-products?new=1')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /New Data Product/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete data product' })).not.toBeInTheDocument()
+  })
+
+  it('offers Delete only on the products the caller may delete', () => {
+    rights.deletes = (p) => p.id === 'p2'
+    renderAt()
+    const exposure = screen.getByRole('heading', { level: 3, name: 'Exposure' }).closest('article') as HTMLElement
+    expect(within(exposure).getByRole('button', { name: 'Delete data product' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Delete data product' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }))
+    expect(within(screen.getByRole('table')).getAllByRole('button', { name: 'Delete data product' })).toHaveLength(1)
   })
 })

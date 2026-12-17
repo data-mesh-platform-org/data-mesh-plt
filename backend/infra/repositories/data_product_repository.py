@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from backend.domain.entities.data_product import (
     ContractSummary,
     DataProduct,
     DataProductRuleError,
+    Implementation,
     InputPort,
     ManagementPort,
     OutputPort,
@@ -68,7 +70,8 @@ _PRODUCT_COLUMNS = ", ".join(f"p.{c}" for c in _ROW_COLUMNS if c != "domain_id")
 # the contract it references and, through the same contract version, the
 # products on the other side: producers for an input, consumers for an output.
 _SELECT = f"""
-    SELECT p.id, p.domain_id, d.name AS domain, p.repo_url, p.created_at,
+    SELECT p.id, p.domain_id, d.name AS domain, p.repo_url, p.implementation,
+           p.created_at,
            p.updated_at, {_PRODUCT_COLUMNS},
            COALESCE(ports.items, '[]') AS ports,
            COALESCE(management.items, '[]') AS management_ports
@@ -93,9 +96,11 @@ _SELECT = f"""
         LEFT JOIN catalog.domains cd ON cd.id = dc.domain_id
         LEFT JOIN LATERAL (
             SELECT json_agg(DISTINCT jsonb_build_object(
-                'id', op.id, 'name', op.name, 'status', op.status)) AS items
+                'id', op.id, 'name', op.name, 'status', op.status,
+                'domain', opd.name)) AS items
             FROM catalog.data_product_ports o
             JOIN catalog.data_products op ON op.id = o.data_product_id
+            JOIN catalog.domains opd ON opd.id = op.domain_id
             WHERE o.contract_id = pt.contract_id AND o.version = pt.version
               AND o.role <> pt.role AND o.data_product_id <> pt.data_product_id
         ) other ON true
@@ -309,7 +314,10 @@ def _summary(value: dict[str, str] | None) -> ContractSummary | None:
 
 
 def _refs(values: list[dict[str, str]]) -> tuple[ProductRef, ...]:
-    refs = (ProductRef(uuid.UUID(v["id"]), v["name"], v["status"]) for v in values)
+    refs = (
+        ProductRef(uuid.UUID(v["id"]), v["name"], v["status"], v["domain"])
+        for v in values
+    )
     return tuple(sorted(refs, key=lambda r: r.name))
 
 
@@ -368,6 +376,10 @@ def _management(port: dict[str, Any]) -> ManagementPort:
     )
 
 
+def _implementation(value: str | None) -> Implementation | None:
+    return Implementation(**json.loads(value)) if value else None
+
+
 def _row_to_entity(row: Any) -> DataProduct:
     ports = json.loads(row["ports"])
     sections = {s: json.loads(row[s]) for s in _JSON_SECTIONS}
@@ -382,6 +394,7 @@ def _row_to_entity(row: Any) -> DataProduct:
         output_ports=[_output(p) for p in ports if p["role"] == "output"],
         management_ports=[_management(m) for m in json.loads(row["management_ports"])],
         repo_url=row["repo_url"],
+        implementation=_implementation(row["implementation"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         **{s: row[s] for s in _TEXT_SECTIONS},
@@ -427,6 +440,19 @@ class PostgresDataProductRepository(IDataProductRepository):
                 product_id,
             )
             return result == "DELETE 1"
+
+    async def set_implementation(
+        self, product_id: uuid.UUID, implementation: Implementation
+    ) -> None:
+        async with self.db.transaction():
+            result = await self.db.execute(
+                "UPDATE catalog.data_products"
+                " SET implementation = $1::jsonb WHERE id = $2;",
+                json.dumps(dataclasses.asdict(implementation)),
+                product_id,
+            )
+            if result != "UPDATE 1":
+                raise ValueError(f"No data product with id {product_id}")
 
     async def update_repo_url(self, product_id: uuid.UUID, repo_url: str) -> None:
         async with self.db.transaction():

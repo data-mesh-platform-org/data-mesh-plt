@@ -1,21 +1,33 @@
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend.domain.domain_identity import dev_client_id, identity_status
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
+from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.domain.value_objects.user_role import UserRole
+from backend.infra.config import IDENTITY_WORKFLOW_FILE, IDENTITY_WORKFLOW_REPO
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
+from backend.interface.access_hooks import (
+    after_membership_change,
+    end_access_of_domain,
+)
 from backend.interface.dependencies import (
+    get_access_request_repository,
     get_add_domain_member_use_case,
     get_create_domain_use_case,
     get_data_contract_repository,
+    get_data_product_repository,
     get_delete_domain_use_case,
+    get_domain_repository,
     get_github_client,
     get_list_domains_use_case,
+    get_reconcile_access,
     get_remove_domain_member_use_case,
     get_update_domain_member_use_case,
     get_update_domain_use_case,
@@ -30,6 +42,7 @@ from backend.interface.schemas.domain import (
     DomainWithMembersResponse,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.domain.add_member import AddDomainMemberUseCase
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.delete import DeleteDomainUseCase
@@ -46,6 +59,9 @@ _admin_or_owner = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_OWNER)
 
 
 def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
+    status = identity_status(
+        domain.databricks_identity, domain.identity_requested_at, datetime.now(UTC)
+    )
     return DomainWithMembersResponse(
         id=domain.id,
         name=domain.name,
@@ -63,6 +79,8 @@ def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
         contract_count=domain.contract_count,
         created_at=domain.created_at,
         updated_at=domain.updated_at,
+        identity_status=status,
+        databricks_client_id=dev_client_id(domain.databricks_identity),
     )
 
 
@@ -83,10 +101,22 @@ async def list_domains(
     return [_domain_to_response(d) for d in domains]
 
 
+async def _request_identity(
+    repo: IDomainRepository, github: GitHubClient, domain: Domain
+) -> None:
+    """Mark the request first, so a lost dispatch still turns into "failed"
+    after an hour, then start the workflow."""
+    now = datetime.now(UTC)
+    await repo.mark_identity_requested(domain.id, now)
+    domain.identity_requested_at = now
+    await github.dispatch_workflow(IDENTITY_WORKFLOW_REPO, IDENTITY_WORKFLOW_FILE)
+
+
 @router.post("/domains", response_model=DomainWithMembersResponse, status_code=201)
 async def create_domain(
     body: DomainCreateModel,
     use_case: CreateDomainUseCase = Depends(get_create_domain_use_case),
+    github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(_admin_only),
 ):
     domain = await use_case.execute(
@@ -94,7 +124,38 @@ async def create_domain(
         description=body.description,
         owner_id=body.owner_id,
     )
+    if github is not None:
+        # The domain exists either way; its identity state shows what happened.
+        try:
+            await _request_identity(use_case.repository, github, domain)
+        except Exception as exc:
+            logger.warning(
+                "Could not start the identity workflow for domain %s: %s",
+                domain.id,
+                exc,
+            )
     return _domain_to_response(domain)
+
+
+@router.post("/domains/{domain_id}/identity/retry", status_code=202)
+async def retry_domain_identity(
+    domain_id: uuid.UUID,
+    repo: IDomainRepository = Depends(get_domain_repository),
+    github: GitHubClient | None = Depends(get_github_client),
+    _: User = Depends(_admin_only),
+):
+    if github is None:
+        raise HTTPException(status_code=503, detail="GitHub is not configured")
+    domain = await repo.get_by_id(domain_id)
+    if domain is None:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    try:
+        await _request_identity(repo, github, domain)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Could not start the identity workflow: {exc}"
+        ) from exc
+    return {"status": "dispatched"}
 
 
 @router.put("/domains/{domain_id}", response_model=DomainWithMembersResponse)
@@ -166,7 +227,12 @@ async def delete_domain(
     domain_id: uuid.UUID,
     use_case: DeleteDomainUseCase = Depends(get_delete_domain_use_case),
     _: User = Depends(_admin_only),
+    domains: IDomainRepository = Depends(get_domain_repository),
+    requests=Depends(get_access_request_repository),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
+    await end_access_of_domain(domain_id, domains, products, requests, reconcile)
     try:
         deleted = await use_case.execute(domain_id)
     except ValueError as e:
@@ -186,6 +252,8 @@ async def add_domain_member(
     use_case: AddDomainMemberUseCase = Depends(get_add_domain_member_use_case),
     current_user: User = Depends(_admin_or_owner),
     db=Depends(get_db_connection),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
     if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
         current_user.id, domain_id, db
@@ -196,6 +264,8 @@ async def add_domain_member(
         user_id=body.user_id,
         role=body.role,
     )
+    # Members read every port of their domain's products.
+    await after_membership_change(domain_id, products, reconcile)
     return _member_to_response(member)
 
 
@@ -229,9 +299,12 @@ async def remove_domain_member(
     use_case: RemoveDomainMemberUseCase = Depends(get_remove_domain_member_use_case),
     current_user: User = Depends(_admin_or_owner),
     db=Depends(get_db_connection),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
+    products=Depends(get_data_product_repository),
 ):
     if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
         current_user.id, domain_id, db
     ):
         raise HTTPException(status_code=403, detail="Not a member of this domain")
     await use_case.execute(domain_id=domain_id, user_id=user_id)
+    await after_membership_change(domain_id, products, reconcile)

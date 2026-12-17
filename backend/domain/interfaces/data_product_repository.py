@@ -7,7 +7,11 @@ if TYPE_CHECKING:
     import uuid
     from contextlib import AbstractAsyncContextManager
 
-    from backend.domain.entities.data_product import DataProduct, PortUsage
+    from backend.domain.entities.data_product import (
+        DataProduct,
+        Implementation,
+        PortUsage,
+    )
 
 
 class IDataProductRepository(ABC):
@@ -39,6 +43,12 @@ class IDataProductRepository(ABC):
 
     @abstractmethod
     async def update_repo_url(self, product_id: uuid.UUID, repo_url: str) -> None: ...
+
+    @abstractmethod
+    async def set_implementation(
+        self, product_id: uuid.UUID, implementation: Implementation
+    ) -> None:
+        """Record the scaffold the product's repository was created from."""
 
     @abstractmethod
     async def list_port_usage(self, contract_ids: list[uuid.UUID]) -> list[PortUsage]:

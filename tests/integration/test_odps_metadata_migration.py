@@ -1,4 +1,5 @@
-"""ODPS plan 2 migration, run against a throwaway Postgres (TEST_DATABASE_URL).
+"""The ODPS product metadata migration, run against a throwaway Postgres
+(TEST_DATABASE_URL).
 
 Every test runs in one transaction that is rolled back.
 """
@@ -45,7 +46,7 @@ async def _domain(conn):
 
 
 async def _plan_1_product(conn, description="Old text"):
-    """A product as plan 1 leaves it: own domain, no contract link."""
+    """A product as the ODPS ports migration leaves it: own domain, no contract link."""
     return await conn.fetchval(
         "INSERT INTO catalog.data_products (name, description, domain_id)"
         " VALUES ('P', $1, $2) RETURNING id",

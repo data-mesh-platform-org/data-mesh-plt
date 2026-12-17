@@ -55,7 +55,7 @@ def ON_SCHEMA(d):
 @pytest.mark.parametrize(("place", "extra", "description", "column", "expected"), [
     (ON_CUSTOMER, [], "Kept as written", "customer_id",
      "Kept as written " + LEGACY.format("customer_id")),
-    # Plan 1 no longer generates a sentence for an empty description, so the
+    # The platform no longer generates a sentence for an empty description, so the
     # file carries none and the text matches what the migration writes.
     (ON_CUSTOMER, [], "", "customer_id", LEGACY.format("customer_id")),
     (ON_SCHEMA, [{"property": "dmpltColumn", "value": "ghost"}], "Kept as written", "",

@@ -103,3 +103,25 @@ async def test_get_version_yaml_reads_one_version_of_one_contract():
 def test_transaction_comes_from_the_connection():
     db = _db()
     assert PostgresDataContractRepository(db).transaction() is db.transaction.return_value
+
+
+async def test_get_version_yamls_reads_every_ref_in_one_query():
+    db, other = _db(), uuid.uuid4()
+    db.fetch.return_value = [
+        {"contract_id": CONTRACT_ID, "version": "1.0.0", "yaml_content": "a: 1"},
+        {"contract_id": other, "version": "2.0.0", "yaml_content": "b: 2"},
+    ]
+    found = await PostgresDataContractRepository(db).get_version_yamls(
+        [(CONTRACT_ID, "1.0.0"), (other, "2.0.0"), (other, "9.9.9")]
+    )
+    assert found == {(CONTRACT_ID, "1.0.0"): "a: 1", (other, "2.0.0"): "b: 2"}
+    db.fetch.assert_awaited_once()
+    sql, ids, versions = db.fetch.call_args.args
+    assert "unnest($1::uuid[], $2::text[])" in sql
+    assert (ids, versions) == ([CONTRACT_ID, other, other], ["1.0.0", "2.0.0", "9.9.9"])
+
+
+async def test_get_version_yamls_skips_an_empty_list():
+    db = _db()
+    assert await PostgresDataContractRepository(db).get_version_yamls([]) == {}
+    db.fetch.assert_not_awaited()

@@ -22,6 +22,8 @@ class Domain:
         contract_count: int = 0,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
+        databricks_identity: dict | None = None,
+        identity_requested_at: datetime | None = None,
     ):
         self.id = id
         self.name = name
@@ -32,6 +34,9 @@ class Domain:
         self.contract_count = contract_count
         self.created_at = created_at
         self.updated_at = updated_at
+        # {"dev": {"client_id": ...}} once the identity workflow reports it.
+        self.databricks_identity = databricks_identity
+        self.identity_requested_at = identity_requested_at
 
     def __repr__(self):
         return f"Domain(id={self.id}, name={self.name})"

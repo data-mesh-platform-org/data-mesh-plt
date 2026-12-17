@@ -125,3 +125,13 @@ def test_the_validator_reports_the_prose_rules():
         "outputPorts: a data product needs at least one output port",
         "status: 'live' is not an ODPS status",
     ]
+
+
+def test_implementation_is_platform_only_and_never_exported():
+    from backend.domain.entities.data_product import Implementation
+
+    product = make_product()
+    product.implementation = Implementation("python", "pyspark", "pipeline", "v2.0.0")
+    doc = to_odps(product)
+    assert "implementation" not in doc
+    assert problems(doc) == []

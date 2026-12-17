@@ -67,7 +67,7 @@ def test_type_defaults_follow_odcs():
     ({"metric": "rowCount"}, "exactly one operator"),
     ({"metric": "invalidValues", "mustBe": 0, "arguments": {"pattern": "^a"}}, "pattern"),
     ({"metric": "missingValues", "mustBe": 0, "arguments": {"missingValues": ["N/A"]}}, "missingValues"),
-    # from_odcs strips a Plan 1 text rule's dmplt* properties before calling this (Task 9).
+    # from_odcs strips the dmplt* properties of the platform's older text rules first.
     ({"type": "text", "description": "x",
       "customProperties": [{"property": "dmpltOperator", "value": ">="}]}, "customProperties"),
     ({"metric": "nullValues", "mustBe": 0, "severity": "error"}, "severity"),

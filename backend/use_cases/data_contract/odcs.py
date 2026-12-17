@@ -201,8 +201,8 @@ _PROPERTY_KEYS = frozenset(
         "physicalType",
     }
 )
-# The custom properties a text rule written by Plan 1 carries. They are read
-# once, into the description, and never written again.
+# The custom properties of a text rule the platform wrote before it emitted ODCS
+# quality rules. They are read once, into the description, and never written again.
 _RULE_CUSTOM_KEYS = frozenset(
     {
         "dmpltDimension",
