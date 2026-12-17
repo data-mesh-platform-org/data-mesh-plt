@@ -8,6 +8,9 @@ import { useDataProducts } from '../hooks/useDataProducts'
 import { useDataContracts } from '../hooks/useDataContracts'
 import { useAllDomains } from '../hooks/useDomains'
 import { useUsers } from '../hooks/useUsers'
+import { useAccessRequests } from '../hooks/useAccess'
+import { decides } from '../lib/access'
+import { createsProducts } from '../lib/products'
 import Mark from './brand/Mark'
 import { Avatar } from './ui/Glyphs'
 import {
@@ -19,6 +22,7 @@ import {
   OverviewIcon,
   PlusIcon,
   ProductIcon,
+  ShieldIcon,
   SignOutIcon,
   SunIcon,
   UsersIcon,
@@ -62,6 +66,7 @@ function NavItemLink({ to, label, icon: Icon, count }: NavItem) {
 }
 
 function NewMenu() {
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
@@ -113,15 +118,17 @@ function NewMenu() {
             <NewContractIcon className="text-tx3" />
             Data contract
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => go('/data-products?new=1')}
-            className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-tx2 hover:bg-hover hover:text-tx"
-          >
-            <ProductIcon className="text-tx3" />
-            Data product
-          </button>
+          {createsProducts(user) && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => go('/data-products?new=1')}
+              className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-tx2 hover:bg-hover hover:text-tx"
+            >
+              <ProductIcon className="text-tx3" />
+              Data product
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -137,6 +144,8 @@ export default function Sidebar() {
   const { data: contracts } = useDataContracts()
   const { data: domains } = useAllDomains()
   const { data: users } = useUsers()
+  // Deciders see how many requests wait for them.
+  const { data: inbox } = useAccessRequests('inbox', decides(user?.role))
 
   async function handleLogout() {
     setIsLoggingOut(true)
@@ -169,8 +178,12 @@ export default function Sidebar() {
         <NavItemLink to="/data-products" label="Marketplace" icon={MarketplaceIcon} count={products?.length} />
         <NavItemLink to="/data-contracts" label="Data contracts" icon={ContractIcon} count={contracts?.length} />
         <NavItemLink to="/domains" label="Domains" icon={DomainIcon} count={domains?.length} />
+        <NavItemLink to="/access-requests" label="Access requests" icon={ShieldIcon} count={inbox?.length || undefined} />
         <p className="px-2.5 pb-1.5 pt-4 text-[11px] font-medium text-tx3">Admin</p>
         <NavItemLink to="/users" label="Users" icon={UsersIcon} count={users?.length} />
+        {user?.role === 'PLATFORM_ADMIN' && (
+          <NavItemLink to="/admin/access" label="Access reconciliation" icon={ShieldIcon} />
+        )}
       </nav>
 
       {/* Footer */}

@@ -37,3 +37,8 @@ variable "backend_principal" {
   default     = ""
   description = "Application id of the backend's managed identity; MANAGE on every catalog, to apply access grants. Empty: no grant."
 }
+variable "platform_url" {
+  type        = string
+  default     = ""
+  description = "The platform's web address; Catalog Explorer's Request access sends people to its products. Empty: no destination."
+}

@@ -5,6 +5,7 @@ import {
   useUpdateUser,
   useDeleteUser,
 } from '../../hooks/useUsers'
+import { useAuth } from '../../contexts/AuthContext'
 import PageHeader from '../../components/PageHeader'
 import Table from '../../components/ui/Table'
 import Button from '../../components/ui/Button'
@@ -25,6 +26,11 @@ export default function UsersList() {
   const createMutation = useCreateUser()
   const updateMutation = useUpdateUser()
   const deleteMutation = useDeleteUser()
+  // An admin edits and deletes anyone; everyone else edits only their own name,
+  // as the API allows.
+  const { user: me } = useAuth()
+  const isAdmin = me?.role === 'PLATFORM_ADMIN'
+  const edits = (row: User) => isAdmin || row.id === me?.id
 
   const handleCreate = async (values: UserFormData) => {
     await createMutation.mutateAsync(values)
@@ -89,27 +95,31 @@ export default function UsersList() {
       header: '',
       render: (row: User) => (
         <div className="flex items-center gap-2">
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              setEditTarget(row)
-            }}
-            className="grid h-7 w-7 place-items-center rounded-md text-tx3 transition-colors hover:bg-hover hover:text-tx"
-            title="Edit"
-          >
-            <EditIcon size={14} />
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              setDeleteTarget(row)
-            }}
-            className="btn-danger"
-            title="Delete"
-          >
-            <TrashIcon size={13} />
-            Delete
-          </button>
+          {edits(row) && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setEditTarget(row)
+              }}
+              className="grid h-7 w-7 place-items-center rounded-md text-tx3 transition-colors hover:bg-hover hover:text-tx"
+              title="Edit"
+            >
+              <EditIcon size={14} />
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setDeleteTarget(row)
+              }}
+              className="btn-danger"
+              title="Delete"
+            >
+              <TrashIcon size={13} />
+              Delete
+            </button>
+          )}
         </div>
       ),
       className: 'w-32',
@@ -187,6 +197,7 @@ export default function UsersList() {
       >
         <UserForm
           defaultValues={editTarget ?? undefined}
+          emailLocked={!isAdmin}
           onSubmit={handleUpdate}
           onCancel={() => setEditTarget(null)}
           isSubmitting={updateMutation.isPending}

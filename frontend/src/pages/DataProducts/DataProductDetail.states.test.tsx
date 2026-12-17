@@ -15,7 +15,20 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 // The repository panel has its own tests.
 vi.mock('./RepositoryPanel', () => ({ default: () => null }))
+// The access panel has its own tests.
+const producing = false
+vi.mock('./AccessPanel', () => ({ default: () => <span>access panel</span>, useProducing: () => producing }))
+// Port access has its own tests; here it only says where it rendered.
+vi.mock('./PortAccess', () => ({
+  default: ({ kind, port }: { kind: string; port: { name: string } }) => <span>{`access:${kind}:${port.name}`}</span>,
+}))
 
+// Who may change the product; each test that cares narrows it.
+type Judge = (product: { id: string; domain_id: string }) => boolean
+const rights: { creates: boolean; edits: Judge; deletes: Judge } = { creates: true, edits: () => true, deletes: () => true }
+vi.mock('../../hooks/useProductRights', () => ({ useProductRights: () => rights }))
+
+beforeEach(() => Object.assign(rights, { creates: true, edits: () => true, deletes: () => true }))
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProduct: vi.fn(),
   useUpdateDataProduct: vi.fn(),
@@ -168,6 +181,25 @@ describe('DataProductDetail — states & flows', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith('prod-123'))
     expect(mockNavigate).toHaveBeenCalledWith('/data-products')
+  })
+
+  it('offers no Edit, Delete or lineage move to who may not change the product', () => {
+    showProduct()
+    rights.edits = () => false
+    rights.deletes = () => false
+    renderDetail()
+    expect(screen.getByRole('heading', { name: 'My Product' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Switch' })).not.toBeInTheDocument()
+  })
+
+  it('lets a steward edit but not delete', () => {
+    showProduct()
+    rights.deletes = () => false
+    renderDetail()
+    expect(screen.getByRole('button', { name: /Edit/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument()
   })
 
   it('renders the update error message inside the edit modal', () => {

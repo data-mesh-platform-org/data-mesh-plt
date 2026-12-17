@@ -357,3 +357,110 @@ def test_create_domain_mark_failure_reports_no_identity(admin_client):
     assert resp.status_code == 201
     assert resp.json()["identity_status"] == "none"
     github.dispatch_workflow.assert_not_awaited()
+
+
+# ── Access follows the domain ──────────────────────────────────────────────
+
+
+def _products_of(domain_id, n=2):
+    from backend.domain.entities.data_product import DataProduct, OutputPort
+
+    return [
+        DataProduct(
+            id=uuid.uuid4(),
+            name=f"P{i}",
+            domain_id=domain_id,
+            output_ports=[OutputPort("o")],
+        )
+        for i in range(n)
+    ]
+
+
+def _deletable(spies, contract_count=0, result=True):
+    repo = AsyncMock()
+    repo.get_by_id.return_value = _domain(contract_count=contract_count)
+    app.dependency_overrides[get_domain_repository] = lambda: repo
+    use_case = AsyncMock()
+    if isinstance(result, Exception):
+        use_case.execute.side_effect = result
+    else:
+        use_case.execute.side_effect = spies.record("delete", result)
+    app.dependency_overrides[get_delete_domain_use_case] = lambda: use_case
+
+
+def test_deleting_a_domain_revokes_and_reconciles_before_the_delete(admin_client):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    elsewhere = uuid.uuid4()
+    spies = AccessSpies(
+        products=_products_of(uuid.uuid4()), pairs=[(elsewhere, "exposicao")]
+    ).install()
+    _deletable(spies)
+    assert admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}").status_code == 204
+    assert spies.names() == ["revoke", "reconcile", "delete"]
+    assert spies.calls[0][1] == {"domain_id": DOMAIN_ID, "reason": "Domain removed"}
+    assert spies.calls[1][1] == Scope(elsewhere, "exposicao")
+
+
+@pytest.mark.parametrize("in_use", ["products", "contracts"])
+def test_a_domain_still_in_use_keeps_its_access(admin_client, in_use):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    products = _products_of(DOMAIN_ID) if in_use == "products" else []
+    spies = AccessSpies(products=products).install()
+    _deletable(
+        spies,
+        contract_count=1 if in_use == "contracts" else 0,
+        result=ValueError("Still in use"),
+    )
+    assert admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}").status_code == 409
+    assert spies.names() == []
+
+
+def test_a_failed_reconcile_does_not_block_deleting_a_domain(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies(
+        pairs=[(uuid.uuid4(), "p")], reconcile_error=RuntimeError("down")
+    ).install()
+    _deletable(spies)
+    assert admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}").status_code == 204
+    assert spies.names() == ["revoke", "reconcile", "delete"]
+
+
+@pytest.mark.parametrize("change", ["add", "remove"])
+def test_a_membership_change_reconciles_the_domains_products(admin_client, change):
+    from backend.use_cases.data_access.reconcile import Scope
+    from tests.unit.interface.access_spies import AccessSpies
+
+    mine = _products_of(DOMAIN_ID)
+    spies = AccessSpies(products=[*mine, *_products_of(uuid.uuid4())]).install()
+    use_case = AsyncMock()
+    use_case.execute.side_effect = spies.record(change, _member())
+    if change == "add":
+        app.dependency_overrides[get_add_domain_member_use_case] = lambda: use_case
+        response = admin_client.post(
+            f"/api/v1/domains/{DOMAIN_ID}/members",
+            json={"user_id": str(USER_ID), "role": "member"},
+        )
+    else:
+        app.dependency_overrides[get_remove_domain_member_use_case] = lambda: use_case
+        response = admin_client.delete(
+            f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}"
+        )
+    assert response.status_code in (201, 204)
+    assert spies.names() == [change, "reconcile", "reconcile"]
+    assert {c[1] for c in spies.calls[1:]} == {Scope(p.id) for p in mine}
+
+
+def test_a_failed_reconcile_does_not_block_a_membership_change(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    AccessSpies(
+        products=_products_of(DOMAIN_ID), reconcile_error=RuntimeError("down")
+    ).install()
+    use_case = AsyncMock()
+    app.dependency_overrides[get_remove_domain_member_use_case] = lambda: use_case
+    response = admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}")
+    assert response.status_code == 204

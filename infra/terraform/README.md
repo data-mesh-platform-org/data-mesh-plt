@@ -310,6 +310,29 @@ refuses any delete and the principals and policies carry `prevent_destroy`.
 `backend_url` output), `grant-ci-permissions.sh` (grant 2b), `data_plane` (the
 group), `github_org` (environments and variables), then run the workflow.
 
+## 7. Access requests (`access-reconcile.yml`)
+
+People and domains request read access to an output port in the platform; the
+producing domain's Data Owner approves it for 30, 90 or 180 days. The backend
+applies the decision in Unity Catalog through the permissions REST API, as its
+managed identity, which has `MANAGE` on every catalog (`backend_principal` in
+`data_plane`). It grants only `USE_SCHEMA` on schemas and `SELECT` on tables, so
+nothing it writes is owned by the authoritative catalog grants above.
+
+- **Hourly pass:** `.github/workflows/access-reconcile.yml` calls
+  `POST /api/v1/internal/access/reconcile` with a GitHub OIDC token for
+  `vars.PLATFORM_OIDC_AUDIENCE` (the same variable `domain-identities.yml` uses). It
+  expires due requests, then adds and removes grants. A run fails when the pass
+  stopped.
+- **Removal limit:** a full pass that would remove more than 20% of the managed
+  grants it found, or more than 50, applies nothing. Change the limits with the
+  backend settings `ACCESS_MAX_REMOVAL_RATIO` and `ACCESS_MAX_REMOVALS`. A Platform
+  Admin reviews a dry run on the **Access reconciliation** page and forces it there.
+- **Catalog Explorer:** `modules/unity_catalog` sets each catalog's access-request
+  destination to `<platform>/data-products` (`databricks_rfa_access_request_destinations`),
+  from the `platform` stack's `frontend_url` output. Until `platform` is applied
+  with that output, `data_plane` plans no destination.
+
 ## Steady state
 
 After bootstrap + the one-time grant: `terraform apply` in `platform/`, then in

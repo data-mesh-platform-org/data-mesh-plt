@@ -1,4 +1,4 @@
-h1:3clFsMR52GIP13S+R4bVgsF42h2LhyPsasbdYldH1TQ=
+h1:tCiQR/BbFpehjYXd9bxnHc9Ff6x7fR+xAYV/Tqb4pK4=
 20260326000001_create_ddl.sql h1:S+EXRWsbBDU+A9UXQ8G2E8/XlNZ+5CmMwzKxst+s2L4=
 20260326000002_setup_roles.sql h1:dAw0scTDnRs9j4TiI79bvTkZjBEGB6PO48shGvPHVdY=
 20260401000001_fix_admin_schema_grants.sql h1:3oX/BlKhc/oBbhVK7xIxfbuFwe324+kLPPJX9jWHB7w=
@@ -15,3 +15,4 @@ h1:3clFsMR52GIP13S+R4bVgsF42h2LhyPsasbdYldH1TQ=
 20261124000002_odps_product_metadata.sql h1:LZCS/6I0jCyOnepO+cpZe4wKTVmXUO7eb/o+OfhJEFI=
 20261205000001_data_products_implementation.sql h1:k3S0gqbjGoW9Es8LkI9Cvhahp1DOSEJfUn6Ot5Y1FfU=
 20261207000001_domain_identity.sql h1:4rsn/eA5HD28icadyEXqFmyB1b1oVCVJhBnmYHrzZyA=
+20261208000001_access_requests.sql h1:eJsbkhrDTBx5x/bOCMyu9iivNOOGqDutuSS1g4CUUuk=

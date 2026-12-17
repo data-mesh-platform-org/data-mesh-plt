@@ -21,6 +21,7 @@ PLAN_1_SQL = MIGRATIONS / "20261124000001_odps_ports_status_domain.sql"
 PLAN_2_SQL = MIGRATIONS / "20261124000002_odps_product_metadata.sql"
 IMPLEMENTATION_SQL = MIGRATIONS / "20261205000001_data_products_implementation.sql"
 DOMAIN_IDENTITY_SQL = MIGRATIONS / "20261207000001_domain_identity.sql"
+ACCESS_REQUESTS_SQL = MIGRATIONS / "20261208000001_access_requests.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
 BASE_DDL = """
@@ -137,3 +138,46 @@ async def migrated(conn) -> None:
     await run_plan_2(conn)
     await run_implementation(conn)
     await run_domain_identity(conn)
+
+
+# The people tables, as the earlier migrations leave them. `migrated` leaves them
+# out: the tests that need users build their own.
+PEOPLE_DDL = """
+CREATE SCHEMA iam;
+CREATE TABLE iam.users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    password_hash TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'DATA_CONSUMER'
+);
+ALTER TABLE catalog.domains
+    ADD COLUMN description TEXT NOT NULL DEFAULT '',
+    ADD COLUMN owner_id UUID REFERENCES iam.users(id),
+    ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE TABLE catalog.domain_members (
+    domain_id UUID NOT NULL REFERENCES catalog.domains(id) ON DELETE CASCADE,
+    user_id   UUID NOT NULL REFERENCES iam.users(id) ON DELETE CASCADE,
+    role      TEXT NOT NULL DEFAULT 'member',
+    PRIMARY KEY (domain_id, user_id)
+);
+"""
+
+
+async def run_access_requests(conn) -> None:
+    await conn.execute(ACCESS_REQUESTS_SQL.read_text(encoding="utf-8"))
+
+
+async def with_people(conn) -> None:
+    """`migrated`, plus the users and domain members the access requests point at."""
+    await migrated(conn)
+    await conn.execute(PEOPLE_DDL)
+
+
+async def with_access_requests(conn) -> None:
+    """The schema the access requests code reads: `with_people`, then the access
+    requests migration."""
+    await with_people(conn)
+    await run_access_requests(conn)

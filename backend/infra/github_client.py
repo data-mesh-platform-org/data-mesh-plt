@@ -29,6 +29,10 @@ class MissingRepositoryPermission(RuntimeError):
     """GitHub refused a repository setting the App has no permission for."""
 
 
+class CustomPropertyUndefined(RuntimeError):
+    """The organization does not define the custom property being set."""
+
+
 class RepositoryArchived(RuntimeError):
     """The repository is archived, so GitHub refuses every write."""
 
@@ -372,37 +376,48 @@ class GitHubClient:
 
     async def _write_setting(
         self, method: str, url: str, body: dict, permission: str, repo: str
-    ) -> None:
+    ) -> httpx.Response:
         async with self._http(10.0) as client:
             r = await client.request(method, url, headers=self._headers, json=body)
         if r.status_code == 403:
             raise MissingRepositoryPermission(
                 f"The GitHub App needs the {permission} permission (write) on {repo}"
             )
-        self._raise_for_status(r)
+        return r
 
     async def set_custom_property(
         self, repo_full_name: str, name: str, value: str
     ) -> None:
         """Set one custom property value on the repository."""
-        await self._write_setting(
+        r = await self._write_setting(
             "PATCH",
             f"{_API}/repos/{repo_full_name}/properties/values",
             {"properties": [{"property_name": name, "value": value}]},
             "Custom properties",
             repo_full_name,
         )
+        # The organization defines its properties (Terraform stack github_org);
+        # GitHub rejects a value for one it never defined.
+        if r.status_code == 422 and "Unexpected property" in r.text:
+            owner = repo_full_name.split("/", 1)[0]
+            raise CustomPropertyUndefined(
+                f"The GitHub organization {owner} has no custom property {name}: "
+                "a platform admin must apply the Terraform stack github_org, "
+                "then try again"
+            )
+        self._raise_for_status(r)
 
     async def opt_in_oidc_template(self, repo_full_name: str) -> None:
         """Make the repository's Actions OIDC tokens follow the organization's
         subject template instead of GitHub's default subject."""
-        await self._write_setting(
+        r = await self._write_setting(
             "PUT",
             f"{_API}/repos/{repo_full_name}/actions/oidc/customization/sub",
             {"use_default": False},
             "Actions",
             repo_full_name,
         )
+        self._raise_for_status(r)
 
     async def archive_repo(self, repo_full_name: str) -> None:
         async with self._http(10.0) as client:

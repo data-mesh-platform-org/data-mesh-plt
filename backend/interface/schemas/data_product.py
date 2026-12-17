@@ -5,6 +5,7 @@ in responses."""
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -200,16 +201,32 @@ class ProductRefModel(BaseModel):
     domain: str = ""
 
 
+# The caller's read access to a port: their domain produces it, a request is
+# approved or pending, none, or the port has no contract and cannot be requested.
+PortAccess = Literal["own_domain", "approved", "pending", "none", "not_requestable"]
+
+
+class AccessTargetModel(BaseModel):
+    """The producer's output port an input port's domain requests access to."""
+
+    product_id: uuid.UUID
+    port_name: str
+
+
 class InputPortResponseModel(InputPortModel):
     id: uuid.UUID
     contract: ContractSummaryModel | None = None
     produced_by: list[ProductRefModel] = []
+    # For the consuming product's domain, not the caller.
+    access: PortAccess = "none"
+    access_target: AccessTargetModel | None = None
 
 
 class OutputPortResponseModel(OutputPortModel):
     id: uuid.UUID
     contract: ContractSummaryModel | None = None
     consumed_by: list[ProductRefModel] = []
+    access: PortAccess = "none"
 
 
 class ManagementPortResponseModel(ManagementPortModel):

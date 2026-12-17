@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from backend.interface.routers.access_requests import router as access_router
 from backend.interface.routers.auth import router as auth_router
 from backend.interface.routers.data_contract import router as data_contract_router
 from backend.interface.routers.data_product import router as data_product_router
@@ -22,4 +23,5 @@ api_router.include_router(
     product_repository_router, prefix="/api/v1", tags=["Data Products"]
 )
 api_router.include_router(domains_router, prefix="/api/v1", tags=["Domains"])
+api_router.include_router(access_router, prefix="/api/v1", tags=["Access"])
 api_router.include_router(internal_router, prefix="/api/v1", tags=["Internal"])

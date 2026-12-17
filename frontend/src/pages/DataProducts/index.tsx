@@ -5,6 +5,7 @@ import {
   useCreateDataProduct,
   useDeleteDataProduct,
 } from '../../hooks/useDataProducts'
+import { useProductRights } from '../../hooks/useProductRights'
 import PageHeader from '../../components/PageHeader'
 import Table from '../../components/ui/Table'
 import Button from '../../components/ui/Button'
@@ -110,7 +111,8 @@ function ProductCard({
   product: DataProduct
   index: number
   onOpen: (p: DataProduct) => void
-  onDelete: (p: DataProduct) => void
+  /** Absent when the caller may not delete this product. */
+  onDelete?: (p: DataProduct) => void
 }) {
   return (
     <article
@@ -122,9 +124,11 @@ function ProductCard({
         <DomainChip name={p.domain} />
         <div className="flex items-center gap-1">
           <StatusGlyph status={p.status} className="!text-xs" />
-          <span className="transition-opacity duration-150 md:opacity-0 md:focus-within:opacity-100 md:group-hover:opacity-100">
-            <DeleteButton onClick={() => onDelete(p)} />
-          </span>
+          {onDelete && (
+            <span className="transition-opacity duration-150 md:opacity-0 md:focus-within:opacity-100 md:group-hover:opacity-100">
+              <DeleteButton onClick={() => onDelete(p)} />
+            </span>
+          )}
         </div>
       </div>
       <div>
@@ -221,18 +225,24 @@ function ViewSwitch({ value, onChange }: { value: View; onChange: (v: View) => v
   )
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function EmptyState({ onCreate }: { onCreate?: () => void }) {
   return (
     <div className="flex animate-enter flex-col items-center rounded-[10px] border border-dashed border-line2 px-6 py-16 text-center">
       <span className="mb-4 grid h-11 w-11 place-items-center rounded-xl border border-line bg-raised text-tx3">
         <ProductIcon size={20} />
       </span>
       <p className="mb-1 font-medium text-tx">No data products yet</p>
-      <p className="mb-5 text-[13px] text-tx3">Create your first data product to get started.</p>
-      <Button onClick={onCreate}>
-        <PlusIcon size={15} />
-        New Data Product
-      </Button>
+      {onCreate ? (
+        <>
+          <p className="mb-5 text-[13px] text-tx3">Create your first data product to get started.</p>
+          <Button onClick={onCreate}>
+            <PlusIcon size={15} />
+            New Data Product
+          </Button>
+        </>
+      ) : (
+        <p className="text-[13px] text-tx3">Products show up here once a domain publishes one.</p>
+      )}
     </div>
   )
 }
@@ -243,12 +253,15 @@ function Catalog({
   onQuery,
   onOpen,
   onDelete,
+  deletes,
 }: {
   products: DataProduct[]
   query: string
   onQuery: (q: string) => void
   onOpen: (p: DataProduct) => void
   onDelete: (p: DataProduct) => void
+  /** Whether the caller may delete this product. */
+  deletes: (p: DataProduct) => boolean
 }) {
   const [view, setView] = useState<View>('grid')
   const [domain, setDomain] = useState(ALL)
@@ -285,7 +298,7 @@ function Catalog({
     {
       key: 'actions',
       header: '',
-      render: (p: DataProduct) => <DeleteButton onClick={() => onDelete(p)} />,
+      render: (p: DataProduct) => (deletes(p) ? <DeleteButton onClick={() => onDelete(p)} /> : null),
       className: 'w-12',
     },
   ]
@@ -338,7 +351,7 @@ function Catalog({
       {shown.length > 0 && view === 'grid' && (
         <div key={`${domain}-${status}-${needle}`} className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3.5">
           {shown.map((p, i) => (
-            <ProductCard key={p.id} product={p} index={i} onOpen={onOpen} onDelete={onDelete} />
+            <ProductCard key={p.id} product={p} index={i} onOpen={onOpen} onDelete={deletes(p) ? onDelete : undefined} />
           ))}
         </div>
       )}
@@ -372,15 +385,16 @@ export default function DataProductsList() {
   const { data: products = [], isLoading, error } = useDataProducts()
   const createMutation = useCreateDataProduct()
   const deleteMutation = useDeleteDataProduct()
+  const rights = useProductRights()
 
   // "New → Data product" in the sidebar lands here with ?new=1.
   useEffect(() => {
     if (searchParams.get('new') !== '1') return
-    setCreateOpen(true)
+    setCreateOpen(rights.creates)
     const next = new URLSearchParams(searchParams)
     next.delete('new')
     setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams])
+  }, [searchParams, setSearchParams, rights.creates])
 
   function setQuery(value: string) {
     const next = new URLSearchParams(searchParams)
@@ -416,7 +430,7 @@ export default function DataProductsList() {
   } else if (error) {
     body = <p className="py-16 text-center text-bad">{error.message}</p>
   } else if (products.length === 0) {
-    body = <EmptyState onCreate={() => setCreateOpen(true)} />
+    body = <EmptyState onCreate={rights.creates ? () => setCreateOpen(true) : undefined} />
   } else {
     body = (
       <Catalog
@@ -425,6 +439,7 @@ export default function DataProductsList() {
         onQuery={setQuery}
         onOpen={(p) => navigate(`/data-products/${p.id}`)}
         onDelete={setDeleteTarget}
+        deletes={rights.deletes}
       />
     )
   }
@@ -436,10 +451,12 @@ export default function DataProductsList() {
           title="Marketplace"
           subtitle={subtitle(products.length, countDomains(products).length)}
           actions={
-            <Button onClick={() => setCreateOpen(true)}>
-              <PlusIcon size={15} />
-              New Data Product
-            </Button>
+            rights.creates && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <PlusIcon size={15} />
+                New Data Product
+              </Button>
+            )
           }
         />
       </div>

@@ -1,11 +1,12 @@
 import { NavLink } from 'react-router-dom'
-import { ContractIcon, DomainIcon, MarketplaceIcon, OverviewIcon, UsersIcon } from './icons'
+import { ContractIcon, DomainIcon, MarketplaceIcon, OverviewIcon, ShieldIcon, UsersIcon } from './icons'
 
 const navItems = [
   { to: '/dashboard', icon: OverviewIcon, label: 'Overview' },
   { to: '/data-products', icon: MarketplaceIcon, label: 'Market' },
   { to: '/data-contracts', icon: ContractIcon, label: 'Contracts' },
   { to: '/domains', icon: DomainIcon, label: 'Domains' },
+  { to: '/access-requests', icon: ShieldIcon, label: 'Access' },
   { to: '/users', icon: UsersIcon, label: 'Users' },
 ]
 

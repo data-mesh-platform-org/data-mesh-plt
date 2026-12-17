@@ -30,6 +30,7 @@ from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.databricks_client import DatabricksClient, DatabricksNotFound
 from backend.infra.github_client import (
+    CustomPropertyUndefined,
     GitHubClient,
     MissingRepositoryPermission,
     MissingWorkflowsPermission,
@@ -219,7 +220,7 @@ async def _github(call, *args: Any, **kwargs: Any) -> Any:
         return await call(*args, **kwargs)
     except MissingWorkflowsPermission:
         raise HTTPException(status_code=502, detail=_WORKFLOWS) from None
-    except MissingRepositoryPermission as e:
+    except (MissingRepositoryPermission, CustomPropertyUndefined) as e:
         raise HTTPException(status_code=502, detail=str(e)) from None
     except RepositoryArchived as e:
         raise HTTPException(

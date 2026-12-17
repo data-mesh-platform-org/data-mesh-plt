@@ -84,6 +84,8 @@ module "unity_catalog" {
   readers_group        = databricks_group.readers.display_name
   domain_principals    = { dev = databricks_group.domain_principals_dev.display_name }
   backend_principal    = databricks_service_principal.backend.application_id
+  # Absent until the platform stack exports it: no destination meanwhile.
+  platform_url = try(local.platform.frontend_url, "")
 
   providers = {
     databricks.account   = databricks.account

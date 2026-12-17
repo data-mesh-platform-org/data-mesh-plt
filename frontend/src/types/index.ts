@@ -246,6 +246,10 @@ export interface InputPort {
   custom_properties: CustomProperty[]
   contract?: ContractSummary | null
   produced_by?: ProductRef[]
+  /** The consuming product's domain's access to the port that produces this contract. */
+  access?: PortAccessState
+  /** That producer's output port, to request access to. */
+  access_target?: AccessTarget | null
 }
 
 export interface OutputPort {
@@ -265,6 +269,8 @@ export interface OutputPort {
   sbom: Sbom[]
   contract?: ContractSummary | null
   consumed_by?: ProductRef[]
+  /** The caller's access to this port. */
+  access?: PortAccessState
 }
 
 // The ODPS sections a product carries besides its name, domain, status and ports.
@@ -365,4 +371,107 @@ export interface DataProductInput extends ProductSections {
 export interface UserFormData {
   username: string
   email: string
+}
+
+// ── Access requests ─────────────────────────────────────────────────────────
+
+/**
+ * Read access to a port: the reader's domain produces it, a request is approved
+ * or pending, none, or the port has no contract and cannot be requested.
+ */
+export type PortAccessState = 'own_domain' | 'approved' | 'pending' | 'none' | 'not_requestable'
+
+export interface AccessTarget {
+  product_id: string
+  port_name: string
+}
+
+export type AccessRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled' | 'revoked' | 'expired'
+
+/** What the last reconcile found for one principal on one table. */
+export interface GrantState {
+  product_id: string
+  port_name: string
+  environment: string
+  securable: string
+  principal: string
+  result: 'applied' | 'waiting_for_table' | 'no_databricks_principal' | 'error'
+  detail: string
+  updated_at: string | null
+}
+
+export interface AccessRequest {
+  id: string
+  product_id: string
+  port_name: string
+  contract_id: string
+  role: string
+  grantee_user_id: string | null
+  grantee_domain_id: string | null
+  status: AccessRequestStatus
+  reason: string
+  decision_note: string
+  terms_version: string | null
+  terms_accepted_at: string | null
+  expires_at: string | null
+  renews_id: string | null
+  requested_by: string | null
+  decided_by: string | null
+  created_at: string | null
+  decided_at: string | null
+  product_name: string
+  producing_domain_id: string | null
+  grantee_label: string
+  requested_by_name: string
+  decided_by_name: string
+  states: GrantState[]
+  warnings: string[]
+}
+
+export interface RoleOption {
+  name: string
+  access: string
+  requestable: boolean
+  first_level_approvers: string
+}
+
+export interface AccessTerms {
+  roles: RoleOption[]
+  terms: { usage: string; limitations: string; version: string } | null
+}
+
+export interface AccessRequestInput {
+  grantee: 'me' | { domain_id: string }
+  role: string
+  reason: string
+  accept_terms_version: string | null
+  renews: string | null
+}
+
+/** A grant the platform does not manage, found on a product's tables, schema or catalog. */
+export interface UnmanagedGrant {
+  securable: string
+  principal: string
+  privilege: string
+}
+
+export interface ProductAccess {
+  grants: AccessRequest[]
+  states: GrantState[]
+  outside_platform: UnmanagedGrant[]
+}
+
+export interface RunSummary {
+  started_at: string
+  finished_at: string | null
+  dry_run: boolean
+  forced: boolean
+  stopped: boolean
+  stop_reason: string
+  added: number
+  removed: number
+  waiting: number
+  errors: number
+  unmanaged: Record<string, UnmanagedGrant[]>
+  changes: { action: 'add' | 'remove'; securable: string; principal: string; privilege: string }[]
 }

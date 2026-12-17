@@ -99,3 +99,18 @@ resource "databricks_grants" "devops" {
     }
   }
 }
+
+# "Request access" in Catalog Explorer sends people to the platform, where read
+# access to an output port is requested, decided and applied. A destination is
+# not a grant, so this touches no privilege the grants above own.
+resource "databricks_rfa_access_request_destinations" "this" {
+  provider = databricks.workspace
+  for_each = var.platform_url == "" ? {} : var.container_names
+  securable = {
+    type      = "CATALOG"
+    full_name = databricks_catalog.this[each.key].name
+  }
+  url_configuration = {
+    redirect_url = "${var.platform_url}/data-products"
+  }
+}

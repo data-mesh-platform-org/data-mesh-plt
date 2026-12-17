@@ -17,6 +17,7 @@ from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.databricks_client import DatabricksError, DatabricksNotFound
 from backend.infra.github_client import (
+    CustomPropertyUndefined,
     MissingRepositoryPermission,
     MissingWorkflowsPermission,
     RepoNameUnavailable,
@@ -360,6 +361,19 @@ def test_property_permission_missing_502_keeps_repo_url(env):
     env.products.update_repo_url.assert_awaited_once_with(PRODUCT_ID, URL)
     env.github.commit_files.assert_not_awaited()
     env.products.set_implementation.assert_not_awaited()
+
+
+def test_property_undefined_502_shows_the_remedy_not_github_json(env):
+    message = (
+        "The GitHub organization acme has no custom property dmplt_domain: "
+        "a platform admin must apply the Terraform stack github_org, then try again"
+    )
+    env.github.set_custom_property.side_effect = CustomPropertyUndefined(message)
+    resp = _create(env)
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == message
+    env.products.update_repo_url.assert_awaited_once_with(PRODUCT_ID, URL)
+    env.github.commit_files.assert_not_awaited()
 
 
 def test_platform_yaml_has_client_id(env):

@@ -36,7 +36,7 @@ function inputOf(port: InputPort): InputPort {
 
 function outputOf(port: OutputPort): OutputPort {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- computed by the API
-  const { id, contract, consumed_by, ...writable } = port
+  const { id, contract, consumed_by, access, ...writable } = port
   return writable
 }
 
@@ -156,4 +156,26 @@ export function canManageRepository(
   if (user.role === 'PLATFORM_ADMIN') return true
   const domain = domains.find((d) => d.id === product.domain_id)
   return !!domain && getDomainAccess(domain, user.id, user.role) !== 'none'
+}
+
+// A product belongs to its domain: the domain's owners and stewards create and
+// edit it, only its owners delete it, and admins do everything. Consumers read.
+// The API enforces the same rule; this only hides what would be refused.
+const PRODUCT_EDITORS = ['DATA_OWNER', 'DATA_STEWARD']
+
+type Caller = Pick<User, 'role'> | null
+
+export function createsProducts(user: Caller): boolean {
+  return !!user && (user.role === 'PLATFORM_ADMIN' || PRODUCT_EDITORS.includes(user.role))
+}
+
+/** Edit a product of `domainId`, as a member of the domains in `memberOf`. */
+export function editsProduct(user: Caller, memberOf: string[], domainId: string): boolean {
+  if (user?.role === 'PLATFORM_ADMIN') return true
+  return !!user && PRODUCT_EDITORS.includes(user.role) && memberOf.includes(domainId)
+}
+
+export function deletesProduct(user: Caller, memberOf: string[], domainId: string): boolean {
+  if (user?.role === 'PLATFORM_ADMIN') return true
+  return user?.role === 'DATA_OWNER' && memberOf.includes(domainId)
 }

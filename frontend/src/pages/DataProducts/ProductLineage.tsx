@@ -182,35 +182,42 @@ function MoveDialog({
 
 /**
  * Inputs → product → outputs, with the version moves a contract change calls
- * for. Each action is one save of the whole product.
+ * for. Each action is one save of the whole product; without `onChange`, for who
+ * may not edit the product, the lineage is read-only.
  */
 export default function ProductLineage({
   product,
   onChange,
   saving = false,
+  access,
 }: {
   product: DataProduct
-  onChange: (input: DataProductInput) => void
+  onChange?: (input: DataProductInput) => void
   saving?: boolean
+  /** Who reads each port, shown in its row. */
+  access?: (port: InputPort | OutputPort, kind: 'input' | 'output') => ReactNode
 }) {
   const [move, setMove] = useState<Move | null>(null)
+  // A read-only lineage offers no move and no removal.
+  const movable = (port: InputPort | OutputPort) => (onChange ? newerVersion(port) : null)
+  const removable = (kind: 'input' | 'output', index: number) => !!onChange && removablePort(product, kind, index)
 
   const confirm = (deprecateOld: boolean) => {
     if (!move) return
-    onChange(move.kind === 'publish' ? publishOutput(product, move.index, { deprecateOld }) : switchInput(product, move.index))
+    onChange?.(move.kind === 'publish' ? publishOutput(product, move.index, { deprecateOld }) : switchInput(product, move.index))
     setMove(null)
   }
 
   const switchTo = (port: InputPort, index: number, to: string) => {
     if (isMajorMove(port.version, to)) setMove({ kind: 'switch', index, from: port.version, to })
-    else onChange(switchInput(product, index))
+    else onChange?.(switchInput(product, index))
   }
 
   return (
     <div className="grid items-start gap-4 px-4 py-4 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
       <PortList label="Inputs" empty="This product declares no inputs.">
         {product.input_ports.map((port, index) => {
-          const to = newerVersion(port)
+          const to = movable(port)
           return (
             <Row key={port.id ?? `${port.name}-${port.version}`} name={port.name} port={port}>
               {port.contract_id ? (
@@ -223,8 +230,9 @@ export default function ProductLineage({
               ) : (
                 <External port={port} />
               )}
-              {removablePort(product, 'input', index) && (
-                <RemoveAction port={port} saving={saving} onClick={() => onChange(removePort(product, 'input', index))} />
+              {port.contract_id && access?.(port, 'input')}
+              {removable('input', index) && (
+                <RemoveAction port={port} saving={saving} onClick={() => onChange?.(removePort(product, 'input', index))} />
               )}
             </Row>
           )
@@ -233,7 +241,7 @@ export default function ProductLineage({
       <ProductNode product={product} />
       <PortList label="Outputs" empty="This product publishes nothing yet.">
         {product.output_ports.map((port, index) => {
-          const to = newerVersion(port)
+          const to = movable(port)
           return (
             <Row key={port.id ?? `${port.name}-${port.version}`} name={port.name} port={port}>
               {port.contract_id ? (
@@ -252,8 +260,9 @@ export default function ProductLineage({
               ) : (
                 <p className="text-tx3">No contract — not consumable</p>
               )}
-              {removablePort(product, 'output', index) && (
-                <RemoveAction port={port} saving={saving} onClick={() => onChange(removePort(product, 'output', index))} />
+              {port.contract_id && access?.(port, 'output')}
+              {removable('output', index) && (
+                <RemoveAction port={port} saving={saving} onClick={() => onChange?.(removePort(product, 'output', index))} />
               )}
             </Row>
           )

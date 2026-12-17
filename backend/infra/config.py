@@ -53,3 +53,10 @@ PLATFORM_REPOSITORY = (
 # domain is created. The GitHub App needs Actions: write on that repository.
 IDENTITY_WORKFLOW_REPO = os.getenv("IDENTITY_WORKFLOW_REPO") or PLATFORM_REPOSITORY
 IDENTITY_WORKFLOW_FILE = os.getenv("IDENTITY_WORKFLOW_FILE") or "domain-identities.yml"
+
+# A full access reconcile pass stops, applying nothing, when it would remove more
+# than this share of the managed grants it found, or more than this many: a bug
+# that empties the desired state must not revoke everyone. An admin reviews the
+# dry run and forces it.
+ACCESS_MAX_REMOVAL_RATIO = float(os.getenv("ACCESS_MAX_REMOVAL_RATIO") or "0.2")
+ACCESS_MAX_REMOVALS = int(os.getenv("ACCESS_MAX_REMOVALS") or "50")

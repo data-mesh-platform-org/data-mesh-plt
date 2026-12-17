@@ -24,3 +24,7 @@ output "backend_identity_client_id" { value = module.backend_app.identity_client
 # The API's public URL: the audience the platform's own workflows request for
 # their GitHub OIDC tokens (repository variable PLATFORM_OIDC_AUDIENCE).
 output "backend_url" { value = "https://${module.backend_app.fqdn}" }
+
+# The platform's web address, where Catalog Explorer's Request access sends people
+# (read by the data_plane stack).
+output "frontend_url" { value = "https://${module.frontend.default_host_name}" }

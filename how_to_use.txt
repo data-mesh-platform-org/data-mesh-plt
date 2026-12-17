@@ -1,6 +1,6 @@
 # DATABASE
 cd ./database
-docker-compose up
+docker-compose up --build
 
 # Atlas
 docker pull arigaio/atlas

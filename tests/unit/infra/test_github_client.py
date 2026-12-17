@@ -8,6 +8,7 @@ import pytest
 from backend.infra.github_client import (
     PLATFORM_TOPIC,
     ContractFile,
+    CustomPropertyUndefined,
     GitHubClient,
     MissingRepositoryPermission,
     MissingWorkflowsPermission,
@@ -683,6 +684,28 @@ async def test_opt_in_403_names_the_permission():
     )
     with patched, pytest.raises(MissingRepositoryPermission, match="Actions"):
         await client.opt_in_oidc_template("acme/dp-x")
+
+
+async def test_set_custom_property_undefined_says_what_to_apply():
+    # What GitHub answers when the organization never defined the property.
+    patched, client = _transport_client(
+        _recording(422, [], {"message": "Unexpected property 'dmplt_domain'"})
+    )
+    with patched, pytest.raises(CustomPropertyUndefined) as raised:
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+    assert str(raised.value) == (
+        "The GitHub organization acme has no custom property dmplt_domain: "
+        "a platform admin must apply the Terraform stack github_org, then try again"
+    )
+
+
+async def test_set_custom_property_other_422_keeps_github_answer():
+    patched, client = _transport_client(
+        _recording(422, [], {"message": "Invalid value for property 'dmplt_domain'"})
+    )
+    with patched, pytest.raises(RuntimeError, match="Invalid value") as raised:
+        await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+    assert not isinstance(raised.value, CustomPropertyUndefined)
 
 
 async def test_set_custom_property_other_failure_raises():
