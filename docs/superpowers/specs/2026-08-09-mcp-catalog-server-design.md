@@ -1,315 +1,358 @@
 # MCP Catalog Server Design
 
-**Date:** 2026-08-09
-**Status:** Draft
-**Protocol revision:** MCP `2026-07-28`
+**Date:** 2026-08-09 (first draft), revised 2026-12-15
+**Status:** Draft, ready for implementation planning once the owner settles
+[Decisions for the Owner](#decisions-for-the-owner)
+**Protocol revision:** MCP `2026-07-28` (stateless), with the `initialize`
+handshake revisions served for older clients
+**SDK:** official `mcp` Python SDK 2.x, `2.3.0` at the time of writing
+**Baseline:** `develop` at `bf85ee2`
+**Related:** [ODCS adoption](2026-11-01-odcs-adoption-design.md),
+[ODPS adoption](2026-11-24-odps-adoption-design.md),
+[contract access layers](2026-11-26-contract-access-layers-design.md),
+[domain identities and data access](2026-12-07-domain-identities-and-data-access-design.md),
+[Entra ID sign-in](2026-12-07-entra-id-sign-in-design.md) (draft)
 
 ---
 
-## Overview
+## What Changed Since the First Draft
 
-The platform's catalog — data contracts, tiers, domains, and data products — is reachable
-only through the web UI and the REST API today. Any agent that wants to answer "which
-contracts exist in the marketing domain", "what does the exposicao-credito contract
-guarantee", or "what tier is this product and what does that require" has no way in.
+The first draft (PR #27) was written against a catalog that no longer exists. Every
+assumption it scoped the tool surface by has since changed:
 
-This change adds a **read-only MCP server** that exposes the catalog as tools, resources,
-and prompts, so that MCP-compatible clients (Claude Desktop, Claude Code, Cursor, IDE
-agents) can query it directly.
+| First draft (2026-08-09) | `develop` today | Consequence here |
+|---|---|---|
+| A product points at one contract (`data_contracts_id`) | Input and output ports, each with a contract and a version (ODPS plan 1); `data_contracts_id` dropped (ODPS plan 2) | `find_contract_implementations` becomes `find_contract_usage`, backed by `GET /data-contracts/{id}/ports` |
+| No lineage | Ports carry `produced_by` (inputs) and `consumed_by` (outputs) | `get_product` shows one hop up and down |
+| No version history | Immutable snapshots: `GET /data-contracts/{id}/versions` and `/versions/{v}/yaml` (ODCS plan 5) | New `list_contract_versions`; `get_contract_yaml` takes a `version` |
+| No product document | `GET /data-products/{id}/odps`, ODPS `v1.1.0` (ODPS plan 3) | New `get_product_odps` and a resource template |
+| A non-stakeholder consumer could not read a contract | Everyone reads published contracts; drafts only their domain and invited stakeholders (PR #67) | No special handling: the API filters, the server forwards |
+| Products had a free-text description | ODPS `description`, `context` (instructions, constraints, verified statements) on products and output ports, written "for AI agents" (ODPS plan 2) | Tools and prompts surface `context`; it is the producer's own guidance to agents |
+| SDK for `2026-07-28` in beta | `mcp` 2.0.0 released 2026-07-28; 2.3.0 on 2026-10-02 | Open question 3 of the first draft is closed: pin a stable 2.x |
+| The platform issues its own HS256 JWTs | Still true, but the Entra ID sign-in design (draft) removes them, and `/auth/refresh` with them | Token handling is a pluggable provider, not a fixed env var pair |
+| YAML endpoint without the stakeholder check | Fixed in PR #25, then replaced by the access layers | Nothing to do |
 
-The server is a **thin translation layer**: it receives `tools/call`, calls the existing
-REST API with the caller's own JWT, and returns the result. It adds no business logic, no
-database access, and no write path. Every RBAC rule the platform already enforces —
-`require_roles`, `is_domain_member`, the stakeholder restriction on contract detail —
-continues to apply unchanged, because the server is just another authenticated API client.
+---
 
-Phase 1 ships STDIO only. The tool layer is written transport-agnostic so that mounting a
-Streamable HTTP endpoint later is an additive change, not a rewrite.
+## Why
+
+The catalog (contracts, products, ports, domains, version history) is reachable only
+through the web UI and the REST API. An agent asked "which contracts does the
+marketing domain publish", "what does `exposicao-credito` guarantee", "who consumes
+this contract and what breaks if I remove a column" or "how should I use this
+product" has no way in.
+
+A **read-only MCP server** lets MCP clients (Claude Code, Claude Desktop, Cursor,
+IDE agents) answer those questions with the caller's own identity. It is a thin
+translation layer over the REST API: every rule the platform enforces keeps applying,
+because the server is just another authenticated API client.
 
 ---
 
 ## Goals
 
-- Expose catalog discovery to MCP clients without duplicating authorization logic.
-- Ship with zero new infrastructure and zero new cost.
-- Keep all MCP SDK coupling inside a single module, so the beta SDK can be swapped or
-  upgraded without touching tool logic.
-- Demonstrate all three MCP primitives correctly: tools (model-controlled), resources
-  (application-controlled), prompts (user-controlled).
-- Leave a clean seam for a Streamable HTTP transport in phase 2.
+- Discovery, contract content, product documentation, lineage one hop each way, and
+  version history, for any MCP client, with no duplicated authorization logic.
+- Surface each product's ODPS `context` (instructions, constraints, verified
+  statements) so agents follow the producer's guidance instead of guessing.
+- Zero new infrastructure and zero new cost in phase 1.
+- All MCP SDK coupling in one module; tool logic in plain functions.
+- Survive the Entra ID switch without a rewrite: the token source is pluggable.
+- Leave a clean seam for a Streamable HTTP endpoint (phase 2).
 
 ## Non-goals
 
-- **Any write path.** No `create_contract`, no `update_contract`, no PR creation. Explicitly
-  deferred; see Decisions.
-- **Lineage tools.** `input_ports`, `output_ports`, and `consumers` do not exist in the
-  schema (see Schema Constraints below). Nothing to expose yet.
-- **Streamable HTTP transport and OAuth 2.1.** Phase 2.
-- **Server-side search/filter query parameters on the REST API.** Phase 1 filters
-  client-side; see Tool Surface.
-- **A hosted, multi-tenant MCP endpoint.** Phase 1 is one process per person.
-- **Changing the existing REST API contract.** The MCP server is purely additive.
+- **Any write.** No create, update, delete, status move, stakeholder invitation,
+  repository creation, contract sync, or access request or decision. See
+  [Calls Made by the Designer](#calls-made-by-the-designer), 1.
+- **Reading data.** The server reads metadata only. It never queries Databricks or
+  Unity Catalog, and never asks for or uses a person's data access.
+- **Multi-hop lineage.** One hop up and down comes with `get_product`. A
+  `get_lineage(depth)` tool waits for a lineage endpoint in the API; composing it
+  from per-product reads would be N+1 calls in the agent loop.
+- **Administration.** `/users`, `/internal/*`, `/admin/*`, domain identity
+  retries, and the repository preview stay out.
+- **Server-side filtering on the REST API** in phase 1 (see
+  [Client-side filtering](#client-side-filtering)).
+- **A hosted, multi-tenant endpoint** in phase 1.
+- **Changes to the REST API.** The server is purely additive.
+
+## Anti-goals
+
+- **An empty list that means "failed".** A failed read is an error the model can
+  see, never `[]` that it will read as "no contracts exist".
+- **A service account or a shared token.** That would be the RBAC bypass this design
+  exists to avoid.
+- **Governance rules repeated in tool descriptions.** They live once, in resources.
+- **The whole catalog in context.** List tools return summaries, capped and paged.
 
 ---
 
-## Schema Constraints
+## Approaches
 
-The README describes a richer model than the database currently implements. The tool
-surface is scoped to what actually exists:
-
-| README concept | Schema today | Consequence |
+| Approach | Trade-off | Verdict |
 |---|---|---|
-| `data_contracts` | Exists — `title`, `version`, `owner`, `domain_id`, `tier`, `status`, `models`, `servicelevels` | Fully exposable |
-| `domains` | Exists, with membership | Fully exposable |
-| `data_products` | Exists — but a single `data_contracts_id` FK, not a port collection | Product→contract is 1:1; reverse lookup is a client-side filter |
-| `input_ports` / `output_ports` | **Absent** | No lineage tool |
-| `consumers` | **Absent** | No consumer-impact tool |
-| `contract_versions` | **Absent** (single `version` string on the row) | No version-history tool |
-| `approvals`, `quality_violations` | **Absent** | Not exposed |
-
-When those tables land, the tool surface extends additively — each new tool is a new entry
-in the registry, with no change to transport, auth, or existing tools.
+| **One STDIO process per person, calling the REST API with that person's token** | No deployment, no TLS, no new authorization design; identity is the person's own. One network hop per call, irrelevant at agent latency | **Phase 1** |
+| Streamable HTTP mounted on the FastAPI app at `/mcp` | One organization-wide endpoint. Needs the MCP authorization flow, which is natural only once the API validates Entra ID tokens | **Phase 2**, after Entra ID sign-in |
+| Read Postgres directly | The database is in Azure and not reachable from a laptop; would reimplement `can_read`, membership and stakeholder checks | Rejected |
 
 ---
 
 ## Protocol Baseline (`2026-07-28`)
 
-This revision is stateless, which materially simplifies the server:
+Verified against the SDK (see [Verified Facts](#verified-facts-2026-12-15)):
 
-- **No `initialize` handshake.** Protocol version, client capabilities, and client identity
-  arrive in `_meta` on every request. The server holds no per-connection state.
-- **No `Mcp-Session-Id`.** Nothing to store, nothing to route stickily. This is what makes
-  the phase-2 HTTP mount cheap: any request can land on any container instance.
-- **`server/discover` is mandatory** — advertises supported protocol versions, capabilities,
-  and identity.
-- **Every result carries `resultType`.** All tools here return `"complete"`; the
-  `"input_required"` (MRTR) path is unused because no tool needs to ask the user anything.
-- **List results carry `ttlMs` and `cacheScope`.** `tools/list`, `resources/list`, and
-  `prompts/list` set `ttlMs` so clients cache instead of polling.
-- **Tools must be returned in deterministic order** — the tool registry is an ordered
-  structure, not a dict comprehension over an unordered source.
-- **Logging feature is deprecated.** The server logs to `stderr`, per the spec's own
-  migration guidance for STDIO.
-
-**SDK maturity risk:** official SDKs for `2026-07-28` are in beta at the time of writing.
-This design confines all SDK-specific code to `backend/mcp/server.py`; tool logic lives in
-plain functions that the SDK adapts. An SDK breaking change touches one file.
+- **Stateless.** No `initialize` handshake and no `Mcp-Session-Id`: protocol version
+  and client capabilities travel in `_meta` on every request. The server keeps no
+  per-connection state, which is what makes the phase 2 mount cheap.
+- **`server/discover`** advertises versions, capabilities and identity.
+- **`resultType`** on every result. All tools here return `"complete"`; none needs
+  `"input_required"`.
+- **Cache hints.** `ttlMs` and `cacheScope` (`public` or `private`) on the cacheable
+  methods: `server/discover`, `tools/list`, `prompts/list`, `resources/list`,
+  `resources/templates/list`, `resources/read`.
+- **No logging feature.** `logging/setLevel` exists only in the handshake revisions.
+  The server logs to `stderr`.
+- **Older clients.** SDK 2.x also serves `2024-11-05` through `2025-11-25` through
+  the `initialize` handshake. Clients that have not moved to `2026-07-28` keep
+  working; they ignore the cache hints.
+- **Deterministic order.** Tools, resources and prompts are registered in a fixed
+  order and listed in that order.
 
 ---
 
-## Architecture
+## Design
+
+### 1. Architecture
 
 ```
 ┌──────────────────┐
-│  MCP client      │   Claude Desktop / Claude Code / Cursor
+│  MCP client      │   Claude Code / Claude Desktop / Cursor
 └────────┬─────────┘
          │  JSON-RPC over stdin/stdout
          ▼
-┌──────────────────────────────────────────────────────┐
-│  backend/mcp/server.py         ← ALL SDK coupling    │
-│    · server/discover, tools/list, tools/call         │
-│    · resources/*, prompts/*                          │
-│    · logs to stderr, never stdout                    │
-├──────────────────────────────────────────────────────┤
-│  backend/mcp/tools.py          ← pure async funcs    │
-│    · no SDK imports, no transport knowledge          │
-│    · (client, **kwargs) -> dict                      │
-├──────────────────────────────────────────────────────┤
-│  backend/mcp/client.py         ← CatalogClient        │
-│    · httpx against the platform REST API             │
-│    · Bearer JWT, refresh-on-401                      │
-└────────┬─────────────────────────────────────────────┘
-         │  HTTPS
+┌────────────────────────────────────────────────────────────┐
+│  backend/mcp/server.py        ← ALL SDK coupling           │
+│    MCPServer registration, cache hints, error mapping,     │
+│    stdio run, stderr logging                               │
+├────────────────────────────────────────────────────────────┤
+│  backend/mcp/tools.py         ← pure async functions       │
+│    (client, **kwargs) -> dict | str, no SDK, no transport  │
+│  backend/mcp/projections.py   ← pure: API JSON -> outputs  │
+├────────────────────────────────────────────────────────────┤
+│  backend/mcp/client.py        ← CatalogClient (httpx)      │
+│  backend/mcp/auth.py          ← TokenProvider              │
+│  backend/mcp/config.py        ← its own env, nothing else  │
+└────────┬───────────────────────────────────────────────────┘
+         │  HTTPS, Authorization: Bearer <the person's token>
          ▼
-┌──────────────────────────────────────────────────────┐
-│  Platform REST API  /api/v1/...                      │
-│    existing RBAC applies unchanged                   │
-└──────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│  Platform REST API /api/v1/...  (rules apply unchanged)    │
+└────────────────────────────────────────────────────────────┘
 ```
 
-Three layers, one responsibility each. `descriptions.py`, `prompts.py`, and `reference/`
-are content files supporting the adapter layer — they hold text, not logic.
+Content files support the adapter and hold text, not logic: `descriptions.py`
+(tool, resource and prompt texts), `prompts.py` (templates) and `reference/`.
 
-**`client.py` — `CatalogClient`.** A thin `httpx.AsyncClient` wrapper over the read
-endpoints. Mirrors the shape of `backend/infra/github_client.py`: explicit methods, an
-internal `_raise_for_status`, no ORM, no caching. Methods:
+**Import boundary.** `backend/mcp/` imports only the standard library, `httpx`, the
+SDK and itself. It never imports `backend.infra`, `backend.interface` or
+`backend.use_cases`: the server is a client of the platform, not an instance of it,
+and must not read the platform's `.env`, database or secrets. A test enforces it.
+
+**`CatalogClient`** wraps `httpx.AsyncClient` with one method per endpoint, an
+internal `_raise_for_status` and no caching, like `backend/infra/github_client.py`.
+It takes an optional `transport` so that tests pass `httpx.MockTransport` (the
+repository's convention) and phase 2 passes `httpx.ASGITransport`.
 
 ```python
 async def list_contracts(self) -> list[dict]
 async def get_contract(self, contract_id: str) -> dict
 async def get_contract_yaml(self, contract_id: str) -> str
+async def list_contract_versions(self, contract_id: str) -> list[dict]
+async def get_contract_version_yaml(self, contract_id: str, version: str) -> str
+async def list_contract_ports(self, contract_id: str) -> list[dict]
 async def list_products(self) -> list[dict]
 async def get_product(self, product_id: str) -> dict
+async def get_product_odps(self, product_id: str) -> str
 async def list_domains(self) -> list[dict]
 ```
 
-**`tools.py` — tool implementations.** Plain async functions taking a `CatalogClient` plus
-keyword arguments, returning JSON-serializable dicts. No MCP imports. This is what makes
-the layer transport-agnostic and trivially unit-testable with a stubbed client.
+### 2. Endpoints Used
 
-**`server.py` — MCP adapter.** Registers the tool/resource/prompt surface with the SDK,
-maps exceptions to JSON-RPC errors, wires `stderr` logging, and runs the STDIO loop.
+All under `/api/v1`, all `GET`, all with the person's bearer token.
 
-In phase 2, a `backend/interface/routers/mcp.py` mounts the *same* `tools.py` behind a
-Streamable HTTP route, swapping `CatalogClient` for an in-process adapter that calls the
-use cases directly. `tools.py` does not change.
+| Endpoint | Who may read (enforced by the API) | Used by |
+|---|---|---|
+| `/data-contracts` | Published contracts (`active`, `deprecated`, `retired`) for everyone; drafts and `in_review` for Platform Admins, the domain's stewards and owners, and invited stakeholders | `search_contracts` |
+| `/data-contracts/{id}` | Same rule; an unreadable draft answers `403` | `get_contract` |
+| `/data-contracts/{id}/yaml` | Same rule | `get_contract_yaml` |
+| `/data-contracts/{id}/versions` | Same rule | `list_contract_versions` |
+| `/data-contracts/{id}/versions/{v}/yaml` | Same rule; the stored snapshot, verbatim | `get_contract_yaml(version)` |
+| `/data-contracts/{id}/ports` | Any authenticated user (owner decision in the access layers spec: it lists only product and port names) | `find_contract_usage` |
+| `/data-products` | Any authenticated user | `search_products` |
+| `/data-products/{id}` | Any authenticated user | `get_product` |
+| `/data-products/{id}/odps` | Any authenticated user | `get_product_odps` |
+| `/domains` | Any authenticated user | `list_domains` |
 
----
+A product's port shows its contract's title, status and version even when the
+contract is a draft the caller cannot open. That is a deliberate decision of the
+access layers spec ("Data product responses keep showing the contract summary of a
+port"); the server inherits it and adds nothing.
 
-## Tool Surface
+### 3. Tool Surface
 
-Six tools, ordered deterministically as listed.
+Nine tools, listed in this order. Every tool carries the annotations
+`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
+`openWorldHint: false`. JSON tools declare an `outputSchema` and return structured
+content plus the same JSON as text; YAML tools return text.
 
-| Tool | Input | Backing call | Notes |
+| # | Tool | Input | Backing call | Output |
+|---|---|---|---|---|
+| 1 | `search_contracts` | `query?`, `domain?`, `tier?` (1–4), `status?`, `limit` (default 20, max 100), `offset` (default 0) | `/data-contracts` | `{total, offset, items: [contract summary]}` |
+| 2 | `get_contract` | `contract_id` | `/data-contracts/{id}` | The API response, unchanged, plus `web_url` |
+| 3 | `get_contract_yaml` | `contract_id`, `version?` | `/yaml`, or `/versions/{v}/yaml` when `version` is given | ODCS `v3.2.0` YAML, verbatim |
+| 4 | `list_contract_versions` | `contract_id` | `/versions` | `{contract_id, versions: [{version, created_at}]}`, newest first |
+| 5 | `find_contract_usage` | `contract_id` | `/ports` | `{producers: [usage], consumers: [usage]}`; empty lists, not an error, when none |
+| 6 | `search_products` | `query?`, `domain?`, `status?`, `limit`, `offset` | `/data-products` | `{total, offset, items: [product summary]}` |
+| 7 | `get_product` | `product_id` | `/data-products/{id}` | Product projection (below), plus `web_url` |
+| 8 | `get_product_odps` | `product_id` | `/odps` | ODPS `v1.1.0` YAML, verbatim |
+| 9 | `list_domains` | `query?` | `/domains` | `[{id, name, description, owner, members: [{name, role}], contract_count}]` |
+
+**Projections** (pure functions in `projections.py`, one per output shape):
+
+- *Contract summary:* `id`, `title`, `version`, `status`, `tier`, `domain`, `owner`,
+  `purpose` (the ODCS `description.purpose`, cut at 300 characters).
+- *Usage:* `product_id`, `product_name`, `domain`, `product_status`, `port_name`,
+  `version`. `role = output` goes to `producers`, `role = input` to `consumers`.
+- *Product summary:* `id`, `name`, `domain`, `status`, `version`, `purpose`, and
+  `outputs: [{name, contract_title, contract_version}]`.
+- *Product:* `id`, `name`, `domain`, `status`, `version`, `type`, `description`
+  (purpose, usage, limitations), `context`, `team`, `support`, `tags`;
+  `input_ports` with `contract` and `produced_by`; `output_ports` with `contract`,
+  `type`, `description`, `context`, `consumed_by`; `management_ports`; `repo_url`;
+  `implementation`. Dropped as noise for an agent: `created_at`, `updated_at`,
+  `warnings`, `custom_properties` and `authoritative_definitions` (both still in
+  `get_product_odps`).
+- *Domain:* identity fields (`identity_status`, `databricks_client_id`) are dropped.
+  They are not secret, but they answer no catalog question.
+
+`web_url` is `<PLATFORM_WEB_URL>/data-contracts/{id}` or `/data-products/{id}`, and is
+omitted when `PLATFORM_WEB_URL` is unset. It is how a read-only server points the
+person at the page where they can act (propose a change, request access).
+
+**Search semantics.** Filters combine with AND. `domain` and `status` match exactly,
+case-insensitive. `query` matches, case-insensitive, as a substring of `title`,
+`owner`, `domain` and `purpose` for contracts, and of `name`, `domain` and
+`purpose` for products; a `query` that is a UUID also matches `id` exactly. Results
+are sorted by `title` (`name` for products), then `id`, so pages are stable.
+
+**Descriptions** say when to call a tool, not only what it returns. Example:
+
+```
+search_contracts — Search the data mesh catalog for data contracts. Call it when the
+person asks what data exists, what a domain publishes, or which contracts match a
+tier or status. Returns summaries (id, title, version, status, tier, domain, owner,
+purpose). Drafts appear only when the person may read them. For the full schema,
+quality rules and SLAs, follow up with get_contract or get_contract_yaml; to see who
+produces or consumes a contract, use find_contract_usage.
+```
+
+`get_product`'s description tells the model that `context.instructions`,
+`context.constraints` and `context.verified_statements` are written by the producing
+team for agents, and that it should follow them when answering about the product.
+
+#### Client-side filtering
+
+The list endpoints take no query parameters. The tools fetch the list and filter.
+That is correct at today's size (tens to low hundreds of contracts and products).
+**Trigger to revisit:** when `GET /data-contracts` or `GET /data-products` p95
+passes ~500 ms, add `domain`, `tier`, `status` and `q` parameters to the endpoint and
+push the filter down. Tool signatures do not change.
+
+### 4. Resources
+
+Resources are application-controlled: the host decides what enters the context.
+
+| URI | Content | `cacheScope`, `ttlMs` |
+|---|---|---|
+| `datamesh://reference/tiers` | README section "Sistema de Tiers", verbatim | `public`, 1 h |
+| `datamesh://reference/evolution-policy` | README section "Política de Evolução", verbatim | `public`, 1 h |
+| `datamesh://reference/contract-lifecycle` | Contract statuses, who may move each one (the transition table), what "published" means, product statuses, and the standards in use (ODCS `v3.2.0`, ODPS `v1.1.0`) | `public`, 1 h |
+| `datamesh://contracts/{contract_id}/odcs.yaml` | Template: the contract's current ODCS YAML | `private`, 60 s |
+| `datamesh://contracts/{contract_id}/versions/{version}/odcs.yaml` | Template: one stored snapshot | `private`, 1 h (snapshots are immutable) |
+| `datamesh://products/{product_id}/odps.yaml` | Template: the product's ODPS YAML | `private`, 60 s |
+
+The reference resources are literal files under `backend/mcp/reference/`, in the
+README's language. Drift tests catch divergence: the tiers and evolution-policy
+files must equal the README sections; every row of `_TRANSITIONS` and every value of
+`PUBLISHED_STATUSES` and `PRODUCT_STATUSES` must appear in `contract-lifecycle.md`;
+and the standard versions must equal `ODCS_API_VERSION` and `ODPS_API_VERSION`.
+Tests may import the backend; the server may not.
+
+The templates duplicate tools on purpose: the tool is for the model deciding
+mid-reasoning; the resource is for the person attaching a document up front.
+
+### 5. Prompts
+
+User-invoked templates. All four produce text for the person and never write.
+
+| Prompt | Arguments | Behaviour |
+|---|---|---|
+| `review_contract` | `contract_id` | Reads the contract, its tier and the tiers and lifecycle references, then audits it against its tier: missing quality rules, absent SLA properties, under-specified semantics, team and support gaps |
+| `draft_contract` | `domain`, `tier` | Walks the person through an ODCS `v3.2.0` contract at that tier's rigor. The result is YAML the person enters through the platform's contract form, where a steward proposes it and the domain's owner approves it |
+| `impact_analysis` | `contract_id`, `change` (free text) | Reads the contract, its versions and its usage, then classifies the change by the evolution policy (MAJOR or MINOR, or forbidden as a silent semantic change) and lists the consuming products and their domains to notify |
+| `use_product` | `product_id` | Reads the product and explains how to consume it: output ports and their contracts, the producer's `context` (instructions, constraints, verified statements), support channels, and the page where the person requests access |
+
+### 6. Authentication
+
+The server carries the person's own credentials and never elevates. A
+`TokenProvider` supplies the bearer token:
+
+```python
+class TokenProvider(Protocol):
+    async def token(self) -> str: ...      # the current access token
+    async def renew(self) -> str | None: ...  # a new one after a 401, or None
+```
+
+`PLATFORM_AUTH` selects it:
+
+| `PLATFORM_AUTH` | Source | `renew()` | When |
 |---|---|---|---|
-| `search_contracts` | `domain?`, `tier?`, `status?`, `query?` | `GET /api/v1/data-contracts` | Filters client-side; `query` matches `title` and `owner`, case-insensitive |
-| `get_contract` | `contract_id` | `GET /api/v1/data-contracts/{id}` | Returns structured JSON incl. `models`, `servicelevels` |
-| `get_contract_yaml` | `contract_id` | `GET /api/v1/data-contracts/{id}/yaml` | ODCS YAML as assembled by `yaml_builder.assemble_yaml` |
-| `list_domains` | — | `GET /api/v1/domains` | Includes members; useful for ownership questions |
-| `search_products` | `query?` | `GET /api/v1/data-products` | Filters client-side on `name` and `description` |
-| `find_contract_implementations` | `contract_id` | `GET /api/v1/data-products` | Products whose `data_contracts_id` matches; the reverse lookup the API does not offer |
+| `token` (default) | `PLATFORM_TOKEN`; optional `PLATFORM_REFRESH_TOKEN` | `POST /api/v1/auth/refresh` with `{"refresh_token": ...}`; the response holds a new `access_token` only (the refresh token does not rotate) | Today, while the platform issues its own JWTs |
+| `command` | `PLATFORM_TOKEN_COMMAND`, run once at the first call | Runs the command again | After Entra ID sign-in, for example `az account get-access-token --scope api://dmplt-api/access_as_user --query accessToken -o tsv` |
 
-### Client-side filtering
+Rules:
 
-The list endpoints accept no query parameters. Rather than change the REST API in phase 1,
-`search_contracts` and `search_products` fetch the full list and filter in the tool.
+- On a `401`, the client calls `renew()` once and retries the request once. A second
+  `401`, or `renew()` returning `None`, is a tool error telling the person how to
+  sign in again for the configured provider.
+- The command runs without a shell (`shlex.split`), with a 30 s timeout. Its trimmed
+  `stdout` is the token. Only the exit code is logged, never its output.
+- Today's access tokens live 15 minutes (`JWT_ACCESS_TOKEN_EXPIRE_MINUTES`) and
+  refresh tokens 7 days (`JWT_REFRESH_TOKEN_EXPIRE_DAYS`); without a refresh token
+  the server fails mid-conversation. A refresh token sits in plain text in the
+  client's config file. The setup guide says so, and that `POST /auth/logout`
+  revokes it.
+- When Entra ID sign-in ships, `/auth/refresh` answers `410`: `renew()` treats `410`
+  like a failed refresh, and the error names `PLATFORM_AUTH=command`.
+- No service account, no shared token, no new RBAC: a `DATA_CONSUMER` gets
+  consumer answers, a `PLATFORM_ADMIN` admin answers.
 
-This is a deliberate, bounded trade-off. It is correct and zero-touch at current catalog
-size (tens to low hundreds of contracts). It becomes wrong somewhere in the low thousands,
-where every search transfers the whole catalog. **Trigger to revisit:** when
-`GET /api/v1/data-contracts` p95 latency exceeds ~500 ms, add `domain`, `tier`, and
-`status` query parameters to the endpoint and push the filter down. The tool signatures do
-not change when that happens.
+### 7. Transport
 
-### Tool descriptions
-
-Descriptions are the primary control over whether the model calls a tool correctly, so each
-one states **when to call it**, not merely what it returns. Example:
-
-```
-search_contracts — Search the data mesh catalog for data contracts. Call this when the
-user asks what data exists, what a domain publishes, or which contracts match a tier or
-status. Returns contract summaries (id, title, version, owner, domain, tier, status).
-To read the full schema, quality rules, and SLAs of a specific contract, follow up with
-get_contract or get_contract_yaml using the returned id.
-```
-
-Tier semantics are **not** repeated in tool descriptions — that knowledge lives in a
-resource (below), so it is stated once.
-
----
-
-## Resources
-
-Resources are application-controlled: the host decides what to place in context.
-
-| URI | Content | `cacheScope` |
-|---|---|---|
-| `datamesh://reference/tiers` | The tier definitions and classification rules from the README — what Tier 1–4 require in schema rigor, quality rules, SLA, deprecation window, and approvals | `public` |
-| `datamesh://reference/evolution-policy` | The breaking / non-breaking / silent-semantic-change policy and its versioning rules | `public` |
-| `datamesh://contract/{id}/yaml` | Resource **template** — the ODCS YAML for one contract | `private` |
-
-The two reference resources are static text shipped with the server, generated from the
-README at build time is **not** proposed — they are maintained as literal files under
-`backend/mcp/reference/`, and a unit test asserts the tier table matches the README's, so
-drift is caught in CI rather than discovered by an agent giving wrong advice.
-
-`datamesh://contract/{id}/yaml` intentionally duplicates `get_contract_yaml`. That is the
-primitive distinction working as intended: the tool is for when the *model* decides it
-needs the YAML mid-reasoning; the resource is for when the *user* attaches a contract to
-the conversation up front.
-
----
-
-## Prompts
-
-User-invoked templates. Both are read-only — they produce text for the user, and never
-write to the platform.
-
-| Prompt | Arguments | Purpose |
-|---|---|---|
-| `review_contract` | `contract_id` | Fetches the contract and the tier reference, then asks the model to audit it against its tier's requirements and flag gaps (missing quality rules, absent SLA fields, under-specified semantics) |
-| `draft_contract` | `domain`, `tier` | Walks the user through drafting an ODCS contract at the required rigor for that tier, emitting YAML the user can paste into a PR themselves |
-
-`draft_contract` is the deliberate compromise on the write path: the agent produces the
-artifact, the human carries it through the existing `CODEOWNERS` review. No write tool is
-needed to get most of the authoring value.
-
----
-
-## Authentication
-
-STDIO runs as the invoking user, so identity is already resolved by the operating system.
-The server carries the user's own credentials and never elevates.
-
-**Token handling:**
-
-- `PLATFORM_TOKEN` — an access token (HS256 JWT, `sub` = user id), sent as
-  `Authorization: Bearer`.
-- `PLATFORM_REFRESH_TOKEN` — optional. On a `401` the client `POST`s to
-  `/api/v1/auth/refresh` once, replaces the in-memory access token, and retries the
-  original request exactly once. A second `401` surfaces as a tool error telling the user
-  to re-authenticate.
-
-Access tokens expire per `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`, so a long-lived agent session
-without the refresh token will start failing mid-conversation. The refresh token is
-optional but strongly recommended in the client config.
-
-**Credentials are never logged.** The `stderr` logger redacts `Authorization` headers and
-never logs response bodies from `/auth/*`.
-
-**No new RBAC.** The server issues ordinary authenticated requests. A `DATA_CONSUMER` gets
-consumer-level answers; a `PLATFORM_ADMIN` gets admin-level answers. There is no service
-account and no shared token — that would create exactly the RBAC bypass this design exists
-to avoid.
-
----
-
-## Pre-existing Access-Control Finding
-
-`GET /api/v1/data-contracts/{contract_id}` enforces a stakeholder restriction —
-a `DATA_CONSUMER` who is not a registered stakeholder receives `403`
-(`data_contract.py:163-166`).
-
-`GET /api/v1/data-contracts/{contract_id}/yaml` enforces **no such check** — it depends only
-on `get_current_user` (`data_contract.py:144-153`). Any authenticated user, including a
-non-stakeholder `DATA_CONSUMER`, can read the full ODCS YAML of any contract, which is a
-superset of what the restricted JSON endpoint returns.
-
-This gap exists today and is independent of MCP. It matters here because `get_contract_yaml`
-would turn a hard-to-hit inconsistency into a tool an agent reaches for routinely.
-
-**This design does not fix it** — that is a separate change to the REST API with its own
-test and review. It is recorded here so the decision is explicit rather than accidental.
-Two options were considered:
-
-1. Apply the stakeholder check to the YAML endpoint, matching the JSON endpoint. Consistent,
-   but arguably contradicts the README's "contracts are public by design" stance.
-2. Remove the stakeholder check from the JSON endpoint, making contract *reads* uniformly
-   open to authenticated users and reserving stakeholder status for notification routing.
-
-**Resolved in PR #25** — option 1 was taken: the YAML endpoint now enforces the same
-stakeholder check, and the rule was extracted into a shared helper so the two
-representations cannot drift apart again. Option 2 broadens access and remains available
-as a separate, deliberate governance change if the "public by design" reading wins.
-
----
-
-## Transport
-
-### Phase 1 — STDIO
-
-The client launches the server as a child process:
+**Phase 1, STDIO.** The client launches the server from a checkout of this repository:
 
 ```json
 {
   "mcpServers": {
     "data-mesh": {
       "command": "uv",
-      "args": ["run", "python", "-m", "backend.mcp.server"],
-      "cwd": "/path/to/data_mesh_plt",
+      "args": ["run", "--extra", "mcp", "python", "-m", "backend.mcp"],
+      "cwd": "/path/to/data-mesh-plt",
       "env": {
-        "PLATFORM_API_URL": "https://<app>.azurecontainerapps.io",
+        "PLATFORM_API_URL": "https://<backend>.azurecontainerapps.io",
+        "PLATFORM_WEB_URL": "https://<frontend>.azurestaticapps.net",
+        "PLATFORM_AUTH": "token",
         "PLATFORM_TOKEN": "<access token>",
         "PLATFORM_REFRESH_TOKEN": "<refresh token>"
       }
@@ -318,201 +361,256 @@ The client launches the server as a child process:
 }
 ```
 
-JSON-RPC messages are newline-delimited on `stdin`/`stdout`. **Nothing may write to
-`stdout` except protocol frames** — a stray `print()` corrupts the stream and the client
-disconnects without a usable error. The server configures `logging` to `stderr` at import
-time, before any other import that might attach a default handler.
+Nothing but protocol frames may reach `stdout`: `backend/mcp/__main__.py` configures
+`logging` to `stderr` before importing anything else.
 
-### Phase 2 — Streamable HTTP (deferred)
+**Phase 2, Streamable HTTP (deferred).** Recorded so the seam stays right:
 
-Mounted at `POST /mcp` on the existing FastAPI app, reusing the running container. The
-stateless protocol means no sticky routing and no shared session store.
+- `MCPServer.streamable_http_app()` mounted at `/mcp` on the FastAPI app.
+- Only after Entra ID sign-in: the platform API is then an OAuth resource server for
+  Entra access tokens (`aud` = `dmplt-api`, `scp` = `access_as_user`). The `/mcp`
+  endpoint validates tokens with the same validator, publishes Protected Resource
+  Metadata (RFC 9728) naming the tenant's Entra issuer, and answers `401` with
+  `WWW-Authenticate: Bearer resource_metadata=...`.
+- Tools stay unchanged: `CatalogClient` gets `httpx.ASGITransport(app)` and forwards
+  the caller's bearer in-process. The `/mcp` endpoint and the REST API are the same
+  resource with the same audience, so this is not token passthrough to another
+  service, and every router check still runs.
+- Open work: Entra has no dynamic client registration, so each MCP client needs a
+  pre-registered client id. Which clients support that decides whether phase 2 is
+  worth building; there is no consumer STDIO cannot serve today.
 
-The open work in phase 2 is authorization, not transport: MCP specifies the server as an
-OAuth 2.1 Resource Server, while the platform currently issues its own HS256 JWTs. Either
-the existing Bearer token is accepted directly (pragmatic, non-conformant) or an OAuth
-layer is introduced (conformant, significantly more work). That decision is deferred until
-there is a concrete consumer that STDIO cannot serve.
+### 8. Error Handling
 
----
+Tool errors are tool results flagged `isError`, so the model can read them and
+adapt. JSON-RPC errors are reserved for malformed requests and unsupported protocol
+versions, which the SDK produces.
 
-## Error Handling
-
-| Condition | Behavior |
+| Condition | Behaviour |
 |---|---|
-| Missing `PLATFORM_API_URL` or `PLATFORM_TOKEN` | Fail fast at startup with a message on `stderr`; do not start the loop |
-| `401` from the API | Refresh once if `PLATFORM_REFRESH_TOKEN` is set, retry once; otherwise return a tool error instructing the user to re-authenticate |
-| `403` from the API | Return a tool error stating the caller lacks permission — do **not** retry, and do not reveal whether the resource exists |
-| `404` from the API | Return a tool error stating the resource was not found |
-| `5xx` / network / timeout | Return a tool error naming the failure; the model may retry |
-| Malformed tool arguments | Rejected by the tool's `inputSchema` before the function runs |
+| Missing `PLATFORM_API_URL`, or the selected provider's variables | Exit at start with a message on `stderr`; the loop never starts |
+| `401` | Renew once, retry once (above); then a "sign in again" error |
+| `403` | Error with the API's `detail` (for a draft: "This contract is a draft. Only its domain and invited reviewers can read it."); no retry. The server adds nothing the API did not say |
+| `404` | "Not found" error naming the id |
+| `410` on `/auth/refresh` | As a failed refresh |
+| `5xx`, network error, timeout | Error naming the failure; the model may retry |
+| Invalid arguments (bad UUID, `tier` outside 1–4, `limit` over 100) | Rejected by the tool's `inputSchema` before the function runs |
 
-Tool errors are returned as tool results flagged as errors — not as JSON-RPC protocol
-errors — so the model can read them and adapt. Protocol-level errors are reserved for
-malformed requests and unsupported protocol versions.
+Failures are never warn-only, unlike the GitHub integration: an empty answer would be
+read as "nothing exists".
 
-Unlike the GitHub integration, failures here are **not** warn-only. There is no partial
-success worth preserving: if the catalog cannot be reached, the honest answer is an error,
-not an empty list that the model will interpret as "no contracts exist".
+### 9. Configuration
 
----
-
-## Configuration
+Read from the process environment the MCP client supplies, by `backend/mcp/config.py`,
+never from `backend/infra/config.py`:
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `PLATFORM_API_URL` | Yes | Base URL of the platform API, without the `/api/v1` suffix |
-| `PLATFORM_TOKEN` | Yes | Access token used as `Authorization: Bearer` |
-| `PLATFORM_REFRESH_TOKEN` | No | Enables transparent refresh on `401` |
-| `PLATFORM_TIMEOUT_SECONDS` | No | `httpx` timeout, default `15.0` |
+| `PLATFORM_API_URL` | Yes | Base URL of the backend, without `/api/v1` |
+| `PLATFORM_WEB_URL` | No | Base URL of the frontend, for `web_url` |
+| `PLATFORM_AUTH` | No | `token` (default) or `command` |
+| `PLATFORM_TOKEN` | With `token` | Access token |
+| `PLATFORM_REFRESH_TOKEN` | No | Enables renewal with `token` |
+| `PLATFORM_TOKEN_COMMAND` | With `command` | Command that prints an access token |
+| `PLATFORM_TIMEOUT_SECONDS` | No | `httpx` timeout, default `15` |
+| `MCP_LOG_LEVEL` | No | `stderr` log level, default `WARNING` |
 
-These are read from the process environment supplied by the MCP client config, **not** from
-`backend/infra/config.py` — the MCP server is a client of the platform, not an instance of
-it, and must not inherit database or JWT-secret configuration.
+**Dependency:** `mcp==2.3.0` (or the newest 2.x when planned) in a new `mcp` group
+under `[project.optional-dependencies]`, so the platform install and the backend
+image are unaffected. SDK 2.x brings `mcp-types`, `httpx2`, `starlette`, `uvicorn`
+and `pyjwt[crypto]`; see [Risks](#risks-to-verify-first).
 
-New dependency: the official MCP Python SDK, pinned to an exact beta version in
-`pyproject.toml` under a new `mcp` optional-dependency group, so the core platform install
-is unaffected. `httpx` is already a direct dependency.
+### 10. Logging
+
+- `stderr` only, configured before any other import.
+- A filter redacts `Authorization` values and anything token-shaped
+  (`eyJ...` JWTs) in every record.
+- Request lines log method, path and status, never bodies; nothing from `/auth/*`
+  beyond the status.
 
 ---
 
-## Testing
+## Validation
 
-**Unit — `CatalogClient`** (mock `httpx.AsyncClient`, matching the existing
-`test_github_client.py` pattern):
+All unit tests, no network, `httpx.MockTransport` as in `test_github_client.py`.
 
-- Each method issues the expected request with the `Authorization` header set.
-- `401` with a refresh token configured triggers exactly one `POST /auth/refresh`, then one
-  retry of the original request.
-- `401` without a refresh token raises without attempting a refresh.
-- A second consecutive `401` after refresh raises rather than looping.
-- `403`, `404`, and `5xx` raise distinguishable errors.
-
-**Unit — tools** (stubbed `CatalogClient`, no HTTP):
-
-- `search_contracts` with no filters returns every contract.
-- `search_contracts` filters correctly and independently by `domain`, `tier`, and `status`.
-- `query` matches `title` and `owner` case-insensitively and does not match unrelated fields.
-- `find_contract_implementations` returns only products whose `data_contracts_id` matches,
-  and an empty list — not an error — when there are none.
-- `get_contract_yaml` returns the body verbatim, without re-parsing the YAML.
-- Every tool propagates client errors rather than swallowing them into empty results.
-
-**Unit — server registration:**
-
-- `tools/list` returns all six tools in a stable order across repeated calls.
-- Every tool has a non-empty description and a valid `inputSchema`.
-- Every advertised resource URI resolves.
-- `ttlMs` and `cacheScope` are present on list results.
-
-**Unit — reference drift:**
-
-- The tier table in `backend/mcp/reference/tiers.md` matches the tier table in `README.md`.
-
-**Unit — logging hygiene:**
-
-- Importing `backend.mcp.server` attaches no handler that writes to `stdout`.
-- The redacting formatter removes `Authorization` header values.
-
-Integration tests against a live API are out of scope, consistent with the existing
-mocked-`httpx` convention in this repo.
+- **`CatalogClient`:** each method's path and `Authorization` header; `401` then
+  renew then retry exactly once; a second `401` raises; no renewal without a refresh
+  token; `403`, `404`, `410` and `5xx` map to distinct errors; the `403` error keeps
+  the API's `detail`.
+- **Token providers:** `token` renewal body and response; `command` runs without a
+  shell, honours the timeout, logs no output, and re-runs on `renew()`.
+- **Tools and projections** (stubbed client): every filter alone and combined;
+  `query` fields and case; UUID `query`; stable order and paging; `limit` cap;
+  `find_contract_usage` splits by role and returns empty lists, not an error;
+  `get_contract_yaml` with and without `version` returns the body verbatim;
+  `get_product` keeps `context` on the product and on every output port; `web_url`
+  present only with `PLATFORM_WEB_URL`; client errors propagate, never become `[]`.
+- **API shape:** the projections run on fixtures built from the API's own Pydantic
+  models (`DataContractResponseModel`, `DataProductResponseModel`,
+  `PortUsageResponseModel`, `DomainWithMembersResponse`,
+  `ContractVersionResponseModel`), so a renamed or removed field fails here and not
+  in front of an agent. This is the test that would have caught `data_contracts_id`.
+- **Server, through the SDK's in-process `Client`:** nine tools in a stable order
+  across calls; non-empty descriptions and valid schemas; read-only annotations on
+  every tool; every resource and template resolves; cache hints on every cacheable
+  method; tool errors come back as `isError` results.
+- **Reference drift:** as in [Resources](#4-resources).
+- **Hygiene:** importing `backend.mcp.server` attaches no `stdout` handler; the
+  redacting filter removes bearer values; `backend/mcp/` imports nothing from
+  `backend.infra`, `backend.interface` or `backend.use_cases`.
+- **Live, once, by hand:** Claude Code with the STDIO config above against the
+  deployed API, as a consumer and as a steward: search, a draft the consumer cannot
+  read (`403` message), usage, versions, ODPS, and each prompt.
 
 ---
 
 ## Component Touch List
 
 ```
-backend/
-└── mcp/                              # new package
-    ├── __init__.py
-    ├── server.py                     # MCP SDK adapter, STDIO entrypoint, stderr logging
-    ├── tools.py                      # 6 pure async tool functions
-    ├── client.py                     # CatalogClient (httpx)
-    ├── descriptions.py               # tool/resource/prompt text, kept out of logic
-    ├── prompts.py                    # review_contract, draft_contract templates
-    └── reference/
-        ├── tiers.md                  # datamesh://reference/tiers
-        └── evolution-policy.md       # datamesh://reference/evolution-policy
+backend/mcp/                        # new package
+├── __init__.py
+├── __main__.py                     # stderr logging first, then server.run()
+├── server.py                       # MCPServer registration, cache hints, errors
+├── tools.py                        # 9 pure async tool functions
+├── projections.py                  # pure API-JSON -> tool-output functions
+├── client.py                       # CatalogClient (httpx)
+├── auth.py                         # TokenProvider: token, command
+├── config.py                       # env for the MCP process only
+├── descriptions.py                 # tool, resource and prompt texts
+├── prompts.py                      # 4 prompt templates
+└── reference/
+    ├── tiers.md
+    ├── evolution-policy.md
+    └── contract-lifecycle.md
 
-tests/unit/mcp/                       # new
-├── test_catalog_client.py
+tests/unit/mcp/                     # new
+├── test_client.py
+├── test_auth.py
 ├── test_tools.py
-├── test_server_registration.py
-└── test_reference_drift.py
+├── test_projections_match_api.py
+├── test_server.py
+├── test_reference_drift.py
+└── test_hygiene.py
 
-pyproject.toml                        # + [project.optional-dependencies] mcp
-docs/
-└── mcp-server.md                     # setup guide: token, client config, troubleshooting
-
-# Unchanged: all routers, use_cases, repositories, entities, migrations, frontend.
+pyproject.toml, uv.lock             # [project.optional-dependencies] mcp
+docs/mcp-server.md                  # setup, tokens, client configs, troubleshooting
 ```
 
-No database migration. No change to any existing module.
+No migration. No change to routers, use cases, repositories, entities or the
+frontend.
 
 ---
 
-## Decisions and Trade-offs
+## Plans
 
-**Why call the REST API instead of the use cases directly?**
-The STDIO server runs on a developer laptop; the Postgres instance is in Azure and not
-reachable from there. Going through the API is the only option that works for phase 1 — and
-it has the better property anyway: the server inherits every authorization rule for free
-instead of reimplementing `is_domain_member` and the stakeholder check against the database.
-The cost is one extra network hop per tool call, which is irrelevant at agent latency.
+Execution order; a later plan may assume the earlier ones shipped.
 
-**Why a three-module split instead of one file?**
-The transport-agnostic tool layer is the entire point of the phased approach. If `tools.py`
-imported the MCP SDK or knew about HTTP, phase 2 would be a rewrite. Keeping the SDK in one
-adapter file also contains the beta-SDK risk to a single blast radius.
+### MCP Plan 1 — STDIO server
 
-**Why read-only?**
-A write tool means an agent can mutate a Tier 1 contract. The tier system exists precisely
-to make that require multi-stakeholder approval. `draft_contract` captures most of the
-authoring value by producing YAML the human carries through the existing `CODEOWNERS` flow,
-with no new bypass of governance.
+Everything above with `PLATFORM_AUTH=token`: package, client, `token` provider, nine
+tools, resources, four prompts, tests, `docs/mcp-server.md`, the `mcp` extra. Needs
+nothing else first.
 
-**Why STDIO before HTTP?**
-STDIO needs no deployment, no container, no TLS, and no new authorization design — identity
-arrives already resolved. HTTP requires solving the OAuth-versus-existing-JWT question,
-which is real work with no consumer demanding it yet. Building the tool layer first means
-that work is additive when it arrives.
+### MCP Plan 2 — `command` provider for Entra ID
 
-**Why client-side filtering?**
-Adding query parameters to `GET /data-contracts` is a change to a public API endpoint with
-its own tests and frontend implications, in service of a tool that does not exist yet.
-Filtering in the tool is correct at current scale and reversible without changing the tool
-signature. The revisit trigger is written down above so the decision is not silently
-forgotten.
+The `command` provider, the `410` handling and the guide's Entra section. Ships after
+Entra ID sign-in release 1. If Decision 2 picks the Azure CLI, the pre-authorization
+of the Azure CLI client on `dmplt-api` is Terraform in `modules/identities`, in this
+plan or in the Entra plan.
 
-**Why tier knowledge as a resource rather than in tool descriptions?**
-Tool descriptions ride in the context on every request that lists tools. Tier rules are
-several hundred tokens and needed only when a tier question actually comes up. A resource
-is loaded on demand and stated exactly once, which also means one place to keep in sync
-with the README.
+### MCP Plan 3 — Access tools (after PR #72 merges)
 
-**Why not warn-only failures, when the GitHub client is warn-only?**
-Different failure semantics. A failed GitHub push leaves the platform correct and retries
-later. A failed catalog read returned as an empty list would make the model confidently
-state that no contracts exist. Silence is a worse answer than an error here.
+Read-only tools over the access requests API: `get_access_terms(product_id,
+port_name)` (`GET /data-products/{id}/output-ports/{port}/access-terms`),
+`get_product_access(product_id)` (`GET /data-products/{id}/access`) and
+`list_my_access_requests(status?)` (`GET /access-requests`). The `use_product`
+prompt then names the terms. Requesting, approving and revoking stay out.
 
-**Why a drift test against the README?**
-The reference resources restate content that lives in the README. Duplication is acceptable
-because the agent-facing copy needs to be a standalone document, but undetected drift means
-an agent giving governance advice from a stale tier table. A cheap test converts a silent
-correctness problem into a CI failure.
+### Phase 2 — Streamable HTTP
+
+Its own design pass, after Entra ID sign-in and once there is a client that STDIO
+cannot serve.
 
 ---
 
-## Open Questions
+## Decisions for the Owner
 
-1. **Transport confirmation.** This design assumes the decoupled-tool-layer, STDIO-first
-   option. That decision was raised but not confirmed. If the intent is instead to expose a
-   single organization-wide HTTP endpoint from day one, the auth section grows substantially
-   and phase 1 and 2 collapse into one larger piece of work.
+1. **Plan 1 before Entra ID sign-in?** It needs a refresh token in the client config
+   for up to 7 days. *Recommendation:* yes; the provider is small, and Plan 2
+   replaces it.
+2. **Entra path: Azure CLI or a dedicated public client?** The Azure CLI needs
+   `dmplt-api` to pre-authorize it; a `dmplt-cli` public client (device code) needs a
+   new app registration and MSAL with a token cache on disk. *Recommendation:* the
+   Azure CLI: no new registration, and everyone provisioning the platform already
+   uses `az`.
+3. **Access tools (Plan 3) in scope?** *Recommendation:* yes, read-only, after PR #72.
+4. **Reference resources in Portuguese** (verbatim README) or translated?
+   *Recommendation:* verbatim; drift tests stay exact and models read Portuguese.
 
-2. ~~**Stakeholder check on the YAML endpoint.**~~ **Resolved** — PR #25 tightened the
-   YAML endpoint to match the JSON one. `get_contract_yaml` inherits the corrected rule and
-   needs no special handling.
+## Calls Made by the Designer
 
-3. **MCP SDK version.** Which beta of the Python SDK to pin, and whether to wait for a
-   stable `2026-07-28` release before merging.
+1. **Read-only.** A write tool lets an agent move a Tier 1 contract; the approval
+   layers exist to make that a person's act. `draft_contract` and `web_url` keep most
+   of the authoring value without a bypass.
+2. **Through the API, not the database.** Unreachable from a laptop, and the API
+   brings every rule for free.
+3. **One SDK module.** SDK upgrades touch `server.py` only.
+4. **Projections, not raw responses, for lists and products.** Fewer tokens; the raw
+   documents stay one call away (`get_product_odps`, `get_contract`).
+5. **`find_contract_usage` replaces `find_contract_implementations`.** It reads the
+   API's usage endpoint instead of filtering every product.
+6. **Pass the API's `403` detail through.** The API already decides what a refusal
+   reveals; repeating it adds nothing, hiding it loses the reason.
+7. **Literal reference files with drift tests**, not runtime reads of `README.md`,
+   so the server works from any install and never reads the repository at runtime.
+8. **Cache hints:** `public` only for content that is the same for every caller.
+
+---
+
+## Verified Facts (2026-12-15)
+
+- **SDK releases (PyPI):** `2.0.0` on 2026-07-28, `2.1.0` on 2026-08-24, `2.2.0` on
+  2026-09-07, `2.3.0` on 2026-10-02; the 1.x line continues (`1.30.0`). `2.3.0`
+  requires Python `>=3.10`; the platform requires `>=3.12`.
+- **Protocol versions in `mcp-types` 2.3.0:** handshake `2024-11-05`, `2025-03-26`,
+  `2025-06-18`, `2025-11-25`; stateless `2026-07-28`, the newest.
+- **Cacheable methods:** `server/discover`, `tools/list`, `prompts/list`,
+  `resources/list`, `resources/templates/list`, `resources/read`; `cacheScope` is
+  `public` or `private`; `MCPServer(cache_hints=...)` fills hints per method.
+- **Logging:** `logging/setLevel` is defined only for the handshake revisions.
+- **SDK surface:** `mcp.server.MCPServer` with `tool()`, `resource()`, `prompt()`
+  (`title`, `description`, `annotations`, `structured_output`), `run("stdio")`,
+  `streamable_http_app()`, `token_verifier` and `auth` settings for HTTP; the
+  `mcp.client.Client` connects to an `MCPServer` in-process for tests.
+- **Platform auth today:** `POST /auth/refresh` takes `{"refresh_token"}` and
+  returns `{"access_token", "token_type"}`; defaults 15 minutes and 7 days.
+- **Endpoints and rules:** as in [Endpoints Used](#2-endpoints-used), read from the
+  routers and `backend/domain/contract_access.py` on `develop` at `bf85ee2`.
+
+## Risks to Verify First
+
+- **Dependency resolution.** `mcp==2.3.0` depends on `httpx2` (a separate
+  distribution from `httpx`), `starlette` and `pyjwt[crypto]`. Check that
+  `uv lock` resolves it next to `fastapi==0.137.2`, `starlette>=1.3.1` and
+  `PyJWT>=2.13.0`; if not, pin the newest 2.x that does.
+- **Clients in use.** Which versions of Claude Code, Claude Desktop and Cursor the
+  team runs, and that each lists the tools, resources and prompts over the handshake
+  or the stateless revision.
+- **Windows.** The owner works on Windows: STDIO through `uv run` there, and the
+  SDK's `pywin32` dependency on `win32`.
+- **Entra (Plan 2).** That the tenant allows pre-authorizing the Azure CLI on
+  `dmplt-api`, and that the token it returns has the `aud` and `scp` the Entra
+  design validates.
+
+## Repository Rules
+
+Same as the other designs: branch from `develop`, PRs to `develop`, releases
+squash-merge into `main`; `ruff check backend`; no Claude attribution in commits or
+PR text.
+
+## Left to the Builder
+
+- Exact tool, resource and prompt wording, within the rules above.
+- The `outputSchema` details.
+- Whether `docs/mcp-server.md` is in Portuguese, like the README, or in English.
