@@ -17,15 +17,17 @@ vi.mock('./CreateRepositoryModal', () => ({
 
 const PYTHON = { language: 'python', engine: 'pyspark', template: 'pipeline', scaffold_ref: 'v2.0.0' } as const
 
-function renderPanel(over: Partial<DataProduct> = {}, user = { id: 'u1', role: 'user' }) {
+function renderPanel(over: Partial<DataProduct> = {}, user = { id: 'u1', role: 'DATA_STEWARD' }) {
   vi.mocked(useAuth).mockReturnValue({ user } as never)
   return render(<RepositoryPanel product={makeProduct({ domain_id: 'd1', ...over })} />)
 }
 
+// Whoever renderPanel signs in by default belongs to the product's domain.
+const members = [{ user_id: 'u1', username: 'ana', role: 'member' as const }]
 let mutateAsync: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
-  vi.mocked(useAllDomains).mockReturnValue({ data: [makeDomain({ id: 'd1', owner_id: 'u1' })] } as never)
+  vi.mocked(useAllDomains).mockReturnValue({ data: [makeDomain({ id: 'd1', members })] } as never)
   mutateAsync = vi.fn().mockResolvedValue({})
   vi.mocked(useMoveToDomainIdentity).mockReturnValue({ mutateAsync, isPending: false } as never)
 })
@@ -86,7 +88,7 @@ describe('RepositoryPanel', () => {
 
     it('waits for the domain identity before a repository can be created', () => {
       vi.mocked(useAllDomains).mockReturnValue({
-        data: [makeDomain({ id: 'd1', owner_id: 'u1', identity_status: 'pending' })],
+        data: [makeDomain({ id: 'd1', members, identity_status: 'pending' })],
       } as never)
       renderPanel({ repo_url: null })
       expect(screen.getByRole('button', { name: 'Create repository' })).toBeDisabled()

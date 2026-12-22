@@ -20,6 +20,7 @@ from backend.use_cases.data_access.reconcile_core import Securable
 NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
 CONTRACT = uuid.uuid4()
 DEV = "dev.risco_exposicao"
+REPO = "https://github.com/org/dp-risco-exposicao"
 
 
 def _table(name, env="dev"):
@@ -60,6 +61,8 @@ class FakeRequests:
     async def record_states(self, rows, ports=()):
         for key in [k for k in self.states if (k[0], k[1]) in set(ports)]:
             del self.states[key]
+        # One statement writes them all, and Postgres refuses a repeated key there.
+        assert len({row[:5] for row in rows}) == len(rows)
         for row in rows:
             self.states[row[:5]] = row
 
@@ -79,12 +82,17 @@ class _Listing:
 
 
 class FakeContracts:
-    def __init__(self, versions):
+    def __init__(self, versions, published=None):
         # (contract_id, version) -> ODCS document
         self.versions = versions
+        # (contract_id, version) -> the contract's domain
+        self.published = published or {}
 
     async def get_version_yamls(self, refs):
         return {r: yaml.safe_dump(self.versions[r]) for r in refs if r in self.versions}
+
+    async def published_versions(self, refs):
+        return {r: self.published[r] for r in refs if r in self.published}
 
 
 class FakeGrants:
@@ -142,7 +150,9 @@ class World:
                 (CONTRACT, "2.0.0"): {"schema": [{"name": tables[0]}]},
             }
         )
+        self.contracts.published = dict.fromkeys(self.contracts.versions, self.risco.id)
         self.product = self._product("1.0.0")
+        self.others = []
         self.requests = FakeRequests()
         self.uc = FakeGrants(
             {_table(t): set() for t in tables} | {_schema(): set()}
@@ -156,6 +166,34 @@ class World:
             domain_id=self.risco.id,
             domain="Risco",
             output_ports=[OutputPort(p, CONTRACT, version) for p in ports],
+            repo_url=REPO,
+        )
+
+    def write_to(self, schema, catalog="dev"):
+        """The port's contract names `schema` in dev itself."""
+        self.contracts.versions[(CONTRACT, "1.0.0")] = {
+            "schema": [{"name": "salarios"}],
+            "servers": [
+                {
+                    "server": "d",
+                    "type": "databricks",
+                    "environment": "dev",
+                    "catalog": catalog,
+                    "schema": schema,
+                }
+            ],
+        }
+
+    def produce(self, name, domain):
+        """Another product, with its repository, in `domain`."""
+        self.others.append(
+            DataProduct(
+                name=name,
+                domain_id=domain.id,
+                domain=domain.name,
+                output_ports=[OutputPort("saida")],
+                repo_url=f"https://github.com/org/dp-{domain.name.lower()}-{name.lower()}",
+            )
         )
 
     def approve(self, *, user=None, domain=None, port="exposicao", **extra):
@@ -174,7 +212,7 @@ class World:
     def reconciler(self, grants="default"):
         return ReconcileAccess(
             requests=self.requests,
-            products=_Listing([self.product]),
+            products=_Listing([self.product, *self.others]),
             contracts=self.contracts,
             domains=_Listing([self.risco, self.cobranca]),
             users=_Listing([self.olga, self.ana, self.bob]),
@@ -398,6 +436,7 @@ async def test_a_scoped_pass_keeps_the_schema_another_port_needs(world):
             OutputPort("exposicao", CONTRACT, "1.0.0"),
             OutputPort("alerta", other, "1.0.0"),
         ],
+        repo_url=REPO,
     )
     world.uc.grants[_table("alerta")] = {("ana@x.io", "SELECT")}
     world.uc.grants[_schema()] = {("ana@x.io", "USE_SCHEMA")}
@@ -512,3 +551,176 @@ async def test_without_being_told_the_old_principal_is_left_alone(world):
     summary = await world.reconciler().run(Scope(world.product.id))
     assert ("ana.old@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
     assert summary.unmanaged
+
+
+# --- tables a port names without the right to open them ------------------------------
+
+SALARIES = Securable("table", "dev.folha_salarios.salarios")
+SALARIES_SCHEMA = Securable("schema", "dev.folha_salarios")
+
+
+def _salaries(world):
+    """The port's contract names a table that Unity Catalog has; olga is a member
+    of the port's domain, ana has an approved request."""
+    world.write_to("folha_salarios")
+    world.uc.grants |= {SALARIES: set(), SALARIES_SCHEMA: set()}
+    world.approve(user=world.ana)
+
+
+def _outcome(world, principal, env=""):
+    row = world.requests.states.get(
+        (world.product.id, "exposicao", env, "", principal)
+    )
+    return row and (row.result, row.detail)
+
+
+def _unapproved(world):
+    world.contracts.published = {}
+
+
+def _another_domains_contract(world):
+    world.contracts.published[(CONTRACT, "1.0.0")] = world.cobranca.id
+
+
+def _contract_without_a_domain(world):
+    world.contracts.published[(CONTRACT, "1.0.0")] = None
+
+
+def _another_domains_product(world):
+    world.product = world._product("1.0.0")
+    world.write_to("cobranca_salarios")
+    world.produce("Salarios", world.cobranca)
+    world.uc.grants |= {
+        Securable("table", "dev.cobranca_salarios.salarios"): set(),
+        Securable("schema", "dev.cobranca_salarios"): set(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "detail"),
+    [
+        (_unapproved, "The port's contract version is not approved, so it gives no access"),
+        (
+            _another_domains_contract,
+            "The port's contract belongs to another domain, so it gives no access",
+        ),
+        (
+            _contract_without_a_domain,
+            "The port's contract belongs to another domain, so it gives no access",
+        ),
+        (
+            _another_domains_product,
+            "The port's contract names the schema of another domain's product,"
+            " so it gives no access",
+        ),
+    ],
+)
+async def test_a_contract_that_may_not_open_its_table_gives_no_one_access(
+    world, given, detail
+):
+    _salaries(world)
+    given(world)
+    summary = await world.reconciler().run()
+    assert (summary.added, world.uc.patches) == (0, [])
+    for principal in ("olga@x.io", "ana@x.io"):
+        assert _outcome(world, principal) == ("error", detail)
+
+
+async def test_one_reason_per_person_when_environments_differ(world):
+    _salaries(world)
+    _unapproved(world)
+    world.produce("Salarios", world.cobranca)
+    servers = world.contracts.versions[(CONTRACT, "1.0.0")]["servers"]
+    servers.append(servers[0] | {"environment": "pre", "schema": "cobranca_salarios"})
+    await world.reconciler().run()
+    assert _outcome(world, "ana@x.io")[0] == "error"
+
+
+async def test_a_table_that_gives_no_access_is_not_read_nor_reported(world):
+    _salaries(world)
+    _unapproved(world)
+    world.uc.grants[SALARIES] = {("folha-group", "SELECT")}
+    summary = await world.reconciler().run()
+    assert summary.unmanaged == {}
+    assert not [s for s in world.requests.states.values() if "folha" in s.securable]
+
+
+@pytest.mark.parametrize(
+    ("catalog", "schema"),
+    [("dev", "Cobranca_Salarios"), ("DEV", "cobranca_salarios"), ("dev", "`cobranca_salarios`")],
+)
+async def test_another_spelling_of_a_schema_is_the_same_schema(world, catalog, schema):
+    world.produce("Salarios", world.cobranca)
+    world.write_to(schema, catalog)
+    table = f"{catalog}.{schema}.salarios"
+    world.uc.grants |= {
+        Securable("table", table): set(),
+        Securable("schema", f"{catalog}.{schema}"): set(),
+    }
+    await world.reconciler().run()
+    assert world.uc.patches == []
+
+
+async def test_an_approved_contract_of_the_domain_opens_the_table_it_names(world):
+    _salaries(world)
+    await world.reconciler().run()
+    assert world.uc.grants[SALARIES] == {("olga@x.io", "SELECT"), ("ana@x.io", "SELECT")}
+
+
+async def test_an_approved_contract_opens_a_sibling_products_schema(world):
+    _salaries(world)
+    world.write_to("risco_limites")
+    world.produce("Limites", world.risco)
+    table = Securable("table", "dev.risco_limites.salarios")
+    world.uc.grants |= {table: set(), Securable("schema", "dev.risco_limites"): set()}
+    await world.reconciler().run()
+    assert ("olga@x.io", "SELECT") in world.uc.grants[table]
+
+
+@pytest.mark.parametrize("names_it", [True, False])
+async def test_a_product_opens_its_own_schema_before_the_approval(world, names_it):
+    """What the product's own repository writes is the domain's, whatever the
+    state of the contract."""
+    if names_it:
+        world.write_to("risco_exposicao")
+        world.uc.grants[_table("salarios")] = set()
+    _unapproved(world)
+    await world.reconciler().run()
+    table = _table("salarios" if names_it else "exposicao")
+    assert ("olga@x.io", "SELECT") in world.uc.grants[table]
+
+
+async def test_without_a_repository_no_schema_is_the_products_own(world):
+    """The names of the domain and the product alone could be another's too."""
+    world.product.repo_url = None
+    world.approve(user=world.ana)
+    summary = await world.reconciler().run()
+    assert (summary.added, world.uc.patches) == (0, [])
+    for env in ("dev", "pre", "pro"):
+        assert _outcome(world, "ana@x.io", env) == (
+            "waiting_for_table",
+            "The product has no repository yet",
+        )
+
+
+async def test_access_given_before_goes_when_the_contract_no_longer_opens_it(world):
+    _salaries(world)
+    await world.reconciler().run()
+    _another_domains_contract(world)
+    await world.reconciler().run(force=True)
+    assert world.uc.grants[SALARIES] == set()
+    assert world.uc.grants[SALARIES_SCHEMA] == set()
+
+
+async def test_a_removal_that_failed_is_tried_again(world):
+    """The table is no longer the port's: without its row no pass would read it."""
+    _salaries(world)
+    await world.reconciler().run()
+    _another_domains_contract(world)
+    world.uc.failing = {SALARIES}
+    await world.reconciler().run(force=True)
+    assert ("olga@x.io", "SELECT") in world.uc.grants[SALARIES]
+    world.uc.failing = set()
+    await world.reconciler().run(force=True)
+    assert world.uc.grants[SALARIES] == set()
+    assert not [s for s in world.requests.states.values() if s.securable == SALARIES.full_name]

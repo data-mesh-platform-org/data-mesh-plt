@@ -107,7 +107,8 @@ export default function PortAccess({ product, port, kind }: Props) {
   const access = port.access ?? 'none'
 
   if (access === 'not_requestable') {
-    return <p className="text-tx3">No contract: cannot be requested</p>
+    const reason = port.contract_id ? 'Contract not approved yet' : 'No contract'
+    return <p className="text-tx3">{reason}: cannot be requested</p>
   }
 
   const output = kind === 'output'

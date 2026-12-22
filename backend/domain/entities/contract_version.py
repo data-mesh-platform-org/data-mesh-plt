@@ -4,7 +4,8 @@ from typing import NamedTuple
 
 
 class ContractVersion:
-    """One immutable history row. The YAML is read separately, on demand."""
+    """One history row, immutable once published. The YAML is read separately, on
+    demand."""
 
     def __init__(
         self,
@@ -26,3 +27,4 @@ class ContractBaseline(NamedTuple):
     version: str
     yaml_content: str
     created_at: datetime
+    published: bool

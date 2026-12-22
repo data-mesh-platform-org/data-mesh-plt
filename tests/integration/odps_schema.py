@@ -22,6 +22,7 @@ PLAN_2_SQL = MIGRATIONS / "20261124000002_odps_product_metadata.sql"
 IMPLEMENTATION_SQL = MIGRATIONS / "20261205000001_data_products_implementation.sql"
 DOMAIN_IDENTITY_SQL = MIGRATIONS / "20261207000001_domain_identity.sql"
 ACCESS_REQUESTS_SQL = MIGRATIONS / "20261208000001_access_requests.sql"
+PUBLISHED_VERSIONS_SQL = MIGRATIONS / "20261222000001_published_contract_versions.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
 BASE_DDL = """
@@ -130,14 +131,20 @@ async def run_domain_identity(conn) -> None:
     await conn.execute(DOMAIN_IDENTITY_SQL.read_text(encoding="utf-8"))
 
 
+async def run_published_versions(conn) -> None:
+    await conn.execute(PUBLISHED_VERSIONS_SQL.read_text(encoding="utf-8"))
+
+
 async def migrated(conn) -> None:
     """The schema the code reads today: the ODPS migrations, the product's
-    implementation column, then the domain's Databricks identity."""
+    implementation column, the domain's Databricks identity, then the published
+    contract versions."""
     await before_plan_1(conn)
     await run_plan_1(conn)
     await run_plan_2(conn)
     await run_implementation(conn)
     await run_domain_identity(conn)
+    await run_published_versions(conn)
 
 
 # The people tables, as the earlier migrations leave them. `migrated` leaves them

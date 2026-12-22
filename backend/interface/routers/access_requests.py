@@ -224,12 +224,14 @@ async def request_access(
 ):
     product, port = await _output_port(product_id, port_name, products)
     snapshot = await _snapshot(contracts, port)
+    ref = (port.contract_id, port.version or "")
     context = PortContext(
         producing_domain_id=product.domain_id,
         product_status=product.status,
         roles=role_options(snapshot),
         terms=terms(snapshot),
         contract_version=port.version or "",
+        contract_published=ref in await contracts.published_versions([ref]),
     )
     actor = await _actor(user, db)
     grantee_domain = (

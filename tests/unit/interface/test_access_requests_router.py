@@ -90,6 +90,7 @@ class Ctx:
         self.member_of: list[uuid.UUID] = []
         self.product: DataProduct | None = _product()
         self.snapshot: dict = {}
+        self.published = True
         self.requests = AsyncMock()
         self.requests.list_for_product.return_value = []
         self.requests.get.return_value = _view()
@@ -127,6 +128,9 @@ def ctx():
     products.execute.side_effect = lambda _id: ctx.product
     contracts = AsyncMock()
     contracts.get_version_yaml.side_effect = lambda *_: yaml.safe_dump(ctx.snapshot)
+    contracts.published_versions.side_effect = lambda refs: (
+        dict.fromkeys(refs, PRODUCER) if ctx.published else {}
+    )
     app.dependency_overrides[get_current_user] = lambda: ctx.user
     app.dependency_overrides[get_db_connection] = lambda: db
     app.dependency_overrides[get_get_data_product_use_case] = lambda: products
@@ -249,6 +253,16 @@ def test_a_member_of_the_producing_domain_already_reads(client, ctx):
         409,
         "Your domain already reads this port",
     )
+
+
+def test_a_port_whose_contract_is_not_approved(client, ctx):
+    ctx.published = False
+    response = _request_access(client)
+    assert (response.status_code, response.json()["detail"]) == (
+        409,
+        "This port's contract is not approved yet",
+    )
+    ctx.requests.create.assert_not_awaited()
 
 
 def test_an_unknown_port(client, ctx):

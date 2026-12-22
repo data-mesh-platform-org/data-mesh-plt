@@ -132,7 +132,7 @@ async def test_baselines_are_one_statement():
     db = _db()
     at = datetime.now(tz=timezone.utc)
     await PostgresDataContractRepository(db).add_baseline_versions(
-        [ContractBaseline(uuid.uuid4(), "1.0.0", "y", at) for _ in range(5)]
+        [ContractBaseline(uuid.uuid4(), "1.0.0", "y", at, True) for _ in range(5)]
     )
     assert sum(_calls(db)) == 1
 

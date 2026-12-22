@@ -114,6 +114,12 @@ describe('PortAccess on an output port', () => {
     setup(makeOutput({ name: 'exposicao', contract_id: null, access: 'not_requestable' }))
     expect(screen.getByText('No contract: cannot be requested')).toBeInTheDocument()
   })
+
+  it('says a port whose contract no one approved cannot be requested', () => {
+    setup(makeOutput({ name: 'exposicao', access: 'not_requestable' }))
+    expect(screen.getByText('Contract not approved yet: cannot be requested')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
 })
 
 describe('PortAccess on an input port', () => {

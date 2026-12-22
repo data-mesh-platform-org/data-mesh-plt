@@ -38,6 +38,7 @@ _TRANSITIONS: dict[tuple[str, str], str] = {
 OWN_DOMAIN = "Your domain already reads this port"
 LIVE_EXISTS = "A request for this port is already pending or approved"
 RETIRED = "This product is retired"
+NOT_APPROVED = "This port's contract is not approved yet"
 NO_READ_ROLE = "This contract offers no read access"
 ACCEPT_TERMS = "Accept the contract's terms of use"
 DEPRECATED = "This product is deprecated"
@@ -80,6 +81,7 @@ class PortContext:
     roles: list[RoleOption]
     terms: Terms | None
     contract_version: str
+    contract_published: bool
 
 
 class AccessRefused(Exception):
@@ -176,6 +178,8 @@ def check_request(
     )
     if own:
         raise AccessRefused(409, OWN_DOMAIN)
+    if not port.contract_published:
+        raise AccessRefused(409, NOT_APPROVED)
     if has_live:
         raise AccessRefused(409, LIVE_EXISTS)
     _check_role(port, role)

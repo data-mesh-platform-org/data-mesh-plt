@@ -47,3 +47,32 @@ def may_manage_members(user: User, domain: Domain) -> bool:
     return user.role == UserRole.DATA_OWNER and any(
         m.user_id == user.id for m in domain.members
     )
+
+
+# A product belongs to its domain: the domain's owners and stewards create and edit
+# it, and only its owners delete it, as for the domain's contracts. Consumers read.
+PRODUCT_EDITORS = frozenset({UserRole.DATA_OWNER, UserRole.DATA_STEWARD})
+PRODUCT_DELETERS = frozenset({UserRole.DATA_OWNER})
+_PRODUCT_REFUSALS = {
+    PRODUCT_EDITORS: (
+        "Only Data Owners and Data Stewards of its domain can change a product"
+    ),
+    PRODUCT_DELETERS: (
+        "Only a Data Owner of the product's domain or an admin can delete it"
+    ),
+}
+
+
+async def ensure_may_change_product(
+    user: User, db, domain_ids: set[uuid.UUID], roles=PRODUCT_EDITORS
+) -> None:
+    """403 unless the caller is an admin, or holds one of `roles` and is a member
+    of every domain in `domain_ids` (a moved product's old and new domains)."""
+    if user.role == UserRole.PLATFORM_ADMIN:
+        return
+    if user.role not in roles:
+        raise HTTPException(status_code=403, detail=_PRODUCT_REFUSALS[roles])
+    if not domain_ids <= await member_domain_ids(user.id, db):
+        raise HTTPException(
+            status_code=403, detail="Not a member of this product's domain"
+        )

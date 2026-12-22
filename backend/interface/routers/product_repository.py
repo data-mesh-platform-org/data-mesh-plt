@@ -37,6 +37,7 @@ from backend.infra.github_client import (
     RepoNameUnavailable,
     RepositoryArchived,
 )
+from backend.infra.postgres import get_db_connection
 from backend.infra.scaffold_renderer import ScaffoldError, ScaffoldRenderer
 from backend.interface.dependencies import (
     get_data_contract_repository,
@@ -48,15 +49,21 @@ from backend.interface.dependencies import (
     get_scaffold_renderer,
     get_scaffold_settings,
 )
-from backend.interface.permissions import require_roles
+from backend.interface.permissions import ensure_may_change_product, require_roles
 from backend.interface.schemas.data_product import (
     DataProductResponseModel,
     RepositoryPreviewModel,
     RepositoryRequestModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.reconcile_core import schema_of
+from backend.use_cases.data_access.table_trust import TableTrust
 from backend.use_cases.data_product.get import GetDataProductUseCase
-from backend.use_cases.data_product.locations import output_tables
+from backend.use_cases.data_product.locations import (
+    existing_repo,
+    output_tables,
+    snapshot,
+)
 from backend.use_cases.data_product.scaffold import (
     ScaffoldPlan,
     ScaffoldSettings,
@@ -146,10 +153,6 @@ def _identity_ready(domain: Domain | None) -> bool:
     )
 
 
-def _existing_name(product: DataProduct) -> str | None:
-    return repo_full_name(product.repo_url).split("/")[1] if product.repo_url else None
-
-
 @router.get(
     "/data-products/{product_id}/repository/preview",
     response_model=RepositoryPreviewModel,
@@ -175,7 +178,7 @@ async def preview_repository(
         snapshots,
         tiers,
         settings,
-        repo=_existing_name(product),
+        repo=existing_repo(product),
     )
     return RepositoryPreviewModel(
         repo_name=plan.repo_name,
@@ -251,12 +254,15 @@ async def create_repository(
     github: GitHubClient | None = Depends(get_github_client),
     renderer: ScaffoldRenderer | None = Depends(get_scaffold_renderer),
     settings: ScaffoldSettings = Depends(get_scaffold_settings),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    db=Depends(get_db_connection),
 ):
     """Render the chosen scaffold and push it as one commit. Rendering comes
     first, so a scaffold failure creates nothing on GitHub. The repository
-    deploys as its domain's principal, so the domain's must be ready."""
+    deploys as its domain's principal, so the domain's must be ready, and only
+    those who change the product create it."""
     product = await _found(product_id, use_case)
+    await ensure_may_change_product(user, db, {product.domain_id})
     if github is None or renderer is None:
         raise HTTPException(status_code=503, detail="The GitHub integration is off")
     implementation = _implementation(product, body, renderer.ref)
@@ -270,7 +276,7 @@ async def create_repository(
             product, implementation, snapshots, tiers, settings, repo=name
         )
 
-    plan = plan_for(_existing_name(product))
+    plan = plan_for(existing_repo(product))
     files = await _render(renderer, plan)
 
     if product.repo_url:
@@ -378,16 +384,26 @@ class _Steps:
         return result
 
 
-def _dev_schemas(product: DataProduct, snapshots) -> list[tuple[str, str]]:
-    """(catalog, schema) of each distinct dev location of the product's outputs."""
-    tables = output_tables(product, snapshots, _existing_name(product))
-    found = [
-        tuple(t.locations["dev"].split(".")[:2])
-        for port in tables.values()
-        for t in port
-        if t.locations["dev"]
-    ]
-    return list(dict.fromkeys(found))
+def _dev_schemas(
+    product: DataProduct, snapshots, trust: TableTrust
+) -> list[tuple[str, str]]:
+    """(catalog, schema) of each distinct dev location of the product's outputs.
+    409 for one its port may not open: it can be another domain's."""
+    tables = output_tables(product, snapshots, existing_repo(product))
+    found = {}
+    for port in product.output_ports:
+        for table in tables[port.name]:
+            location = table.locations["dev"]
+            if not location:
+                continue
+            contract = snapshot(port, snapshots)
+            reason = trust.withheld(product, port, contract, "dev", location)
+            if reason:
+                raise HTTPException(
+                    status_code=409, detail=f"{reason}: {schema_of(location)}"
+                )
+            found[tuple(location.split(".")[:2])] = None
+    return list(found)
 
 
 async def _transfer_schema(
@@ -449,6 +465,10 @@ async def move_to_domain_identity(
     client_id = dev_client_id(domain.databricks_identity)
     full_name = repo_full_name(product.repo_url)
     snapshots, tiers = await load_contract_state(product, contracts)
+    trust = TableTrust(
+        await products.list(), await contracts.published_versions(list(snapshots))
+    )
+    schemas = _dev_schemas(product, snapshots, trust)
     steps = _Steps()
     try:
         await steps.run(
@@ -465,7 +485,7 @@ async def move_to_domain_identity(
             github.opt_in_oidc_template,
             full_name,
         )
-        for catalog, schema in _dev_schemas(product, snapshots):
+        for catalog, schema in schemas:
             tables = await steps.run(
                 f"transfer ownership of {catalog}.{schema}",
                 f"transferred {catalog}.{schema}",

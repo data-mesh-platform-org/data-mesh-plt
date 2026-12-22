@@ -67,10 +67,25 @@ async def test_policy_rejection_writes_no_snapshot(contract_repo, before, after,
     contract_repo.add_version.assert_not_called()
 
 
+@pytest.mark.parametrize("before, after, published", [
+    pytest.param(_contract(status="draft"), _contract(status="draft", models=NO_FIELDS),
+                 False, id="draft-changes-freely"),
+    pytest.param(_contract(status="draft"), _contract(status="in_review"), False,
+                 id="sent-to-review"),
+    pytest.param(_contract(status="in_review"), _contract(status="active"), True,
+                 id="approved"),
+])
+async def test_the_snapshot_follows_the_contract_until_it_is_published(
+    contract_repo, before, after, published
+):
+    await _put(contract_repo, before, after, status=after.status)
+    contract_repo.add_version.assert_called_once_with(
+        CID, "1.0.0", assemble_yaml(after), USER_ID, published=published)
+    contract_repo.add_baseline_versions.assert_not_called()
+
+
 @pytest.mark.parametrize("before, after", [
     pytest.param(_contract(), _contract(status="deprecated"), id="status-only"),
-    pytest.param(_contract(status="draft"), _contract(status="draft", models=NO_FIELDS),
-                 id="draft-changes-freely"),
     pytest.param(_contract(), _contract(status="retired"), id="any-status-can-retire"),
     pytest.param(_contract(version="1.0"), _contract(version="1.0", status="deprecated"),
                  id="unchanged-legacy-version"),
@@ -78,7 +93,7 @@ async def test_policy_rejection_writes_no_snapshot(contract_repo, before, after,
         {**FIELD, "classification": "", "unique": False, "physical_type": ""}],
         "quality": []}), id="resubmitted-form-defaults"),
 ])
-async def test_allowed_change_in_the_same_version_writes_no_snapshot(
+async def test_allowed_change_in_a_published_version_writes_no_snapshot(
     contract_repo, before, after
 ):
     assert await _put(contract_repo, before, after) == (before, after)
@@ -92,10 +107,21 @@ async def test_bump_snapshots_the_old_version_then_the_new_one(contract_repo):
     await _put(contract_repo, before, after)
     contract_repo.transaction.assert_called_once()
     contract_repo.add_baseline_versions.assert_called_once_with(
-        [ContractBaseline(CID, "1.0.0", assemble_yaml(before), EARLIER)])
-    contract_repo.add_version.assert_called_once_with(CID, "1.1.0", assemble_yaml(after), USER_ID)
+        [ContractBaseline(CID, "1.0.0", assemble_yaml(before), EARLIER, published=True)])
+    contract_repo.add_version.assert_called_once_with(
+        CID, "1.1.0", assemble_yaml(after), USER_ID, published=True)
     names = [call[0] for call in contract_repo.method_calls]
     assert names.index("add_baseline_versions") < names.index("add_version")
+
+
+async def test_a_draft_version_left_behind_stays_unpublished(contract_repo):
+    before = _contract(status="draft", updated_at=EARLIER)
+    after = _contract(status="draft", version="1.1.0")
+    await _put(contract_repo, before, after)
+    contract_repo.add_baseline_versions.assert_called_once_with(
+        [ContractBaseline(CID, "1.0.0", assemble_yaml(before), EARLIER, published=False)])
+    contract_repo.add_version.assert_called_once_with(
+        CID, "1.1.0", assemble_yaml(after), USER_ID, published=False)
 
 
 async def test_absent_and_none_fields_keep_the_locked_values(contract_repo):
@@ -133,7 +159,8 @@ async def test_create_writes_the_first_snapshot_without_a_baseline(contract_repo
         title="T", version="1.0.0", owner="o", domain_id=DOMAIN_ID, tier=3,
         status="draft", models=created.models, servicelevels={"properties": []},
         **METADATA, created_by=USER_ID)
-    contract_repo.add_version.assert_called_once_with(CID, "1.0.0", assemble_yaml(created), USER_ID)
+    contract_repo.add_version.assert_called_once_with(
+        CID, "1.0.0", assemble_yaml(created), USER_ID, published=False)
     contract_repo.add_baseline_versions.assert_not_called()
 
 
