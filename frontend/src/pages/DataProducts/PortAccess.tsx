@@ -46,6 +46,12 @@ function targetOf(product: DataProduct, port: OutputPort | InputPort, kind: Prop
   }
 }
 
+/** Nobody new reads a retired product, so a request to it would only be refused. */
+function offersRequest(access: PortAccessState, target: Target | null, product: DataProduct, kind: Props['kind']) {
+  if (kind === 'output' && product.status === 'retired') return false
+  return access === 'none' && target !== null
+}
+
 /**
  * Renew inside the renewal window, and Relinquish, for the caller's approved
  * access. Relinquishing asks first: the access ends at once, and reading again
@@ -125,7 +131,7 @@ export default function PortAccess({ product, port, kind }: Props) {
           onRenew={() => setOpened({ renews: current, presetDomainId: current.grantee_domain_id ?? undefined })}
         />
       )}
-      {access === 'none' && target && (
+      {offersRequest(access, target, product, kind) && (
         <Button size="sm" variant="secondary" onClick={() => setOpened(output ? {} : { presetDomainId: product.domain_id })}>
           {output ? 'Request access' : `Request access for ${product.domain}`}
         </Button>

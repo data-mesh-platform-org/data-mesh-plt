@@ -23,11 +23,14 @@ function inDays(days: number) {
   return new Date(Date.now() + days * DAY - 1000).toISOString()
 }
 
-function setup(port: OutputPort | InputPort, { mine = [] as AccessRequest[], kind = 'output' as 'output' | 'input' } = {}) {
+function setup(
+  port: OutputPort | InputPort,
+  { mine = [] as AccessRequest[], kind = 'output' as 'output' | 'input', of = product } = {},
+) {
   mutateAsync = vi.fn().mockResolvedValue({})
   vi.mocked(useAccessRequests).mockReturnValue({ data: mine } as never)
   vi.mocked(useDecideAccessRequest).mockReturnValue({ mutateAsync, isPending: false } as never)
-  render(<PortAccess product={product} port={port} kind={kind} />)
+  render(<PortAccess product={of} port={port} kind={kind} />)
 }
 
 beforeEach(() => vi.clearAllMocks())
@@ -102,6 +105,12 @@ describe('PortAccess on an output port', () => {
     expect(screen.getByText('No access')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Request access' }))
     expect(screen.getByTestId('modal')).toHaveTextContent('p1/exposicao domain= renews=')
+  })
+
+  it('offers no request to a retired product, which would be refused', () => {
+    setup(makeOutput({ name: 'exposicao', access: 'none' }), { of: makeProduct({ status: 'retired' }) })
+    expect(screen.getByText('No access')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   it("says the caller's domain reads it, with no button", () => {
