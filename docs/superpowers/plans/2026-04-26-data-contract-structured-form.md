@@ -1,5 +1,7 @@
 # Data Contract Structured ODCS Form — Implementation Plan
 
+**Status:** Implemented — PR #14 (released in v0.2.2). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the generic `obj: JSONB` contract model with structured ODCS core fields, a tier classification wizard, and a YAML preview on the detail page.

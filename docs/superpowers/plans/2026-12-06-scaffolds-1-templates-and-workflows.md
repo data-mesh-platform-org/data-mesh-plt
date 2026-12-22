@@ -1,5 +1,7 @@
 # Scaffolds Plan 1: Templates v2 and Reusable Workflows v2 Implementation Plan
 
+**Status:** Runs in `dmplt-tech-scaffolds` and `dmplt-gh-workflows`, outside this repository; the platform renders `dmplt-tech-scaffolds` at `SCAFFOLDS_REF` (default `v2.0.0`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the Python and Scala scaffolds render from the platform's context into products that respect ODPS and ODCS, and make the reusable workflows validate `odps.yaml` and reach Databricks through GitHub OIDC.

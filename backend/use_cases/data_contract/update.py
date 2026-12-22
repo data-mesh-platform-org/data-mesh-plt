@@ -10,6 +10,7 @@ from backend.domain.contract_evolution import (
 )
 from backend.domain.entities.data_contract import CONTRACT_VALUE_FIELDS, DataContract
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
+from backend.use_cases.data_contract.titles import check_contract_title
 from backend.use_cases.data_contract.versioning import (
     apply_evolution,
     validate_new_version,
@@ -64,6 +65,9 @@ class UpdateDataContractUseCase:
             fields.update((k, v) for k, v in changes.items() if v is not None)
             if not fields["title"]:
                 raise ValueError("Data contract title cannot be empty")
+            await check_contract_title(
+                self.repository, fields["title"], fields["domain_id"], current
+            )
             validate_new_version(fields["version"], current)
             updated = await self.repository.update(contract_id=contract_id, **fields)
             if updated is None:

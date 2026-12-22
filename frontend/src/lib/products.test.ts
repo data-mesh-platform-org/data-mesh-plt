@@ -30,10 +30,20 @@ describe('PRODUCT_STATUSES', () => {
 })
 
 describe('slugify', () => {
-  it('turns a title into a port name', () => {
-    expect(slugify('Exposição de Crédito')).toBe('exposicao-de-credito')
-    expect(slugify('  Orders / EU  ')).toBe('orders-eu')
-    expect(slugify('???')).toBe('')
+  // The same table as the backend's slugify test: both must name things alike.
+  it.each([
+    ['Exposição de Crédito', 'exposicao-de-credito'],
+    ['Meu coração', 'meu-coracao'],
+    ['Gestão às avessas', 'gestao-as-avessas'],
+    ['ÁÉÍÓÚ ÂÊÔ ÃÕ À Ü Ç', 'aeiou-aeo-ao-a-u-c'],
+    ['coração', 'coracao'],
+    ['Nº 1ª', 'no-1a'],
+    ['Copo d’água', 'copo-d-agua'],
+    ['Preço–Custo', 'preco-custo'],
+    ['  Orders / EU  ', 'orders-eu'],
+    ['???', ''],
+  ])('turns %j into %j', (text, slug) => {
+    expect(slugify(text)).toBe(slug)
   })
 })
 

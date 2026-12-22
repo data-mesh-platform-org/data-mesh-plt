@@ -1,5 +1,7 @@
 # Scaffolds Plan 2: Databricks Deploy Identity Through GitHub OIDC Implementation Plan
 
+**Status:** Implemented in this repository — PR #69, on `develop`, not released yet (`modules/deploy_identity`, `github_org` stack). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Let any product repository in `data-mesh-platform-org` deploy its bundle to the Databricks `dev` catalog through GitHub OIDC, with no secret, and prove it with a smoke repository.

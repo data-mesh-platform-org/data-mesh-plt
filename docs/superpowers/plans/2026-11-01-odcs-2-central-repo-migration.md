@@ -1,5 +1,7 @@
 # ODCS Central Repository Migration Implementation Plan
 
+**Status:** Partly implemented — Tasks 1–4 in PR #31 (released in v0.3.0). Tasks 5 and 6 run in the contracts repository, outside this one. **Task 7 (remove the legacy reader) is still to do:** `legacy_dcs.py`, `scripts/migrate_contracts_to_odcs.py` and `tests/unit/scripts/` are still in the tree. The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Convert every contract file in `GuhBrando/dmplt_data_contract` to ODCS `v3.2.0`, lint changed contracts in that repository, and remove the legacy DCS reader from the platform.

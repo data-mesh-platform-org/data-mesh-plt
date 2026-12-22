@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getDomainAccess, selectableContracts, selectableDomains } from './domains'
+import { getDomainAccess, managesMembers, selectableContracts, selectableDomains } from './domains'
 import { makeContract, makeDomain } from '../test/fixtures'
 import type { DomainWithMembers } from '../types'
 
@@ -131,5 +131,22 @@ describe('selectableDomains', () => {
 
   it('is empty without a user', () => {
     expect(selectableDomains([sales], null)).toEqual([])
+  })
+})
+
+describe('managesMembers', () => {
+  it.each([
+    ['PLATFORM_ADMIN', 'user-zoe', true],
+    ['DATA_CONSUMER', 'user-alice', true], // the registered owner
+    ['DATA_OWNER', 'user-carol', true],
+    ['DATA_OWNER', 'user-zoe', false],
+    ['DATA_STEWARD', 'user-bob', false],
+    ['DATA_CONSUMER', 'user-carol', false],
+  ])('%s as %s: %s', (role, id, expected) => {
+    expect(managesMembers(domain, { id, role })).toBe(expected)
+  })
+
+  it('is false when signed out', () => {
+    expect(managesMembers(domain, null)).toBe(false)
   })
 })

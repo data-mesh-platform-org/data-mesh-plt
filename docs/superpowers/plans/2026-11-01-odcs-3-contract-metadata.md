@@ -1,5 +1,7 @@
 # ODCS Contract Metadata Implementation Plan
 
+**Status:** Implemented — PR #33 (released in v0.3.0). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Contracts carry a description, team members, support channels, servers, and per-field classification, uniqueness and physical type, from Postgres through the API and ODCS YAML to the form and the detail page.

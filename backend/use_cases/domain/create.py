@@ -4,6 +4,7 @@ from fastapi import HTTPException
 
 from backend.domain.entities.domain import Domain
 from backend.domain.interfaces.domain_repository import IDomainRepository
+from backend.use_cases.domain.names import check_domain_name
 
 
 class CreateDomainUseCase:
@@ -15,4 +16,5 @@ class CreateDomainUseCase:
     ) -> Domain:
         if not name or not name.strip():
             raise HTTPException(status_code=400, detail="Domain name cannot be empty")
+        await check_domain_name(self.repository, name)
         return await self.repository.create(name.strip(), description, owner_id)

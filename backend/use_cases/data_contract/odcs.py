@@ -1,7 +1,5 @@
 """Mapping between the internal data contract and ODCS v3.2.0. Pure, no I/O."""
 
-import re
-import unicodedata
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -22,6 +20,7 @@ from backend.domain.contract_values import (
     FIELD_TYPES,
 )
 from backend.domain.entities.data_contract import DataContract
+from backend.domain.naming import slugify
 from backend.domain.quality_rules import find_quality_rule_problems
 from backend.domain.service_levels import service_level_problems
 from backend.use_cases.data_contract.odcs_quality import (
@@ -58,8 +57,7 @@ _ODCS_LOGICAL_TYPE = {"float": "number"}
 
 
 def _schema_name(title: str) -> str:
-    folded = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-z0-9]+", "_", folded.lower()).strip("_") or "contract"
+    return slugify(title).replace("-", "_") or "contract"
 
 
 def _to_property(stored: dict[str, Any]) -> dict[str, Any]:

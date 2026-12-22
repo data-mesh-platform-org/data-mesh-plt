@@ -1,5 +1,7 @@
 # Login via Swagger Implementation Plan
 
+**Status:** Implemented — PR #11 (released in v0.2.0). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add JWT Bearer token authentication to the FastAPI backend, protecting all existing endpoints and exposing login/refresh/logout via the Swagger UI Authorize button.

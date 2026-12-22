@@ -3,6 +3,7 @@ import { useUsers } from '../../hooks/useUsers'
 import { useAddDomainMember } from '../../hooks/useDomainMembers'
 import type { DomainWithMembers } from '../../types'
 import Modal from '../../components/ui/Modal'
+import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 
@@ -20,36 +21,30 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
   const { data: users = [], isLoading: usersLoading, isError: usersError } = useUsers()
   const addMember = useAddDomainMember(domain.id)
 
-  const existingIds = useMemo(
-    () => new Set([domain.owner_id, ...domain.members.map((m) => m.user_id)]),
-    [domain],
-  )
-
-  const filtered = useMemo(
-    () =>
-      users.filter(
-        (u) =>
-          !existingIds.has(u.id) &&
-          u.username.toLowerCase().includes(search.toLowerCase()),
-      ),
-    [users, existingIds, search],
-  )
+  // The registered owner is offered too: owning a domain does not make them a
+  // member, and only members read its tables.
+  const filtered = useMemo(() => {
+    const members = new Set(domain.members.map((m) => m.user_id))
+    const needle = search.trim().toLowerCase()
+    return users.filter(
+      (u) => !members.has(u.id) && [u.username, u.email].some((text) => text.toLowerCase().includes(needle)),
+    )
+  }, [users, domain.members, search])
+  const picked = filtered.find((u) => u.id === selectedUserId)
 
   function handleClose() {
     setSearch('')
     setSelectedUserId(null)
     setRole('member')
+    addMember.reset()
     onClose()
   }
 
-  async function handleSubmit() {
-    if (!selectedUserId) return
-    try {
-      await addMember.mutateAsync({ user_id: selectedUserId, role })
-      handleClose()
-    } catch {
-      // error surfaced via addMember.error
-    }
+  function handleSubmit() {
+    if (!picked) return
+    // Closing resets the mutation, which drops this callback: an add cancelled
+    // halfway never closes the dialog opened after it.
+    addMember.mutate({ user_id: picked.id, role }, { onSuccess: handleClose })
   }
 
   return (
@@ -62,7 +57,7 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
             setSearch(e.target.value)
             setSelectedUserId(null)
           }}
-          placeholder="Type a username…"
+          placeholder="Type a name or an email…"
         />
 
         <div
@@ -90,7 +85,11 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
                     : 'text-tx2 hover:bg-hover'
                 }`}
               >
-                {u.username}
+                <span className="flex items-center gap-2">
+                  <span className="truncate">{u.username}</span>
+                  {u.id === domain.owner_id && <Badge>Owner</Badge>}
+                </span>
+                <span className={`block truncate text-xs ${selectedUserId === u.id ? '' : 'text-tx3'}`}>{u.email}</span>
               </button>
             ))
           )}
@@ -118,7 +117,7 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
         </div>
 
         {addMember.error && (
-          <p className="text-xs text-bad">
+          <p role="alert" className="text-xs text-bad">
             {addMember.error.message}
           </p>
         )}
@@ -129,7 +128,7 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={!selectedUserId}
+            disabled={!picked}
             loading={addMember.isPending}
             className="flex-1"
           >

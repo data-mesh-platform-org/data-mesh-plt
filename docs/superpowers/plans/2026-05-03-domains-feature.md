@@ -1,5 +1,7 @@
 # Domains Feature Implementation Plan
 
+**Status:** Implemented — PR #18 (released in v0.2.3). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a Domains page (`/domains`) above Data Contracts in navigation, plus an admin panel in the Profile page, implementing the full domain hierarchy (Domain > Data Contract > Data Product).

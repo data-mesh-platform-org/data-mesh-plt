@@ -1,5 +1,7 @@
 # GitHub Button on Data Products Pages — Implementation Plan
 
+**Status:** Implemented — PR #21 (released in v0.2.7). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a GitHub icon link to the data products list and detail pages that opens the provisioned repo in a new tab when `repo_url` is available.

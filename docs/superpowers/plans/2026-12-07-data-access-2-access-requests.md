@@ -1,5 +1,7 @@
 # Data Access Plan 2: Access Requests Implementation Plan
 
+**Status:** In review — PR #72 (`feat/access-requests`), open against `develop`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** People and domains request read access to an output port, the producing domain's Data Owner approves for a limited time, and the platform keeps Unity Catalog in step: granting, expiring, revoking. It never touches access it does not manage, and never revokes everyone by mistake.

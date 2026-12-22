@@ -1,7 +1,7 @@
 # ODPS Adoption Design
 
 **Date:** 2026-11-24
-**Status:** Draft
+**Status:** Implemented — plans 1, 2 and 3 in PRs #57, #59 and #61 (released in v0.4.4 and v0.5.0)
 **Target standards:** Open Data Product Standard (ODPS) `v1.1.0` (Bitol), with the
 Open Data Contract Standard (ODCS) `v3.2.0` the platform already emits
 **Baseline:** `develop` at `b54f6d7`, 760 backend tests passing

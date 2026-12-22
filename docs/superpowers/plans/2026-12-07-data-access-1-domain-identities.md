@@ -1,5 +1,7 @@
 # Data Access Plan 1: Domain Identities Implementation Plan
 
+**Status:** Implemented — Tasks 1–10 in PR #71, on `develop`, not released yet. Task 11 runs in `dmplt-gh-workflows` and Task 12 is the live rollout, both outside this repository. The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give every domain its own Databricks service principal, trusted by its product repositories through GitHub OIDC, created by Terraform when the platform creates the domain, and move product repositories from the organization-wide `dmplt-deploy-dev` to it.

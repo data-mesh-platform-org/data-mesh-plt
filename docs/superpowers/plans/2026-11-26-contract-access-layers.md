@@ -1,5 +1,7 @@
 # Contract Access Layers Implementation Plan
 
+**Status:** Implemented — PR #67, on `develop`, not released yet. The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Everyone reads published contracts; drafts are read by the domain and invited stakeholders; stewards propose, the domain's owner approves, and the contract page shows each user only the actions they may take.

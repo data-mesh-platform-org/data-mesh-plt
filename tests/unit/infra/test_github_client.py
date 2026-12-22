@@ -39,6 +39,13 @@ def _async_client_ctx(mock_client):
     return ctx
 
 
+def test_contract_path_keeps_the_letters_under_the_accents(client):
+    assert (
+        client.contract_path("Meu coração", "Exposição de Crédito")
+        == "contracts/meu-coracao/exposicao-de-credito.yaml"
+    )
+
+
 async def test_create_product_repo_user_owner_posts_to_user_repos(client):
     mock_http = AsyncMock()
     mock_http.get = AsyncMock(
@@ -642,7 +649,9 @@ def _recording(status: int, seen: list, body: dict | None = None):
     return handler
 
 
-async def test_set_custom_property_patches_the_values():
+async def test_set_custom_property_patches_the_values_as_the_organization():
+    # The property is editable by organization actors only: the repository
+    # endpoint refuses an App that holds only the repository permission.
     seen = []
     patched, client = _transport_client(_recording(204, seen))
     with patched:
@@ -650,8 +659,11 @@ async def test_set_custom_property_patches_the_values():
     assert seen == [
         (
             "PATCH",
-            "/repos/acme/dp-x/properties/values",
-            {"properties": [{"property_name": "dmplt_domain", "value": "d1"}]},
+            "/orgs/acme/properties/values",
+            {
+                "repository_names": ["dp-x"],
+                "properties": [{"property_name": "dmplt_domain", "value": "d1"}],
+            },
         )
     ]
 
@@ -670,12 +682,26 @@ async def test_opt_in_oidc_template_turns_the_default_off():
     ]
 
 
-async def test_set_custom_property_403_names_the_permission():
-    patched, client = _transport_client(
-        _recording(403, [], {"message": "Resource not accessible by integration"})
-    )
-    with patched, pytest.raises(MissingRepositoryPermission, match="Custom properties"):
+_ORG_PERMISSION = (
+    "The GitHub App needs the organization permission Custom properties (write) in acme"
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, "Resource not accessible by integration"),
+        # What GitHub answers an actor without the organization permission.
+        (422, "Actor doesn't have permissions to edit properties [dmplt_domain]"),
+    ],
+)
+async def test_set_custom_property_refused_names_the_organization_permission(
+    status, message
+):
+    patched, client = _transport_client(_recording(status, [], {"message": message}))
+    with patched, pytest.raises(MissingRepositoryPermission) as raised:
         await client.set_custom_property("acme/dp-x", "dmplt_domain", "d1")
+    assert str(raised.value) == _ORG_PERMISSION
 
 
 async def test_opt_in_403_names_the_permission():

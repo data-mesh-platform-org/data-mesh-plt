@@ -12,7 +12,6 @@ from backend.domain.interfaces.domain_repository import IDomainRepository
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.config import IDENTITY_WORKFLOW_FILE, IDENTITY_WORKFLOW_REPO
 from backend.infra.github_client import GitHubClient
-from backend.infra.postgres import get_db_connection
 from backend.interface.access_hooks import (
     after_membership_change,
     end_access_of_domain,
@@ -32,7 +31,7 @@ from backend.interface.dependencies import (
     get_update_domain_member_use_case,
     get_update_domain_use_case,
 )
-from backend.interface.permissions import is_domain_member, require_roles
+from backend.interface.permissions import may_manage_members, require_roles
 from backend.interface.schemas.domain import (
     DomainAddMemberModel,
     DomainCreateModel,
@@ -47,6 +46,7 @@ from backend.use_cases.domain.add_member import AddDomainMemberUseCase
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.delete import DeleteDomainUseCase
 from backend.use_cases.domain.list import ListDomainsUseCase
+from backend.use_cases.domain.names import DomainNameTaken
 from backend.use_cases.domain.remove_member import RemoveDomainMemberUseCase
 from backend.use_cases.domain.update import UpdateDomainUseCase
 from backend.use_cases.domain.update_member import UpdateDomainMemberUseCase
@@ -55,7 +55,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _admin_only = require_roles(UserRole.PLATFORM_ADMIN)
-_admin_or_owner = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_OWNER)
+
+
+async def _member_manager(
+    domain_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    repo: IDomainRepository = Depends(get_domain_repository),
+) -> User:
+    if current_user.role == UserRole.PLATFORM_ADMIN:
+        return current_user
+    domain = await repo.get_by_id(domain_id)
+    if domain is None:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    if not may_manage_members(current_user, domain):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the domain's owner, its Data Owner members or a platform"
+            " admin can change its members",
+        )
+    return current_user
 
 
 def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
@@ -101,6 +119,11 @@ async def list_domains(
     return [_domain_to_response(d) for d in domains]
 
 
+def _refused_name(error: ValueError) -> HTTPException:
+    status = 409 if isinstance(error, DomainNameTaken) else 400
+    return HTTPException(status_code=status, detail=str(error))
+
+
 async def _request_identity(
     repo: IDomainRepository, github: GitHubClient, domain: Domain
 ) -> None:
@@ -119,11 +142,14 @@ async def create_domain(
     github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(_admin_only),
 ):
-    domain = await use_case.execute(
-        name=body.name,
-        description=body.description,
-        owner_id=body.owner_id,
-    )
+    try:
+        domain = await use_case.execute(
+            name=body.name,
+            description=body.description,
+            owner_id=body.owner_id,
+        )
+    except ValueError as e:
+        raise _refused_name(e) from None
     if github is not None:
         # The domain exists either way; its identity state shows what happened.
         try:
@@ -181,12 +207,15 @@ async def update_domain(
 
     old_name = existing.name
 
-    domain = await use_case.execute(
-        domain_id=domain_id,
-        name=body.name,
-        description=body.description,
-        owner_id=body.owner_id,
-    )
+    try:
+        domain = await use_case.execute(
+            domain_id=domain_id,
+            name=body.name,
+            description=body.description,
+            owner_id=body.owner_id,
+        )
+    except ValueError as e:
+        raise _refused_name(e) from None
     if not domain:
         raise HTTPException(status_code=404, detail="Domain not found")
 
@@ -250,15 +279,10 @@ async def add_domain_member(
     domain_id: uuid.UUID,
     body: DomainAddMemberModel,
     use_case: AddDomainMemberUseCase = Depends(get_add_domain_member_use_case),
-    current_user: User = Depends(_admin_or_owner),
-    db=Depends(get_db_connection),
+    _: User = Depends(_member_manager),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
     products=Depends(get_data_product_repository),
 ):
-    if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
-        current_user.id, domain_id, db
-    ):
-        raise HTTPException(status_code=403, detail="Not a member of this domain")
     member = await use_case.execute(
         domain_id=domain_id,
         user_id=body.user_id,
@@ -277,13 +301,8 @@ async def update_domain_member(
     user_id: uuid.UUID,
     body: DomainUpdateMemberModel,
     use_case: UpdateDomainMemberUseCase = Depends(get_update_domain_member_use_case),
-    current_user: User = Depends(_admin_or_owner),
-    db=Depends(get_db_connection),
+    _: User = Depends(_member_manager),
 ):
-    if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
-        current_user.id, domain_id, db
-    ):
-        raise HTTPException(status_code=403, detail="Not a member of this domain")
     member = await use_case.execute(
         domain_id=domain_id,
         user_id=user_id,
@@ -297,14 +316,9 @@ async def remove_domain_member(
     domain_id: uuid.UUID,
     user_id: uuid.UUID,
     use_case: RemoveDomainMemberUseCase = Depends(get_remove_domain_member_use_case),
-    current_user: User = Depends(_admin_or_owner),
-    db=Depends(get_db_connection),
+    _: User = Depends(_member_manager),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
     products=Depends(get_data_product_repository),
 ):
-    if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
-        current_user.id, domain_id, db
-    ):
-        raise HTTPException(status_code=403, detail="Not a member of this domain")
     await use_case.execute(domain_id=domain_id, user_id=user_id)
     await after_membership_change(domain_id, products, reconcile)
