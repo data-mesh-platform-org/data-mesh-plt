@@ -12,34 +12,42 @@ from backend.domain.interfaces.domain_repository import IDomainRepository
 if TYPE_CHECKING:
     from datetime import datetime
 
+# Members and contracts are counted apart, never joined together: a join would
+# repeat each member once per contract of the domain.
 _RICH_SELECT = """
     SELECT
         d.id,
         d.name,
         d.description,
         d.owner_id,
-        COALESCE(ou.name, '')      AS owner_username,
+        COALESCE(ou.name, '') AS owner_username,
         d.created_at,
         d.updated_at,
         d.databricks_identity,
         d.identity_requested_at,
-        COUNT(DISTINCT dc.id)::int AS contract_count,
-        COALESCE(
-            json_agg(
-                json_build_object(
-                    'user_id',  dm.user_id,
-                    'username', mu.name,
-                    'role',     dm.role
-                )
-                ORDER BY mu.name
-            ) FILTER (WHERE dm.user_id IS NOT NULL),
-            '[]'::json
+        (
+            SELECT COUNT(*)::int
+            FROM catalog.data_contracts dc
+            WHERE dc.domain_id = d.id
+        ) AS contract_count,
+        (
+            SELECT COALESCE(
+                json_agg(
+                    json_build_object(
+                        'user_id',  dm.user_id,
+                        'username', mu.name,
+                        'role',     dm.role
+                    )
+                    ORDER BY mu.name, dm.user_id
+                ),
+                '[]'::json
+            )
+            FROM catalog.domain_members dm
+            JOIN iam.users mu ON mu.id = dm.user_id
+            WHERE dm.domain_id = d.id
         ) AS members
     FROM catalog.domains d
-    LEFT JOIN iam.users ou        ON ou.id = d.owner_id
-    LEFT JOIN catalog.domain_members dm ON dm.domain_id = d.id
-    LEFT JOIN iam.users mu        ON mu.id = dm.user_id
-    LEFT JOIN catalog.data_contracts dc ON dc.domain_id = d.id
+    LEFT JOIN iam.users ou ON ou.id = d.owner_id
 """
 
 
@@ -108,13 +116,7 @@ class PostgresDomainRepository(IDomainRepository):
         return await self._get_rich(row["id"])
 
     async def list(self) -> list[Domain]:
-        query = (
-            _RICH_SELECT
-            + " GROUP BY d.id, d.name, d.description, d.owner_id,"
-            + " ou.name, d.created_at, d.updated_at,"
-            + " d.databricks_identity, d.identity_requested_at ORDER BY d.name;"
-        )
-        rows = await self.db.fetch(query)
+        rows = await self.db.fetch(_RICH_SELECT + " ORDER BY d.name;")
         return [_row_to_domain(r) for r in rows]
 
     async def update(
@@ -242,12 +244,5 @@ class PostgresDomainRepository(IDomainRepository):
         )
 
     async def _get_rich(self, domain_id: uuid.UUID) -> Domain | None:
-        query = (
-            _RICH_SELECT
-            + " WHERE d.id = $1"
-            + " GROUP BY d.id, d.name, d.description, d.owner_id,"
-            + " ou.name, d.created_at, d.updated_at,"
-            + " d.databricks_identity, d.identity_requested_at;"
-        )
-        row = await self.db.fetchrow(query, domain_id)
+        row = await self.db.fetchrow(_RICH_SELECT + " WHERE d.id = $1;", domain_id)
         return _row_to_domain(row) if row else None
