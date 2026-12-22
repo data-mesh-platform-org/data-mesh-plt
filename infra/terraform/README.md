@@ -320,7 +320,7 @@ managed identity, which has `MANAGE` on every catalog (`backend_principal` in
 `data_plane`). It grants only `USE_SCHEMA` on schemas and `SELECT` on tables, so
 nothing it writes is owned by the authoritative catalog grants above.
 
-- **Hourly pass:** `.github/workflows/access-reconcile.yml` calls
+- **Daily pass:** `.github/workflows/access-reconcile.yml` calls
   `POST /api/v1/internal/access/reconcile` with a GitHub OIDC token for
   `vars.PLATFORM_OIDC_AUDIENCE` (the same variable `domain-identities.yml` uses). It
   expires due requests, then adds and removes grants. A run fails when the pass
