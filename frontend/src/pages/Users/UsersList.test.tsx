@@ -14,8 +14,8 @@ vi.mock('../../hooks/useUsers', () => ({
 }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
 
-const ana = makeUser({ id: 'u1', username: 'ana', email: 'ana@example.com', role: 'DATA_CONSUMER' })
-const bruno = makeUser({ id: 'u2', username: 'bruno', email: 'bruno@example.com', role: 'DATA_OWNER' })
+const ana = makeUser({ id: 'u1', username: 'ana', email: 'ana@example.com', role: 'USER' })
+const bruno = makeUser({ id: 'u2', username: 'bruno', email: 'bruno@example.com', role: 'PLATFORM_ADMIN' })
 
 let update: ReturnType<typeof vi.fn>
 
@@ -42,6 +42,12 @@ beforeEach(() => {
 })
 
 describe('UsersList', () => {
+  it('says who is an admin, and nothing of the roles in the domains', () => {
+    const table = signedInAs('USER')
+    expect(within(table.getByRole('row', { name: /ana@example.com/ })).getByText('User')).toBeInTheDocument()
+    expect(within(table.getByRole('row', { name: /bruno@example.com/ })).getByText('Admin')).toBeInTheDocument()
+  })
+
   it('lets an admin edit and delete everyone', () => {
     const table = signedInAs('PLATFORM_ADMIN')
     expect(table.getAllByRole('button', { name: 'Edit' })).toHaveLength(2)
@@ -49,14 +55,14 @@ describe('UsersList', () => {
   })
 
   it('lets anyone else edit only their own account, and delete no one', () => {
-    const table = signedInAs('DATA_CONSUMER')
+    const table = signedInAs('USER')
     expect(table.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
     expect(within(table.getByRole('row', { name: /ana@example.com/ })).getByRole('button', { name: 'Edit' })).toBeInTheDocument()
     expect(table.queryByRole('button', { name: /Delete/ })).not.toBeInTheDocument()
   })
 
   it('keeps their own email read-only, since grants go to it', async () => {
-    const table = signedInAs('DATA_CONSUMER')
+    const table = signedInAs('USER')
     fireEvent.click(table.getByRole('button', { name: 'Edit' }))
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByLabelText('Email')).toHaveAttribute('readonly')

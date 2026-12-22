@@ -7,8 +7,6 @@ const domain: DomainWithMembers = {
   id: '1',
   name: 'Analytics',
   description: 'Core analytics domain',
-  owner_id: 'user-alice',
-  owner_username: 'alice',
   members: [{ user_id: 'user-bob', username: 'bob', role: 'member' }],
   contract_count: 3,
   created_at: '2024-01-01T00:00:00Z',
@@ -32,9 +30,9 @@ describe('DomainCard', () => {
     expect(screen.getByTestId('domain-card')).toHaveAttribute('data-access', 'owner')
   })
 
-  it('renders "Maintainer" badge when access is maintainer', () => {
-    render(<DomainCard domain={domain} access="maintainer" isSelected={false} onClick={vi.fn()} />)
-    expect(screen.getByText('Maintainer')).toBeInTheDocument()
+  it('renders "Steward" badge when access is steward', () => {
+    render(<DomainCard domain={domain} access="steward" isSelected={false} onClick={vi.fn()} />)
+    expect(screen.getByText('Steward')).toBeInTheDocument()
   })
 
   it('renders "Member" badge when access is member', () => {

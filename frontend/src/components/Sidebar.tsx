@@ -9,8 +9,11 @@ import { useDataContracts } from '../hooks/useDataContracts'
 import { useAllDomains } from '../hooks/useDomains'
 import { useUsers } from '../hooks/useUsers'
 import { useAccessRequests } from '../hooks/useAccess'
+import { useUserDomains } from '../hooks/useProfile'
+import { useWritesSomewhere } from '../hooks/useWritesSomewhere'
 import { decides } from '../lib/access'
-import { createsProducts } from '../lib/products'
+import { PLATFORM_ROLE_LABELS } from '../lib/domains'
+import type { User } from '../types'
 import Mark from './brand/Mark'
 import { Avatar } from './ui/Glyphs'
 import {
@@ -65,8 +68,9 @@ function NavItemLink({ to, label, icon: Icon, count }: NavItem) {
   )
 }
 
+/** Create a contract or a product; nothing for someone who creates in no domain. */
 function NewMenu() {
-  const { user } = useAuth()
+  const creates = useWritesSomewhere()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
@@ -92,6 +96,7 @@ function NewMenu() {
     navigate(to)
   }
 
+  if (!creates) return null
   return (
     <div ref={ref} className="relative mb-1.5">
       <button
@@ -118,20 +123,41 @@ function NewMenu() {
             <NewContractIcon className="text-tx3" />
             Data contract
           </button>
-          {createsProducts(user) && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => go('/data-products?new=1')}
-              className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-tx2 hover:bg-hover hover:text-tx"
-            >
-              <ProductIcon className="text-tx3" />
-              Data product
-            </button>
-          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => go('/data-products?new=1')}
+            className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-tx2 hover:bg-hover hover:text-tx"
+          >
+            <ProductIcon className="text-tx3" />
+            Data product
+          </button>
         </div>
       )}
     </div>
+  )
+}
+
+/** How many access requests wait for the user's decision; nothing when none do. */
+function useWaitingRequests(user: User | null): number | undefined {
+  const { data: domains = [] } = useUserDomains(user?.id)
+  const { data: inbox } = useAccessRequests('inbox', decides(user, domains))
+  return inbox?.length || undefined
+}
+
+function ProfileLink({ user }: { user: User }) {
+  return (
+    <Link
+      to="/profile"
+      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1.5 transition-colors duration-150 hover:bg-hover"
+      title="View profile"
+    >
+      <Avatar name={user.username} />
+      <span className="min-w-0">
+        <span className="block truncate text-[12.5px] font-medium leading-tight text-tx">{user.username}</span>
+        <span className="block text-[11px] leading-tight text-tx3">{PLATFORM_ROLE_LABELS[user.role]}</span>
+      </span>
+    </Link>
   )
 }
 
@@ -144,8 +170,7 @@ export default function Sidebar() {
   const { data: contracts } = useDataContracts()
   const { data: domains } = useAllDomains()
   const { data: users } = useUsers()
-  // Deciders see how many requests wait for them.
-  const { data: inbox } = useAccessRequests('inbox', decides(user?.role))
+  const waiting = useWaitingRequests(user)
 
   async function handleLogout() {
     setIsLoggingOut(true)
@@ -178,7 +203,7 @@ export default function Sidebar() {
         <NavItemLink to="/data-products" label="Marketplace" icon={MarketplaceIcon} count={products?.length} />
         <NavItemLink to="/data-contracts" label="Data contracts" icon={ContractIcon} count={contracts?.length} />
         <NavItemLink to="/domains" label="Domains" icon={DomainIcon} count={domains?.length} />
-        <NavItemLink to="/access-requests" label="Access requests" icon={ShieldIcon} count={inbox?.length || undefined} />
+        <NavItemLink to="/access-requests" label="Access requests" icon={ShieldIcon} count={waiting} />
         <p className="px-2.5 pb-1.5 pt-4 text-[11px] font-medium text-tx3">Admin</p>
         <NavItemLink to="/users" label="Users" icon={UsersIcon} count={users?.length} />
         {user?.role === 'PLATFORM_ADMIN' && (
@@ -188,19 +213,7 @@ export default function Sidebar() {
 
       {/* Footer */}
       <div className="mt-auto flex items-center gap-0.5 border-t border-line pt-2.5">
-        {user && (
-          <Link
-            to="/profile"
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1.5 transition-colors duration-150 hover:bg-hover"
-            title="View profile"
-          >
-            <Avatar name={user.username} />
-            <span className="min-w-0">
-              <span className="block truncate text-[12.5px] font-medium leading-tight text-tx">{user.username}</span>
-              <span className="block text-[11px] leading-tight text-tx3">{user.role}</span>
-            </span>
-          </Link>
-        )}
+        {user && <ProfileLink user={user} />}
         <button
           type="button"
           onClick={toggle}

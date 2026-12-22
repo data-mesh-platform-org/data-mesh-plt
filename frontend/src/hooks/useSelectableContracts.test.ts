@@ -4,7 +4,7 @@ import { useSelectableContracts } from './useSelectableContracts'
 import { useAuth } from '../contexts/AuthContext'
 import { useDataContracts } from './useDataContracts'
 import { useAllDomains } from './useDomains'
-import { makeContract, makeDomain, makeUser } from '../test/fixtures'
+import { makeContract, makeDomain, makeMember, makeUser } from '../test/fixtures'
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
 vi.mock('./useDataContracts', () => ({ useDataContracts: vi.fn() }))
@@ -14,20 +14,23 @@ const contracts = [
   makeContract({ id: 'mine', domain_id: 'd1' }),
   makeContract({ id: 'theirs', domain_id: 'd2' }),
 ]
-const domains = [makeDomain({ id: 'd1', owner_id: 'u1' }), makeDomain({ id: 'd2', owner_id: 'u9', members: [] })]
+const domains = [
+  makeDomain({ id: 'd1', members: [makeMember('steward', 'u1')] }),
+  makeDomain({ id: 'd2', members: [makeMember('member', 'u1')] }),
+]
 
 function query(over: Record<string, unknown> = {}) {
   return { data: undefined, isLoading: false, error: null, ...over } as never
 }
 
 beforeEach(() => {
-  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ id: 'u1', role: 'DATA_OWNER' }) } as never)
+  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ id: 'u1' }) } as never)
   vi.mocked(useDataContracts).mockReturnValue(query({ data: contracts }))
   vi.mocked(useAllDomains).mockReturnValue(query({ data: domains }))
 })
 
 describe('useSelectableContracts', () => {
-  it('returns the contracts of the signed-in user domains', () => {
+  it('returns the contracts of the domains the signed-in user writes in', () => {
     const { result } = renderHook(() => useSelectableContracts())
     expect(result.current.contracts.map((c) => c.id)).toEqual(['mine'])
     expect(result.current).toMatchObject({ isLoading: false, error: null })

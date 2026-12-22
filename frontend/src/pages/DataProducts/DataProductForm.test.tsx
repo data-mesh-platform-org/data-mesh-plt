@@ -6,7 +6,7 @@ import { useDataContracts } from '../../hooks/useDataContracts'
 import { useDataProducts } from '../../hooks/useDataProducts'
 import { useAllDomains } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { makeContract, makeDomain, makeInput, makeOutput, makeProduct, makeUser } from '../../test/fixtures'
+import { makeContract, makeDomain, makeInput, makeMember, makeOutput, makeProduct, makeUser } from '../../test/fixtures'
 import type { DomainWithMembers } from '../../types'
 
 vi.mock('../../hooks/useSelectableContracts', () => ({ useSelectableContracts: vi.fn() }))
@@ -16,15 +16,15 @@ vi.mock('../../hooks/useDomains', () => ({ useAllDomains: vi.fn() }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
 
 const orders = makeContract({ id: 'c1', title: 'Orders', version: '1.2.0', domain_id: 'd1' })
-const sales = makeDomain({ id: 'd1', name: 'Sales', owner_id: 'u1', members: [] })
-const risk = makeDomain({ id: 'd2', name: 'Risk', owner_id: 'u1', members: [] })
+const sales = makeDomain({ id: 'd1', name: 'Sales', members: [makeMember('owner')] })
+const risk = makeDomain({ id: 'd2', name: 'Risk', members: [makeMember('steward')] })
 
 function query(data: unknown) {
   return { data, isLoading: false, error: null } as never
 }
 
 function setup({ domains = [sales] as DomainWithMembers[] } = {}) {
-  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ id: 'u1', role: 'DATA_OWNER' }) } as never)
+  vi.mocked(useAuth).mockReturnValue({ user: makeUser() } as never)
   vi.mocked(useAllDomains).mockReturnValue(query(domains))
   vi.mocked(useSelectableContracts).mockReturnValue({ contracts: [orders], isLoading: false, error: null })
   vi.mocked(useDataContracts).mockReturnValue(query([orders]))

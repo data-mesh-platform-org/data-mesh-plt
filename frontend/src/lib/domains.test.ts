@@ -1,67 +1,99 @@
 import { describe, it, expect } from 'vitest'
-import { getDomainAccess, managesMembers, selectableContracts, selectableDomains } from './domains'
-import { makeContract, makeDomain } from '../test/fixtures'
-import type { DomainWithMembers } from '../types'
+import {
+  domainAccessOf,
+  getDomainAccess,
+  governs,
+  ownersOf,
+  selectableContracts,
+  selectableDomains,
+  writesIn,
+  writesSomewhere,
+} from './domains'
+import { makeContract, makeDomain, makeMember } from '../test/fixtures'
+import type { DomainRole } from '../types'
 
-const domain: DomainWithMembers = {
-  id: '1',
-  name: 'Analytics',
-  description: 'Core analytics',
-  owner_id: 'user-alice',
-  owner_username: 'alice',
-  members: [
-    { user_id: 'user-bob', username: 'bob', role: 'maintainer' },
-    { user_id: 'user-carol', username: 'carol', role: 'member' },
-  ],
-  contract_count: 2,
-  created_at: '2024-01-01T00:00:00Z',
-  updated_at: '2024-01-01T00:00:00Z',
-}
+const ADMIN = { id: 'u-admin', role: 'PLATFORM_ADMIN' } as const
+const as = (id: string) => ({ id, role: 'USER' }) as const
+
+const domain = makeDomain({
+  members: [makeMember('owner', 'u-owner'), makeMember('steward', 'u-steward'), makeMember('member', 'u-member')],
+})
 
 describe('getDomainAccess', () => {
-  it('returns "owner" for the domain owner', () => {
-    expect(getDomainAccess(domain, 'user-alice')).toBe('owner')
+  it.each([
+    ['u-owner', 'owner'],
+    ['u-steward', 'steward'],
+    ['u-member', 'member'],
+    ['u-outsider', 'none'],
+  ])('%s: %s', (id, expected) => {
+    expect(getDomainAccess(domain, as(id))).toBe(expected)
   })
 
-  it('returns "maintainer" for a maintainer member', () => {
-    expect(getDomainAccess(domain, 'user-bob')).toBe('maintainer')
+  it('is admin for a platform admin, whatever their role in the domain', () => {
+    expect(getDomainAccess(domain, ADMIN)).toBe('admin')
+    expect(getDomainAccess(domain, { ...ADMIN, id: 'u-member' })).toBe('admin')
   })
 
-  it('returns "member" for a regular member', () => {
-    expect(getDomainAccess(domain, 'user-carol')).toBe('member')
+  it('is none when signed out', () => {
+    expect(getDomainAccess(domain, null)).toBe('none')
+  })
+})
+
+describe('domainAccessOf', () => {
+  const mine = [
+    { id: 'd1', name: 'Sales', role: 'steward' as DomainRole },
+    { id: 'd2', name: 'Risk', role: 'member' as DomainRole },
+  ]
+
+  it("reads the caller's own list of domains", () => {
+    expect(domainAccessOf(as('u1'), mine, 'd1')).toBe('steward')
+    expect(domainAccessOf(as('u1'), mine, 'd2')).toBe('member')
+    expect(domainAccessOf(as('u1'), mine, 'd3')).toBe('none')
+    expect(domainAccessOf(ADMIN, [], 'd3')).toBe('admin')
+    expect(domainAccessOf(null, mine, 'd1')).toBe('none')
+  })
+})
+
+describe('what each access allows', () => {
+  it.each([
+    ['admin', true, true],
+    ['owner', true, true],
+    ['steward', true, false],
+    ['member', false, false],
+    ['none', false, false],
+  ] as const)('%s: writes %s, governs %s', (access, writes, rules) => {
+    expect(writesIn(access)).toBe(writes)
+    expect(governs(access)).toBe(rules)
+  })
+})
+
+describe('writesSomewhere', () => {
+  const inDomain = (role: DomainRole) => [{ id: 'd1', name: 'Sales', role }]
+
+  it('takes an Owner or a Steward of some domain, or an admin', () => {
+    expect(writesSomewhere(as('u1'), inDomain('owner'))).toBe(true)
+    expect(writesSomewhere(as('u1'), inDomain('steward'))).toBe(true)
+    expect(writesSomewhere(ADMIN, [])).toBe(true)
   })
 
-  it('returns "none" for a user not in the domain', () => {
-    expect(getDomainAccess(domain, 'user-dave')).toBe('none')
+  it('leaves out who is only a Member everywhere, and who is signed out', () => {
+    expect(writesSomewhere(as('u1'), [...inDomain('member'), { id: 'd2', name: 'Risk', role: 'member' }])).toBe(false)
+    expect(writesSomewhere(as('u1'), [])).toBe(false)
+    expect(writesSomewhere(null, inDomain('owner'))).toBe(false)
   })
+})
 
-  it('owner check takes precedence even if owner is also listed as a member', () => {
-    const d: DomainWithMembers = {
-      ...domain,
-      members: [
-        ...domain.members,
-        { user_id: 'user-alice', username: 'alice', role: 'member' },
-      ],
-    }
-    expect(getDomainAccess(d, 'user-alice')).toBe('owner')
-  })
-
-  it('returns "admin" for a PLATFORM_ADMIN regardless of domain membership', () => {
-    expect(getDomainAccess(domain, 'user-dave', 'PLATFORM_ADMIN')).toBe('admin')
-  })
-
-  it('returns "admin" for a PLATFORM_ADMIN even when they are the domain owner', () => {
-    expect(getDomainAccess(domain, 'user-alice', 'PLATFORM_ADMIN')).toBe('admin')
-  })
-
-  it('returns "owner" without userRole argument (backward-compatible)', () => {
-    expect(getDomainAccess(domain, 'user-alice')).toBe('owner')
+describe('ownersOf', () => {
+  it('lists every Owner', () => {
+    const two = makeDomain({ members: [makeMember('owner', 'a'), makeMember('steward', 'b'), makeMember('owner', 'c')] })
+    expect(ownersOf(two).map((m) => m.user_id)).toEqual(['a', 'c'])
+    expect(ownersOf(makeDomain({ members: [] }))).toEqual([])
   })
 })
 
 describe('selectableContracts', () => {
-  const sales = makeDomain({ id: 'd-sales', name: 'Sales', owner_id: 'u-owner', members: [{ user_id: 'u-member', username: 'm', role: 'member' }] })
-  const risk = makeDomain({ id: 'd-risk', name: 'Risk', owner_id: 'u-other', members: [] })
+  const sales = makeDomain({ id: 'd-sales', name: 'Sales', members: domain.members })
+  const risk = makeDomain({ id: 'd-risk', name: 'Risk', members: [makeMember('owner', 'u-other')] })
   const contracts = [
     makeContract({ id: 'c-retired', title: 'a_retired', domain_id: 'd-sales', status: 'retired' }),
     makeContract({ id: 'c-draft', title: 'b_draft', domain_id: 'd-sales', status: 'draft' }),
@@ -74,25 +106,20 @@ describe('selectableContracts', () => {
     expect(selectableContracts(contracts, [sales, risk], null)).toEqual([])
   })
 
-  it('keeps only contracts of domains the user owns or belongs to, active first', () => {
-    const owner = { id: 'u-owner', role: 'DATA_OWNER' }
-    const member = { id: 'u-member', role: 'DATA_STEWARD' }
-    expect(ids(selectableContracts(contracts, [sales, risk], owner))).toEqual(['c-active', 'c-draft', 'c-retired'])
-    expect(ids(selectableContracts(contracts, [sales, risk], member))).toEqual(['c-active', 'c-draft', 'c-retired'])
+  it.each(['u-owner', 'u-steward'])('keeps only contracts of the domains %s writes in, active first', (id) => {
+    expect(ids(selectableContracts(contracts, [sales, risk], as(id)))).toEqual(['c-active', 'c-draft', 'c-retired'])
   })
 
-  it('returns nothing to a user outside every domain', () => {
-    expect(selectableContracts(contracts, [sales, risk], { id: 'u-nobody', role: 'DATA_CONSUMER' })).toEqual([])
+  it.each(['u-member', 'u-outsider'])('returns nothing to %s', (id) => {
+    expect(selectableContracts(contracts, [sales, risk], as(id))).toEqual([])
   })
 
   it('gives a platform admin every contract, even before domains load', () => {
-    const admin = { id: 'u-admin', role: 'PLATFORM_ADMIN' }
-    expect(ids(selectableContracts(contracts, [], admin))).toEqual(['c-active', 'c-risk', 'c-draft', 'c-retired'])
+    expect(ids(selectableContracts(contracts, [], ADMIN))).toEqual(['c-active', 'c-risk', 'c-draft', 'c-retired'])
   })
 
   it('keeps the current contract, at the top, even outside the user domains', () => {
-    const owner = { id: 'u-owner', role: 'DATA_OWNER' }
-    expect(ids(selectableContracts(contracts, [sales, risk], owner, 'c-risk'))).toEqual([
+    expect(ids(selectableContracts(contracts, [sales, risk], as('u-owner'), 'c-risk'))).toEqual([
       'c-risk',
       'c-active',
       'c-draft',
@@ -102,51 +129,31 @@ describe('selectableContracts', () => {
 
   it('does not mutate its input', () => {
     const before = ids(contracts)
-    selectableContracts(contracts, [sales, risk], { id: 'u-admin', role: 'PLATFORM_ADMIN' })
+    selectableContracts(contracts, [sales, risk], ADMIN)
     expect(ids(contracts)).toEqual(before)
   })
 })
 
 describe('selectableDomains', () => {
-  const sales = makeDomain({ id: 'd1', name: 'Sales', owner_id: 'u1', members: [] })
-  const risk = makeDomain({ id: 'd2', name: 'Risk', owner_id: 'u9', members: [{ user_id: 'u2', username: 'bob', role: 'member' }] })
-  const hr = makeDomain({ id: 'd3', name: 'HR', owner_id: 'u9', members: [] })
+  const sales = makeDomain({ id: 'd1', name: 'Sales', members: [makeMember('owner', 'u1'), makeMember('member', 'u2')] })
+  const risk = makeDomain({ id: 'd2', name: 'Risk', members: [makeMember('steward', 'u2')] })
+  const hr = makeDomain({ id: 'd3', name: 'HR', members: [] })
+  const ids = (id: string, keepId?: string) => selectableDomains([sales, risk, hr], as(id), keepId).map((d) => d.id)
 
-  it('lists the domains a user belongs to, by name', () => {
-    expect(selectableDomains([sales, risk, hr], { id: 'u2', role: 'DATA_OWNER' }).map((d) => d.id)).toEqual(['d2'])
-    expect(selectableDomains([sales, risk, hr], { id: 'u1', role: 'DATA_OWNER' }).map((d) => d.id)).toEqual(['d1'])
+  it('lists the domains a user writes in, not those where they are only a Member', () => {
+    expect(ids('u1')).toEqual(['d1'])
+    expect(ids('u2')).toEqual(['d2'])
   })
 
-  it('lists every domain for a platform admin', () => {
-    expect(selectableDomains([sales, risk, hr], { id: 'x', role: 'PLATFORM_ADMIN' }).map((d) => d.name)).toEqual([
-      'HR',
-      'Risk',
-      'Sales',
-    ])
+  it('lists every domain for a platform admin, by name', () => {
+    expect(selectableDomains([sales, risk, hr], ADMIN).map((d) => d.name)).toEqual(['HR', 'Risk', 'Sales'])
   })
 
   it('keeps the domain a product already has', () => {
-    expect(selectableDomains([sales, hr], { id: 'u1', role: 'DATA_OWNER' }, 'd3').map((d) => d.id)).toEqual(['d3', 'd1'])
+    expect(ids('u1', 'd3')).toEqual(['d3', 'd1'])
   })
 
   it('is empty without a user', () => {
     expect(selectableDomains([sales], null)).toEqual([])
-  })
-})
-
-describe('managesMembers', () => {
-  it.each([
-    ['PLATFORM_ADMIN', 'user-zoe', true],
-    ['DATA_CONSUMER', 'user-alice', true], // the registered owner
-    ['DATA_OWNER', 'user-carol', true],
-    ['DATA_OWNER', 'user-zoe', false],
-    ['DATA_STEWARD', 'user-bob', false],
-    ['DATA_CONSUMER', 'user-carol', false],
-  ])('%s as %s: %s', (role, id, expected) => {
-    expect(managesMembers(domain, { id, role })).toBe(expected)
-  })
-
-  it('is false when signed out', () => {
-    expect(managesMembers(domain, null)).toBe(false)
   })
 })

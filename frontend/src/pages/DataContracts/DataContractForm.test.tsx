@@ -1,14 +1,17 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import DataContractForm from './DataContractForm'
 import { emptyServer } from './contractMetadata'
 import { emptyRule } from '../../lib/qualityRules'
-import type { DataContract } from '../../types'
+import { makeDomain, makeMember, makeUser } from '../../test/fixtures'
+import type { DataContract, DomainWithMembers, User } from '../../types'
 
-vi.mock('../../hooks/useDomains', () => ({
-  useAllDomains: () => ({ data: [{ id: 'd1', name: 'commerce', owner_id: 'u1', members: [] }], isLoading: false }),
-}))
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', role: 'PLATFORM_ADMIN' } }) }))
+const COMMERCE = makeDomain({ name: 'commerce', members: [] })
+let domains: DomainWithMembers[] = [COMMERCE]
+let role: User['role'] = 'PLATFORM_ADMIN'
+
+vi.mock('../../hooks/useDomains', () => ({ useAllDomains: () => ({ data: domains, isLoading: false }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: makeUser({ role }) }) }))
 
 const contract: DataContract = {
   id: 'c1', title: 'Orders', version: '1.0.0', owner: 'alice', domain: 'commerce', domain_id: 'd1',
@@ -193,5 +196,25 @@ describe('DataContractForm tiers', () => {
     change(screen.getByDisplayValue('Tier 4 — Experimental / Sandbox'), '2')
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
     expect(await screen.findAllByText('Required for Tier 2')).toHaveLength(2)
+  })
+})
+
+describe('DataContractForm domains', () => {
+  afterEach(() => {
+    domains = [COMMERCE]
+    role = 'PLATFORM_ADMIN'
+  })
+
+  it('offers only the domains where the user is Owner or Steward', () => {
+    role = 'USER'
+    domains = [
+      makeDomain({ id: 'd1', name: 'commerce', members: [makeMember('owner')] }),
+      makeDomain({ id: 'd2', name: 'risk', members: [makeMember('steward')] }),
+      makeDomain({ id: 'd3', name: 'people', members: [makeMember('member')] }),
+      makeDomain({ id: 'd4', name: 'legal', members: [] }),
+    ]
+    render(<DataContractForm onSubmit={vi.fn()} onCancel={vi.fn()} isSubmitting={false} />)
+    const select = screen.getByDisplayValue('Select a domain')
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Select a domain', 'commerce', 'risk'])
   })
 })

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { accessSummary, outsideByPrincipal, stateLines, tablesByName } from './access'
-import type { GrantState } from '../types'
+import { accessSummary, decides, holdsGrant, outsideByPrincipal, revokesGrant, stateLines, tablesByName } from './access'
+import type { DomainRole, GrantState, UserDomain } from '../types'
 
 function state(over: Partial<GrantState> = {}): GrantState {
   return {
@@ -99,5 +99,65 @@ describe('tablesByName', () => {
       { name: 'risco.atraso', catalogs: ['dev'] },
       { name: 'credito.saldo', catalogs: ['pro_x'] },
     ])
+  })
+})
+
+const ADMIN = { id: 'u9', role: 'PLATFORM_ADMIN' } as const
+const ANA = { id: 'u1', role: 'USER' } as const
+const inDomain = (role: DomainRole, id = 'd1'): UserDomain => ({ id, name: id, role })
+
+describe('decides', () => {
+  it('takes the Owner of any domain, or an admin', () => {
+    expect(decides(ANA, [inDomain('member'), inDomain('owner', 'd2')])).toBe(true)
+    expect(decides(ADMIN, [])).toBe(true)
+  })
+
+  it('leaves out Stewards, Members, outsiders and who is signed out', () => {
+    expect(decides(ANA, [inDomain('steward'), inDomain('member', 'd2')])).toBe(false)
+    expect(decides(ANA, [])).toBe(false)
+    expect(decides(null, [inDomain('owner')])).toBe(false)
+  })
+})
+
+describe('holdsGrant', () => {
+  const toDomain = { grantee_user_id: null, grantee_domain_id: 'd1' }
+
+  it('takes the person the access was given to', () => {
+    const toAna = { grantee_user_id: 'u1', grantee_domain_id: null }
+    expect(holdsGrant(toAna, ANA, [])).toBe(true)
+    expect(holdsGrant({ ...toAna, grantee_user_id: 'u2' }, ANA, [inDomain('owner')])).toBe(false)
+    expect(holdsGrant(toAna, null, [])).toBe(false)
+  })
+
+  it('takes who writes in the domain it was given to', () => {
+    expect(holdsGrant(toDomain, ANA, [inDomain('owner')])).toBe(true)
+    expect(holdsGrant(toDomain, ANA, [inDomain('steward')])).toBe(true)
+    expect(holdsGrant(toDomain, ADMIN, [])).toBe(true)
+    expect(holdsGrant(toDomain, ANA, [inDomain('member')])).toBe(false)
+    expect(holdsGrant(toDomain, ANA, [inDomain('owner', 'd2')])).toBe(false)
+  })
+})
+
+describe('revokesGrant', () => {
+  const grant = { grantee_user_id: 'u2', grantee_domain_id: null, producing_domain_id: 'd1', requested_by: 'u2' }
+
+  it('takes an Owner of the producing domain, or an admin', () => {
+    expect(revokesGrant(grant, ANA, [inDomain('owner')])).toBe(true)
+    expect(revokesGrant(grant, ADMIN, [])).toBe(true)
+  })
+
+  it('leaves out its Stewards and Members, and the Owners of other domains', () => {
+    expect(revokesGrant(grant, ANA, [inDomain('steward')])).toBe(false)
+    expect(revokesGrant(grant, ANA, [inDomain('member')])).toBe(false)
+    expect(revokesGrant(grant, ANA, [inDomain('owner', 'd2')])).toBe(false)
+    expect(revokesGrant(grant, null, [inDomain('owner')])).toBe(false)
+  })
+
+  it('leaves out an Owner who asked for it, unless it was given to them', () => {
+    const asked = { ...grant, requested_by: 'u1' }
+    expect(revokesGrant(asked, ANA, [inDomain('owner')])).toBe(false)
+    expect(revokesGrant({ ...asked, grantee_user_id: 'u1' }, ANA, [inDomain('owner')])).toBe(true)
+    const toDomain = { ...asked, grantee_user_id: null, grantee_domain_id: 'd2' }
+    expect(revokesGrant(toDomain, ANA, [inDomain('owner'), inDomain('steward', 'd2')])).toBe(true)
   })
 })

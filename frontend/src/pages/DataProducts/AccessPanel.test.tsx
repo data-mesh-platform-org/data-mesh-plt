@@ -4,8 +4,8 @@ import AccessPanel from './AccessPanel'
 import { useDecideAccessRequest, useProductAccess } from '../../hooks/useAccess'
 import { useUserDomains } from '../../hooks/useProfile'
 import { useAuth } from '../../contexts/AuthContext'
-import { makeAccessRequest, makeProduct } from '../../test/fixtures'
-import type { ProductAccess } from '../../types'
+import { makeAccessRequest, makeProduct, makeUser, makeUserDomain } from '../../test/fixtures'
+import type { ProductAccess, User } from '../../types'
 
 vi.mock('../../hooks/useAccess', () => ({ useProductAccess: vi.fn(), useDecideAccessRequest: vi.fn() }))
 vi.mock('../../hooks/useProfile', () => ({ useUserDomains: vi.fn() }))
@@ -56,10 +56,10 @@ const ACCESS: ProductAccess = {
   ],
 }
 
-function setup({ role = 'DATA_CONSUMER', memberOf = ['d1'], access = ACCESS } = {}) {
+function setup({ role = 'USER' as User['role'], domains = [makeUserDomain('owner')], access = ACCESS } = {}) {
   mutateAsync = vi.fn().mockResolvedValue({})
-  vi.mocked(useAuth).mockReturnValue({ user: { id: 'u9', username: 'olga', email: 'olga@x.io', role } } as never)
-  vi.mocked(useUserDomains).mockReturnValue({ data: memberOf.map((id) => ({ id, name: id })) } as never)
+  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ id: 'u9', username: 'olga', role }) } as never)
+  vi.mocked(useUserDomains).mockReturnValue({ data: domains } as never)
   vi.mocked(useProductAccess).mockReturnValue({ data: access, isLoading: false } as never)
   vi.mocked(useDecideAccessRequest).mockReturnValue({ mutateAsync, isPending: false } as never)
   return render(<AccessPanel product={product} />)
@@ -203,6 +203,14 @@ describe('AccessPanel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
+  it.each(['steward', 'member'] as const)('shows a %s who reads it, without Revoke', (role) => {
+    setup({ domains: [makeUserDomain(role)] })
+    openPort('exposicao')
+    const ana = openRow('ana')
+    expect(within(ana).getByText(/approved by olga/)).toBeInTheDocument()
+    expect(within(ana).queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()
+  })
+
   it('keeps a grant when revoking is cancelled', () => {
     setup()
     openPort('exposicao')
@@ -247,12 +255,13 @@ describe('AccessPanel', () => {
   })
 
   it('is shown to a Platform Admin', () => {
-    setup({ role: 'PLATFORM_ADMIN', memberOf: [] })
-    expect(screen.getByRole('region', { name: 'exposicao' })).toBeInTheDocument()
+    setup({ role: 'PLATFORM_ADMIN', domains: [] })
+    openPort('exposicao')
+    expect(within(openRow('ana')).getByRole('button', { name: 'Revoke' })).toBeInTheDocument()
   })
 
   it('is hidden from anyone outside the producing domain', () => {
-    const { container } = setup({ memberOf: ['d2'] })
+    const { container } = setup({ domains: [makeUserDomain('owner', { id: 'd2' })] })
     expect(container).toBeEmptyDOMElement()
     expect(vi.mocked(useProductAccess).mock.calls[0][1]).toBe(false)
   })

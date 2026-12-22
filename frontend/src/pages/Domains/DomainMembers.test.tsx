@@ -10,7 +10,7 @@ import type { DomainMember } from '../../types'
 vi.mock('../../lib/api', () => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }))
 
 const BOB: DomainMember = { user_id: 'u2', username: 'bob', role: 'member' }
-const CAROL: DomainMember = { user_id: 'u3', username: 'carol', role: 'maintainer' }
+const CAROL: DomainMember = { user_id: 'u3', username: 'carol', role: 'owner' }
 
 // What the API holds: the mocked calls change it, and the list reads it back.
 let stored: DomainMember[]
@@ -55,7 +55,7 @@ describe('DomainMembers', () => {
     expect(screen.getByText('Members (2)')).toBeInTheDocument()
     expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
       expect.stringMatching(/bobMember$/),
-      expect.stringMatching(/carolMaintainer$/),
+      expect.stringMatching(/carolOwner$/),
     ])
   })
 
@@ -88,23 +88,29 @@ describe('DomainMembers', () => {
     expect(screen.getAllByText('dave')).toHaveLength(1)
   })
 
+  it('offers Member, Steward and Owner', async () => {
+    await setup()
+    const options = within(roleOf('bob')).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Member', 'Steward', 'Owner'])
+  })
+
   it('changes a role', async () => {
     vi.mocked(patch).mockImplementation(async () => {
-      stored = [{ ...BOB, role: 'maintainer' }, CAROL]
+      stored = [{ ...BOB, role: 'steward' }, CAROL]
     })
     await setup()
     expect(roleOf('bob')).toHaveValue('member')
-    fireEvent.change(roleOf('bob'), { target: { value: 'maintainer' } })
-    await waitFor(() => expect(roleOf('bob')).toHaveValue('maintainer'))
-    expect(patch).toHaveBeenCalledExactlyOnceWith('/domains/d1/members/u2', { role: 'maintainer' })
-    expect(roleOf('carol')).toHaveValue('maintainer')
+    fireEvent.change(roleOf('bob'), { target: { value: 'steward' } })
+    await waitFor(() => expect(roleOf('bob')).toHaveValue('steward'))
+    expect(patch).toHaveBeenCalledExactlyOnceWith('/domains/d1/members/u2', { role: 'steward' })
+    expect(roleOf('carol')).toHaveValue('owner')
   })
 
   it('locks every role while one is being saved, so no failure goes unseen', async () => {
     let fail: (reason: Error) => void = () => {}
     vi.mocked(patch).mockReturnValue(new Promise((_, reject) => { fail = reject }))
     await setup()
-    fireEvent.change(roleOf('bob'), { target: { value: 'maintainer' } })
+    fireEvent.change(roleOf('bob'), { target: { value: 'steward' } })
     await waitFor(() => expect(roleOf('bob')).toBeDisabled())
     expect(roleOf('carol')).toBeDisabled()
     fail(new Error('HTTP error 503'))
@@ -118,7 +124,7 @@ describe('DomainMembers', () => {
       throw new Error('Member not found')
     })
     await setup()
-    fireEvent.change(roleOf('bob'), { target: { value: 'maintainer' } })
+    fireEvent.change(roleOf('bob'), { target: { value: 'steward' } })
     expect(await screen.findByRole('alert')).toHaveTextContent('Member not found')
     await waitFor(() => expect(screen.queryByText('bob')).not.toBeInTheDocument())
   })
@@ -146,6 +152,17 @@ describe('DomainMembers', () => {
     expect(del).toHaveBeenCalledExactlyOnceWith('/domains/d1/members/u2')
     expect(screen.getByText('Members (1)')).toBeInTheDocument()
     expect(screen.queryByText('bob')).not.toBeInTheDocument()
+  })
+
+  it('keeps the only Owner, and says why', async () => {
+    const refused = "This is the domain's only Owner. Name another one first."
+    vi.mocked(del).mockRejectedValue(new Error(refused))
+    await setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove carol' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove member' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(refused)
+    expect(roleOf('carol')).toHaveValue('owner')
   })
 
   it('keeps the dialog open when removing fails, and forgets the error once closed', async () => {

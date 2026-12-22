@@ -4,6 +4,7 @@ import InviteStakeholdersModal from './InviteStakeholdersModal'
 import { useInviteStakeholders } from '../../hooks/useContractStakeholders'
 import { useUsers } from '../../hooks/useUsers'
 import { useAllDomains } from '../../hooks/useDomains'
+import { makeDomain, makeMember, makeUser } from '../../test/fixtures'
 import type { DataContract, Stakeholder } from '../../types'
 
 vi.mock('../../hooks/useContractStakeholders', () => ({ useInviteStakeholders: vi.fn() }))
@@ -11,24 +12,24 @@ vi.mock('../../hooks/useUsers', () => ({ useUsers: vi.fn() }))
 vi.mock('../../hooks/useDomains', () => ({ useAllDomains: vi.fn() }))
 
 const users = [
-  { id: 'u-admin', username: 'admin', email: 'a@x', role: 'PLATFORM_ADMIN' },
-  { id: 'u-sam', username: 'sam', email: 's@x', role: 'DATA_STEWARD' },
-  { id: 'u-ana', username: 'ana', email: 'an@x', role: 'DATA_CONSUMER' },
-  { id: 'u-bob', username: 'bob', email: 'b@x', role: 'DATA_CONSUMER' },
-  { id: 'u-zoe', username: 'zoe', email: 'z@x', role: 'DATA_CONSUMER' },
-  { id: 'u-ola', username: 'ola', email: 'o@x', role: 'DATA_OWNER' },
+  makeUser({ id: 'u-admin', username: 'admin', role: 'PLATFORM_ADMIN' }),
+  ...['sam', 'ana', 'bob', 'zoe', 'ola', 'rui'].map((username) => makeUser({ id: `u-${username}`, username })),
 ]
-const domains = [{
-  id: 'd1', name: 'commerce', description: '', owner_id: 'u-ola', owner_username: 'ola',
-  created_at: '', updated_at: '', contract_count: 1,
-  members: [
-    { user_id: 'u-sam', username: 'sam', role: 'member' },
-    { user_id: 'u-ana', username: 'ana', role: 'member' },
-    { user_id: 'u-bob', username: 'bob', role: 'member' },
-  ],
-}]
+const domains = [
+  makeDomain({
+    id: 'd1',
+    name: 'commerce',
+    members: [
+      makeMember('steward', 'u-sam', 'sam'),
+      makeMember('member', 'u-ana', 'ana'),
+      makeMember('member', 'u-bob', 'bob'),
+      makeMember('owner', 'u-rui', 'rui'),
+    ],
+  }),
+  makeDomain({ id: 'd2', name: 'risk', members: [makeMember('owner', 'u-ola', 'ola')] }),
+]
 const invited: Stakeholder[] = [{
-  user_id: 'u-ana', username: 'ana', role: 'DATA_CONSUMER', assigned_by_username: 'sam',
+  user_id: 'u-ana', username: 'ana', role: 'USER', assigned_by_username: 'sam',
   assigned_at: '2026-01-01T00:00:00Z',
 }]
 const contract = { id: 'c1', domain: 'commerce', domain_id: 'd1', status: 'draft' } as DataContract
@@ -61,7 +62,7 @@ describe('InviteStakeholdersModal', () => {
     const members = screen.getByRole('group', { name: 'Members of commerce' })
     const others = screen.getByRole('group', { name: 'Everyone else' })
     expect(within(members).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'anaAlready invited', 'bob', 'samAlready reads drafts of commerce',
+      'anaAlready invited', 'bob', 'ruiAlready reads drafts of commerce', 'samAlready reads drafts of commerce',
     ])
     expect(within(others).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'adminAlready reads drafts of commerce', 'ola', 'zoe',
@@ -71,10 +72,11 @@ describe('InviteStakeholdersModal', () => {
   it('disables who already has access and keeps the rest choosable', () => {
     renderModal()
     expect(option('sam')).toBeDisabled()
+    expect(option('rui')).toBeDisabled()
     expect(option('ana')).toBeDisabled()
     expect(option('admin')).toBeDisabled()
     expect(option('bob')).toBeEnabled()
-    // An owner outside the domain cannot read its drafts: they can be invited.
+    // The Owner of another domain cannot read this one's drafts: they can be invited.
     expect(option('ola')).toBeEnabled()
   })
 

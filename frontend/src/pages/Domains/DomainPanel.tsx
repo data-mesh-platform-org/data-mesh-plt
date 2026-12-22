@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useUpdateDomain } from '../../hooks/useDomains'
+import { governs, ownersOf } from '../../lib/domains'
 import type { DomainWithMembers, DomainAccess } from '../../types'
-import Badge from '../../components/ui/Badge'
+import AccessBadge from '../../components/AccessBadge'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import { Input, Textarea } from '../../components/ui/Input'
@@ -12,7 +13,6 @@ import { CloseIcon, EditIcon } from '../../components/icons'
 interface DomainPanelProps {
   domain: DomainWithMembers
   access: DomainAccess
-  canManageMembers: boolean
   onClose: () => void
 }
 
@@ -79,15 +79,31 @@ function EditDomainModal({
   )
 }
 
-function PanelContent({
-  domain,
-  access,
-  canManageMembers,
-  onClose,
-}: DomainPanelProps) {
-  const [editOpen, setEditOpen] = useState(false)
+function Owners({ domain }: { domain: DomainWithMembers }) {
+  const owners = ownersOf(domain)
+  const title = owners.length > 1 ? 'Owners' : 'Owner'
+  return (
+    <div>
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-tx3 mb-2">{title}</p>
+      {owners.length === 0 ? (
+        <p className="text-xs text-tx3">No owner</p>
+      ) : (
+        <ul aria-label={title} className="flex flex-col gap-1.5">
+          {owners.map((o) => (
+            <li key={o.user_id} className="flex min-w-0 items-center gap-2">
+              <Avatar name={o.username} size={20} />
+              <span className="truncate text-xs text-tx2">{o.username}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
 
-  const isOwner = access === 'owner' || access === 'admin'
+function PanelContent({ domain, access, onClose }: DomainPanelProps) {
+  const [editOpen, setEditOpen] = useState(false)
+  const canGovern = governs(access)
 
   return (
     <div className="flex flex-col gap-4 h-full">
@@ -97,30 +113,7 @@ function PanelContent({
           <h2 className="font-bold text-base text-tx truncate">
             {domain.name}
           </h2>
-          <Badge
-            variant={
-              access === 'admin'
-                ? 'blue'
-                : access === 'owner'
-                  ? 'purple'
-                  : access === 'maintainer'
-                    ? 'yellow'
-                    : access === 'member'
-                      ? 'green'
-                      : 'gray'
-            }
-            className="mt-1 text-[10px]"
-          >
-            {access === 'admin'
-              ? 'Admin'
-              : access === 'owner'
-                ? 'Owner'
-                : access === 'maintainer'
-                  ? 'Maintainer'
-                  : access === 'member'
-                    ? 'Member'
-                    : 'No Access'}
-          </Badge>
+          <AccessBadge access={access} className="mt-1 text-[10px]" />
         </div>
         <button
           type="button"
@@ -137,27 +130,15 @@ function PanelContent({
         {domain.description}
       </p>
 
-      {/* Owner */}
-      <div>
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-tx3 mb-2">
-          Owner
-        </p>
-        <div className="flex items-center gap-2">
-          <Avatar name={domain.owner_username} size={20} />
-          <span className="text-xs text-tx2">
-            {domain.owner_username}
-          </span>
-        </div>
-      </div>
+      <Owners domain={domain} />
 
       {/* Keyed by domain, so nothing typed or refused in one shows in the next. The
           prefixes keep the two siblings' keys apart: equal keys leave old rows behind. */}
       {access !== 'none' && (
-        <DomainMembers key={`members-${domain.id}`} domain={domain} canManage={canManageMembers} />
+        <DomainMembers key={`members-${domain.id}`} domain={domain} canManage={canGovern} />
       )}
 
-      {/* Owner: edit button */}
-      {isOwner && (
+      {canGovern && (
         <div className="border-t border-line pt-3 mt-auto">
           <Button
             variant="secondary"

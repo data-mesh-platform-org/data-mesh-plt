@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DomainsList from './index'
 import { useAuth } from '../../contexts/AuthContext'
 import { del, get, patch } from '../../lib/api'
-import { makeDomain, makeUser } from '../../test/fixtures'
+import { makeDomain, makeMember, makeUser } from '../../test/fixtures'
+import type { User } from '../../types'
 
 vi.mock('../../lib/api', () => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
@@ -14,14 +15,14 @@ beforeEach(() => {
     path === '/users'
       ? []
       : [
-          makeDomain(),
-          makeDomain({ id: 'd2', name: 'Risco', members: [{ user_id: 'u3', username: 'carol', role: 'member' }] }),
+          makeDomain({ members: [...makeDomain().members, makeMember('member', 'u5', 'dave')] }),
+          makeDomain({ id: 'd2', name: 'Risco', members: [makeMember('member', 'u3', 'carol')] }),
         ],
   )
 })
 
-/** Opens Sales, which alice (u1) owns and bob (u2) is a member of, as this user. */
-async function openSales(id: string, role: string) {
+/** Opens Sales as this user: alice (u1) owns it, bob (u2) is a Steward, dave (u5) a Member. */
+async function openSales(id: string, role: User['role'] = 'USER') {
   vi.mocked(useAuth).mockReturnValue({ user: makeUser({ id, role }) } as never)
   const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 1 } } })
   render(
@@ -41,13 +42,41 @@ const listed = () => screen.queryAllByText(/^Members \(/).length > 0
 describe('DomainsList', () => {
   it.each([
     ['a platform admin', 'u9', 'PLATFORM_ADMIN', { listed: true, adds: true, edits: true }],
-    ['the registered owner', 'u1', 'DATA_CONSUMER', { listed: true, adds: true, edits: true }],
-    ['a Data Owner member', 'u2', 'DATA_OWNER', { listed: true, adds: true, edits: false }],
-    ['any other member', 'u2', 'DATA_STEWARD', { listed: true, adds: false, edits: false }],
-    ['a Data Owner of another domain', 'u9', 'DATA_OWNER', { listed: false, adds: false, edits: false }],
-  ])('shows %s what they may do', async (_, id, role, expected) => {
+    ['an Owner', 'u1', 'USER', { listed: true, adds: true, edits: true }],
+    ['a Steward', 'u2', 'USER', { listed: true, adds: false, edits: false }],
+    ['a Member', 'u5', 'USER', { listed: true, adds: false, edits: false }],
+    ['someone outside', 'u9', 'USER', { listed: false, adds: false, edits: false }],
+  ] as const)('shows %s what they may do', async (_, id, role, expected) => {
     await openSales(id, role)
     expect({ listed: listed(), adds: adds(), edits: edits() }).toEqual(expected)
+  })
+
+  it('counts and filters the domains by the role in each', async () => {
+    await openSales('u2')
+    const tabs = (name: string) => screen.queryAllByRole('button', { name })
+    expect(tabs('Steward (1)')).not.toHaveLength(0)
+    expect(tabs('Owner (0)')).toHaveLength(0)
+    fireEvent.click(tabs('Steward (1)')[0])
+    expect(screen.getAllByTestId('domain-card').map((card) => card.dataset.access)).toEqual(['steward'])
+  })
+
+  it('lists every Owner of the open domain', async () => {
+    const members = [makeMember('owner', 'u1', 'alice'), makeMember('owner', 'u4', 'erin'), makeMember('member', 'u5', 'dave')]
+    vi.mocked(get).mockResolvedValue([makeDomain({ members })])
+    await openSales('u9')
+    const [owners] = screen.getAllByRole('list', { name: 'Owners' })
+    expect(within(owners).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/alice$/),
+      expect.stringMatching(/erin$/),
+    ])
+    expect(screen.queryByText('No owner')).not.toBeInTheDocument()
+  })
+
+  it('says when the open domain has no Owner', async () => {
+    vi.mocked(get).mockResolvedValue([makeDomain({ members: [makeMember('steward', 'u2', 'bob')] })])
+    await openSales('u9')
+    expect(screen.getAllByText('No owner')).not.toHaveLength(0)
+    expect(screen.queryByRole('list', { name: 'Owners' })).not.toBeInTheDocument()
   })
 
   it('shows only the members of the domain that is open', async () => {

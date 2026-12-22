@@ -12,13 +12,6 @@ import { Empty, Panel } from './Panel'
 // Published contracts are read by everyone: no one needs an invitation.
 const PUBLISHED: ReadonlySet<DataContract['status']> = new Set(['active', 'deprecated', 'retired'])
 
-const ROLE_LABELS: Record<string, string> = {
-  PLATFORM_ADMIN: 'Admin',
-  DATA_OWNER: 'Owner',
-  DATA_STEWARD: 'Steward',
-  DATA_CONSUMER: 'Consumer',
-}
-
 function StakeholderRow({ s, onRemove }: { s: Stakeholder; onRemove?: () => void }) {
   const by = s.assigned_by_username ? `Invited by ${s.assigned_by_username}` : undefined
   return (
@@ -26,7 +19,7 @@ function StakeholderRow({ s, onRemove }: { s: Stakeholder; onRemove?: () => void
       <Avatar name={s.username} />
       <span className="min-w-0 truncate text-tx">{s.username}</span>
       <span className="ml-auto shrink-0 text-xs text-tx3" title={by}>
-        {ROLE_LABELS[s.role] ?? s.role} · {relativeTime(s.assigned_at).toLowerCase()}
+        {s.role === 'PLATFORM_ADMIN' && 'Admin · '}{relativeTime(s.assigned_at).toLowerCase()}
       </span>
       {onRemove && (
         <button

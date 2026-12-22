@@ -2,20 +2,15 @@ import { useState, useMemo } from 'react'
 import { DomainIcon } from '../../components/icons'
 import { useAllDomains, useRetryDomainIdentity } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { getDomainAccess, managesMembers } from '../../lib/domains'
+import { ACCESS_LABELS, getDomainAccess } from '../../lib/domains'
 import type { DomainAccess } from '../../types'
 import DomainCard from './DomainCard'
 import DomainPanel from './DomainPanel'
 
-type FilterTab = 'all' | Exclude<DomainAccess, 'none'>
+type AccessTab = Exclude<DomainAccess, 'none'>
+type FilterTab = 'all' | AccessTab
 
-const FILTER_LABELS: Record<FilterTab, string> = {
-  all: 'All',
-  admin: 'Admin',
-  owner: 'Owner',
-  maintainer: 'Maintainer',
-  member: 'Member',
-}
+const ACCESS_TABS: AccessTab[] = ['admin', 'owner', 'steward', 'member']
 
 export default function DomainsList() {
   const { user } = useAuth()
@@ -28,7 +23,7 @@ export default function DomainsList() {
     () =>
       domains.map((d) => ({
         domain: d,
-        access: user ? getDomainAccess(d, user.id, user.role) : ('none' as DomainAccess),
+        access: getDomainAccess(d, user),
       })),
     [domains, user],
   )
@@ -48,10 +43,7 @@ export default function DomainsList() {
   const filterTabs = useMemo(
     () => [
       { id: 'all' as FilterTab, label: 'All', count: domains.length },
-      { id: 'admin' as FilterTab, label: 'Admin', count: counts.admin ?? 0 },
-      { id: 'owner' as FilterTab, label: 'Owner', count: counts.owner ?? 0 },
-      { id: 'maintainer' as FilterTab, label: 'Maintainer', count: counts.maintainer ?? 0 },
-      { id: 'member' as FilterTab, label: 'Member', count: counts.member ?? 0 },
+      ...ACCESS_TABS.map((id) => ({ id, label: ACCESS_LABELS[id], count: counts[id] ?? 0 })),
     ],
     [counts, domains.length],
   )
@@ -151,7 +143,7 @@ export default function DomainsList() {
             <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-line2 text-tx3">
               <DomainIcon size={24} />
               <p className="text-sm">
-                {filter === 'all' ? 'No domains exist yet.' : `No domains with "${FILTER_LABELS[filter]}" access.`}
+                {filter === 'all' ? 'No domains exist yet.' : `No domains with "${ACCESS_LABELS[filter]}" access.`}
               </p>
             </div>
           ) : (
@@ -180,7 +172,6 @@ export default function DomainsList() {
           <DomainPanel
             domain={selectedEntry.domain}
             access={selectedEntry.access}
-            canManageMembers={managesMembers(selectedEntry.domain, user)}
             onClose={() => setSelectedId(null)}
           />
         )}

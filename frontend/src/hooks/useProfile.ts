@@ -1,11 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { get, patch } from '../lib/api'
-import type { Domain } from '../types'
+import type { UserDomain } from '../types'
 
 export function useUserDomains(userId: string | undefined) {
   return useQuery({
     queryKey: ['users', userId, 'domains'],
-    queryFn: () => get<Domain[]>(`/users/${userId}/domains`),
+    queryFn: () => get<UserDomain[]>(`/users/${userId}/domains`),
     enabled: !!userId,
   })
 }

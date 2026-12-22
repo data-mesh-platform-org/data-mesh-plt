@@ -2,10 +2,13 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import PortAccess from './PortAccess'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
-import { makeAccessRequest, makeInput, makeOutput, makeProduct } from '../../test/fixtures'
-import type { AccessRequest, InputPort, OutputPort } from '../../types'
+import { makeAccessRequest, makeInput, makeOutput, makeProduct, makeUser, makeUserDomain } from '../../test/fixtures'
+import type { AccessRequest, InputPort, OutputPort, UserDomain } from '../../types'
 
 vi.mock('../../hooks/useAccess', () => ({ useAccessRequests: vi.fn(), useDecideAccessRequest: vi.fn() }))
+let domains: UserDomain[] = []
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: makeUser() }) }))
+vi.mock('../../hooks/useProfile', () => ({ useUserDomains: () => ({ data: domains }) }))
 
 // The modal has its own tests; here it only shows what it was opened with.
 vi.mock('./RequestAccessModal', () => ({
@@ -33,7 +36,10 @@ function setup(
   render(<PortAccess product={of} port={port} kind={kind} />)
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  domains = [makeUserDomain('steward', { id: 'd9' })]
+})
 
 describe('PortAccess on an output port', () => {
   const approved = (over: Partial<AccessRequest> = {}) => [
@@ -94,6 +100,26 @@ describe('PortAccess on an output port', () => {
     expect(screen.getByTestId('modal')).toHaveTextContent('domain=d9 renews=r2')
   })
 
+  it('shows the access of a domain to its Members, without giving it up or renewing it', () => {
+    domains = [makeUserDomain('member', { id: 'd9' })]
+    const mine = approved({ grantee_user_id: null, grantee_domain_id: 'd9', expires_at: inDays(3) })
+    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine })
+    expect(screen.getByText('Approved · analyst')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it("acts on the person's own access when their domain also has one", () => {
+    domains = [makeUserDomain('member', { id: 'd9' })]
+    const mine = [
+      ...approved({ id: 'r2', grantee_user_id: null, grantee_domain_id: 'd9', role: 'read' }),
+      ...approved(),
+    ]
+    setup(makeOutput({ name: 'exposicao', access: 'approved' }), { mine })
+    expect(screen.getByText('Approved · analyst')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Relinquish' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('You will no longer read')
+  })
+
   it('shows a pending request', () => {
     setup(makeOutput({ name: 'exposicao', access: 'pending' }))
     expect(screen.getByText('Pending')).toBeInTheDocument()
@@ -139,12 +165,22 @@ describe('PortAccess on an output port', () => {
 
 describe('PortAccess on an input port', () => {
   it("requests the producer's port for the consuming domain", () => {
+    domains = [makeUserDomain('steward', { id: 'd1' })]
     setup(makeInput({ name: 'cad', access: 'none', access_target: { product_id: 'p9', port_name: 'exposicao' } }), {
       kind: 'input',
     })
     expect(screen.getByText('No access')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Request access for Risco' }))
     expect(screen.getByTestId('modal')).toHaveTextContent('p9/exposicao domain=d1 renews=')
+  })
+
+  it('offers no request for a domain the caller is only a Member of', () => {
+    domains = [makeUserDomain('member', { id: 'd1' })]
+    setup(makeInput({ name: 'cad', access: 'none', access_target: { product_id: 'p9', port_name: 'exposicao' } }), {
+      kind: 'input',
+    })
+    expect(screen.getByText('No access')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   it("shows the domain's approved access without relinquishing it from here", () => {
