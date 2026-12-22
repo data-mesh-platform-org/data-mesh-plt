@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { DomainIcon } from '../../components/icons'
 import { useAllDomains, useRetryDomainIdentity } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { getDomainAccess } from '../../lib/domains'
+import { getDomainAccess, managesMembers } from '../../lib/domains'
 import type { DomainAccess } from '../../types'
 import DomainCard from './DomainCard'
 import DomainPanel from './DomainPanel'
@@ -178,6 +178,7 @@ export default function DomainsList() {
           <DomainPanel
             domain={selectedEntry.domain}
             access={selectedEntry.access}
+            canManageMembers={managesMembers(selectedEntry.domain, user)}
             onClose={() => setSelectedId(null)}
           />
         )}

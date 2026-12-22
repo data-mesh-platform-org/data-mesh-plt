@@ -3,6 +3,7 @@ from typing import Callable
 
 from fastapi import Depends, HTTPException
 
+from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
 from backend.domain.value_objects.user_role import UserRole
 from backend.interface.security import get_current_user
@@ -36,3 +37,13 @@ async def is_domain_member(user_id: uuid.UUID, domain_id: uuid.UUID, db) -> bool
         domain_id,
     )
     return row is not None
+
+
+def may_manage_members(user: User, domain: Domain) -> bool:
+    """Admins, the domain's registered owner whatever their platform role, and
+    the Data Owners who are members of it."""
+    if user.role == UserRole.PLATFORM_ADMIN or domain.owner_id == user.id:
+        return True
+    return user.role == UserRole.DATA_OWNER and any(
+        m.user_id == user.id for m in domain.members
+    )

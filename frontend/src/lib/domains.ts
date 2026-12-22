@@ -14,6 +14,17 @@ export function getDomainAccess(
 }
 
 /**
+ * Whether the user adds, changes and removes the domain's members: a platform
+ * admin, its registered owner, or a Data Owner who is a member. The API refuses
+ * everyone else.
+ */
+export function managesMembers(domain: DomainWithMembers, user: Pick<User, 'id' | 'role'> | null): boolean {
+  if (!user) return false
+  if (user.role === 'PLATFORM_ADMIN' || domain.owner_id === user.id) return true
+  return user.role === 'DATA_OWNER' && domain.members.some((m) => m.user_id === user.id)
+}
+
+/**
  * The contracts a user may build a data product on: those of a domain they
  * belong to, or every one for a platform admin. Active contracts come first.
  * `keepId` (the contract a product already uses) is always kept, at the top,

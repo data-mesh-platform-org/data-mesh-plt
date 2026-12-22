@@ -18,6 +18,7 @@ const MEMBER_ROLE_VARIANT = {
 interface DomainPanelProps {
   domain: DomainWithMembers
   access: DomainAccess
+  canManageMembers: boolean
   onClose: () => void
 }
 
@@ -87,6 +88,7 @@ function EditDomainModal({
 function PanelContent({
   domain,
   access,
+  canManageMembers,
   onClose,
 }: DomainPanelProps) {
   const [addOpen, setAddOpen] = useState(false)
@@ -164,7 +166,7 @@ function PanelContent({
             <p className="text-[10px] font-semibold uppercase tracking-wider text-tx3">
               Members ({domain.members.length})
             </p>
-            {isOwner && (
+            {canManageMembers && (
               <button
                 type="button"
                 onClick={() => setAddOpen(true)}
@@ -191,7 +193,7 @@ function PanelContent({
                     <Badge variant={MEMBER_ROLE_VARIANT[m.role]} className="text-[9px]">
                       {m.role.charAt(0).toUpperCase() + m.role.slice(1)}
                     </Badge>
-                    {isOwner && (
+                    {canManageMembers && (
                       <button
                         type="button"
                         onClick={() => removeMember.mutate(m.user_id)}
