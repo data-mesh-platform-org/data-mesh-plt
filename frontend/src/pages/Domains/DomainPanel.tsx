@@ -1,19 +1,13 @@
 import { useState } from 'react'
-import { useRemoveDomainMember } from '../../hooks/useDomainMembers'
 import { useUpdateDomain } from '../../hooks/useDomains'
 import type { DomainWithMembers, DomainAccess } from '../../types'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import { Input, Textarea } from '../../components/ui/Input'
-import AddMemberModal from './AddMemberModal'
+import DomainMembers from './DomainMembers'
 import { Avatar } from '../../components/ui/Glyphs'
-import { CloseIcon, EditIcon, UserPlusIcon } from '../../components/icons'
-
-const MEMBER_ROLE_VARIANT = {
-  maintainer: 'yellow',
-  member: 'green',
-} as const
+import { CloseIcon, EditIcon } from '../../components/icons'
 
 interface DomainPanelProps {
   domain: DomainWithMembers
@@ -91,12 +85,9 @@ function PanelContent({
   canManageMembers,
   onClose,
 }: DomainPanelProps) {
-  const [addOpen, setAddOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
-  const removeMember = useRemoveDomainMember(domain.id)
 
   const isOwner = access === 'owner' || access === 'admin'
-  const canSeeMembers = access !== 'none'
 
   return (
     <div className="flex flex-col gap-4 h-full">
@@ -159,56 +150,10 @@ function PanelContent({
         </div>
       </div>
 
-      {/* Members */}
-      {canSeeMembers && (
-        <div className="flex-1 min-h-0">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-tx3">
-              Members ({domain.members.length})
-            </p>
-            {canManageMembers && (
-              <button
-                type="button"
-                onClick={() => setAddOpen(true)}
-                className="flex items-center gap-1 text-[10px] font-medium text-accent-fg hover:text-tx dark:text-accent-fg"
-              >
-                <UserPlusIcon size={11} />
-                Add
-              </button>
-            )}
-          </div>
-          <div className="space-y-2 overflow-y-auto max-h-48">
-            {domain.members.length === 0 ? (
-              <p className="text-xs text-tx3">No members yet.</p>
-            ) : (
-              domain.members.map((m) => (
-                <div key={m.user_id} className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Avatar name={m.username} size={20} />
-                    <span className="text-xs text-tx2 truncate">
-                      {m.username}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Badge variant={MEMBER_ROLE_VARIANT[m.role]} className="text-[9px]">
-                      {m.role.charAt(0).toUpperCase() + m.role.slice(1)}
-                    </Badge>
-                    {canManageMembers && (
-                      <button
-                        type="button"
-                        onClick={() => removeMember.mutate(m.user_id)}
-                        className="text-tx3 hover:text-bad transition-colors text-xs leading-none"
-                        aria-label={`Remove ${m.username}`}
-                      >
-                        <CloseIcon size={12} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+      {/* Keyed by domain, so nothing typed or refused in one shows in the next. The
+          prefixes keep the two siblings' keys apart: equal keys leave old rows behind. */}
+      {access !== 'none' && (
+        <DomainMembers key={`members-${domain.id}`} domain={domain} canManage={canManageMembers} />
       )}
 
       {/* Owner: edit button */}
@@ -226,8 +171,7 @@ function PanelContent({
         </div>
       )}
 
-      <AddMemberModal domain={domain} open={addOpen} onClose={() => setAddOpen(false)} />
-      <EditDomainModal key={domain.id} domain={domain} open={editOpen} onClose={() => setEditOpen(false)} />
+      <EditDomainModal key={`edit-${domain.id}`} domain={domain} open={editOpen} onClose={() => setEditOpen(false)} />
     </div>
   )
 }
