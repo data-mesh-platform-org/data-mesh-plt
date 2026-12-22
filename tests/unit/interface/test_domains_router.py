@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.postgres import get_db_connection
@@ -48,7 +49,7 @@ def _domain(**kw) -> Domain:
 
 
 def _member() -> DomainMember:
-    return DomainMember(user_id=USER_ID, username="alice", role="member")
+    return DomainMember(user_id=USER_ID, username="alice", role=DomainRole.MEMBER)
 
 
 def _admin() -> User:
@@ -202,18 +203,31 @@ def test_update_domain_member(admin_client):
     app.dependency_overrides[get_update_domain_member_use_case] = lambda: mock_uc
     resp = admin_client.patch(
         f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}",
-        json={"role": "maintainer"},
+        json={"role": "steward"},
     )
     assert resp.status_code == 200
     assert resp.json()["username"] == "alice"
 
 
+@pytest.mark.parametrize("role", list(DomainRole))
+def test_a_member_gets_each_role_of_the_domain(admin_client, role):
+    use_case = AsyncMock()
+    use_case.execute.return_value = DomainMember(USER_ID, "alice", role)
+    app.dependency_overrides[get_update_domain_member_use_case] = lambda: use_case
+    resp = admin_client.patch(
+        f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}", json={"role": role.value}
+    )
+    assert (resp.status_code, resp.json()["role"]) == (200, role.value)
+    assert use_case.execute.await_args.kwargs["role"] is role
+
+
+@pytest.mark.parametrize("role", ["boss", "maintainer"])
 @pytest.mark.parametrize("verb", ["post", "patch"])
-def test_an_unknown_member_role_is_422(admin_client, verb):
+def test_an_unknown_member_role_is_422(admin_client, verb, role):
     use_case = AsyncMock()
     use_case.execute.return_value = _member()
     path = f"/api/v1/domains/{DOMAIN_ID}/members"
-    body = {"role": "boss"}
+    body = {"role": role}
     if verb == "post":
         app.dependency_overrides[get_add_domain_member_use_case] = lambda: use_case
         body["user_id"] = str(USER_ID)

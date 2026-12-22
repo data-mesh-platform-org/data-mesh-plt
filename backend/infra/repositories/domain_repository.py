@@ -12,6 +12,7 @@ from backend.domain.interfaces.domain_repository import (
     IDomainRepository,
     UnknownUser,
 )
+from backend.domain.value_objects.domain_role import DomainRole
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -62,7 +63,7 @@ def _row_to_domain(row) -> Domain:
         DomainMember(
             user_id=uuid.UUID(str(m["user_id"])),
             username=m["username"],
-            role=m["role"],
+            role=DomainRole(m["role"]),
         )
         for m in members_data
     ]
@@ -173,7 +174,7 @@ class PostgresDomainRepository(IDomainRepository):
             ) from None
 
     async def add_member(
-        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
+        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: DomainRole
     ) -> DomainMember:
         try:
             added = await self.db.fetchrow(
@@ -200,7 +201,7 @@ class PostgresDomainRepository(IDomainRepository):
         )
 
     async def update_member_role(
-        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
+        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: DomainRole
     ) -> DomainMember | None:
         result = await self.db.execute(
             """

@@ -23,6 +23,7 @@ IMPLEMENTATION_SQL = MIGRATIONS / "20261205000001_data_products_implementation.s
 DOMAIN_IDENTITY_SQL = MIGRATIONS / "20261207000001_domain_identity.sql"
 ACCESS_REQUESTS_SQL = MIGRATIONS / "20261208000001_access_requests.sql"
 PUBLISHED_VERSIONS_SQL = MIGRATIONS / "20261222000001_published_contract_versions.sql"
+DOMAIN_ROLES_SQL = MIGRATIONS / "20261223000001_domain_roles.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
 BASE_DDL = """
@@ -158,19 +159,33 @@ CREATE TABLE iam.users (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     password_hash TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'DATA_CONSUMER'
+        CONSTRAINT users_role_check CHECK (
+            role IN ('PLATFORM_ADMIN', 'DATA_OWNER', 'DATA_STEWARD', 'DATA_CONSUMER')
+        )
 );
 ALTER TABLE catalog.domains
     ADD COLUMN description TEXT NOT NULL DEFAULT '',
-    ADD COLUMN owner_id UUID REFERENCES iam.users(id),
+    ADD COLUMN owner_id UUID REFERENCES iam.users(id) ON DELETE SET NULL,
     ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 CREATE TABLE catalog.domain_members (
     domain_id UUID NOT NULL REFERENCES catalog.domains(id) ON DELETE CASCADE,
     user_id   UUID NOT NULL REFERENCES iam.users(id) ON DELETE CASCADE,
-    role      TEXT NOT NULL DEFAULT 'member',
+    role      TEXT NOT NULL DEFAULT 'member'
+        CONSTRAINT chk_domain_member_role CHECK (role IN ('maintainer', 'member')),
     PRIMARY KEY (domain_id, user_id)
 );
 """
+
+
+async def before_domain_roles(conn) -> None:
+    """The schema as it stands just before 20261223000001_domain_roles.sql."""
+    await migrated(conn)
+    await conn.execute(PEOPLE_DDL)
+
+
+async def run_domain_roles(conn) -> None:
+    await conn.execute(DOMAIN_ROLES_SQL.read_text(encoding="utf-8"))
 
 
 async def run_access_requests(conn) -> None:
@@ -178,9 +193,10 @@ async def run_access_requests(conn) -> None:
 
 
 async def with_people(conn) -> None:
-    """`migrated`, plus the users and domain members the access requests point at."""
-    await migrated(conn)
-    await conn.execute(PEOPLE_DDL)
+    """`migrated`, plus the users and the domain members, each with their role in the
+    domain."""
+    await before_domain_roles(conn)
+    await run_domain_roles(conn)
 
 
 async def with_access_requests(conn) -> None:

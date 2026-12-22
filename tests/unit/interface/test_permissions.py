@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.interface.permissions import (
@@ -58,6 +59,6 @@ def test_who_may_manage_a_domains_members(role, owns, member, allowed):
         id=uuid.uuid4(),
         name="Risco",
         owner_id=user.id if owns else uuid.uuid4(),
-        members=[DomainMember(user.id, "alice", "member")] if member else [],
+        members=[DomainMember(user.id, "alice", DomainRole.MEMBER)] if member else [],
     )
     assert may_manage_members(user, domain) is allowed

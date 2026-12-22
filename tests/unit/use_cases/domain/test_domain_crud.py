@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from backend.domain.entities.domain import Domain
+from backend.domain.entities.domain import Domain, DomainMember
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.use_cases.domain.delete import DeleteDomainUseCase
 from backend.use_cases.domain.list import ListDomainsUseCase
 from backend.use_cases.domain.names import DomainNameTaken
@@ -108,41 +109,19 @@ async def test_a_domain_that_already_shares_a_slug_stays_editable():
 # ── UpdateMember ─────────────────────────────────────────────────────────────
 
 
-async def test_update_member_role_to_maintainer():
-    from backend.domain.entities.domain import DomainMember
-
+@pytest.mark.parametrize("role", list(DomainRole))
+async def test_a_member_gets_the_new_role(role):
     repo = AsyncMock()
-    domain_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    member = DomainMember(user_id=user_id, username="alice", role="maintainer")
+    domain_id, user_id = uuid.uuid4(), uuid.uuid4()
+    member = DomainMember(user_id=user_id, username="alice", role=role)
     repo.update_member_role.return_value = member
     result = await UpdateDomainMemberUseCase(repo).execute(
-        domain_id=domain_id, user_id=user_id, role="maintainer"
+        domain_id=domain_id, user_id=user_id, role=role
     )
-    assert result.role == "maintainer"
-
-
-async def test_update_member_role_to_member():
-    from backend.domain.entities.domain import DomainMember
-
-    repo = AsyncMock()
-    domain_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    member = DomainMember(user_id=user_id, username="alice", role="member")
-    repo.update_member_role.return_value = member
-    result = await UpdateDomainMemberUseCase(repo).execute(
-        domain_id=domain_id, user_id=user_id, role="member"
+    assert result is member
+    repo.update_member_role.assert_awaited_once_with(
+        domain_id=domain_id, user_id=user_id, role=role
     )
-    assert result.role == "member"
-
-
-async def test_update_member_raises_400_on_invalid_role():
-    repo = AsyncMock()
-    with pytest.raises(HTTPException) as exc:
-        await UpdateDomainMemberUseCase(repo).execute(
-            domain_id=uuid.uuid4(), user_id=uuid.uuid4(), role="owner"
-        )
-    assert exc.value.status_code == 400
 
 
 async def test_update_member_raises_404_when_member_not_found():
@@ -150,6 +129,6 @@ async def test_update_member_raises_404_when_member_not_found():
     repo.update_member_role.return_value = None
     with pytest.raises(HTTPException) as exc:
         await UpdateDomainMemberUseCase(repo).execute(
-            domain_id=uuid.uuid4(), user_id=uuid.uuid4(), role="member"
+            domain_id=uuid.uuid4(), user_id=uuid.uuid4(), role=DomainRole.MEMBER
         )
     assert exc.value.status_code == 404

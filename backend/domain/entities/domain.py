@@ -2,12 +2,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
+from backend.domain.value_objects.domain_role import DomainRole
+
 
 @dataclass
 class DomainMember:
     user_id: uuid.UUID
     username: str
-    role: str  # 'maintainer' | 'member'
+    role: DomainRole
 
 
 class Domain:

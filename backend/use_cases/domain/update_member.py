@@ -4,6 +4,7 @@ from fastapi import HTTPException
 
 from backend.domain.entities.domain import DomainMember
 from backend.domain.interfaces.domain_repository import IDomainRepository
+from backend.domain.value_objects.domain_role import DomainRole
 
 
 class UpdateDomainMemberUseCase:
@@ -11,12 +12,8 @@ class UpdateDomainMemberUseCase:
         self.repository = repository
 
     async def execute(
-        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
+        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: DomainRole
     ) -> DomainMember:
-        if role not in ("maintainer", "member"):
-            raise HTTPException(
-                status_code=400, detail="Role must be 'maintainer' or 'member'"
-            )
         member = await self.repository.update_member_role(
             domain_id=domain_id, user_id=user_id, role=role
         )

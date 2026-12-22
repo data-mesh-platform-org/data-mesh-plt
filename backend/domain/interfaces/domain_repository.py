@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 
 from backend.domain.entities.domain import Domain, DomainMember
+from backend.domain.value_objects.domain_role import DomainRole
 
 
 class AlreadyMember(Exception):
@@ -42,13 +43,13 @@ class IDomainRepository(ABC):
 
     @abstractmethod
     async def add_member(
-        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
+        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: DomainRole
     ) -> DomainMember:
         """Raises AlreadyMember, leaving their role as it is, or UnknownUser."""
 
     @abstractmethod
     async def update_member_role(
-        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
+        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: DomainRole
     ) -> DomainMember | None: ...
 
     @abstractmethod
