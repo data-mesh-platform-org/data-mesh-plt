@@ -384,18 +384,31 @@ class GitHubClient:
     async def set_custom_property(
         self, repo_full_name: str, name: str, value: str
     ) -> None:
-        """Set one custom property value on the repository."""
-        r = await self._write_setting(
-            "PATCH",
-            f"{_API}/repos/{repo_full_name}/properties/values",
-            {"properties": [{"property_name": name, "value": value}]},
-            "Custom properties",
-            repo_full_name,
-        )
+        """Set one custom property value on the repository, as an organization
+        actor: the platform's properties are editable by organization actors
+        only, so the repository endpoint refuses the repository permission."""
+        owner, repo = repo_full_name.split("/", 1)
+        async with self._http(10.0) as client:
+            r = await client.patch(
+                f"{_API}/orgs/{owner}/properties/values",
+                headers=self._headers,
+                json={
+                    "repository_names": [repo],
+                    "properties": [{"property_name": name, "value": value}],
+                },
+            )
+        # GitHub answers 422, not 403, to an actor that lacks the right to edit
+        # a property's values.
+        if r.status_code == 403 or (
+            r.status_code == 422 and "doesn't have permissions" in r.text
+        ):
+            raise MissingRepositoryPermission(
+                "The GitHub App needs the organization permission "
+                f"Custom properties (write) in {owner}"
+            )
         # The organization defines its properties (Terraform stack github_org);
         # GitHub rejects a value for one it never defined.
         if r.status_code == 422 and "Unexpected property" in r.text:
-            owner = repo_full_name.split("/", 1)[0]
             raise CustomPropertyUndefined(
                 f"The GitHub organization {owner} has no custom property {name}: "
                 "a platform admin must apply the Terraform stack github_org, "
