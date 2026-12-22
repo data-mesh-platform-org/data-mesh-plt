@@ -642,13 +642,18 @@ expiry" for Platform Admins.
   (Reject asks for a note);
 - a *Mine* tab, own requests with status and per-table state.
 
-**Product page, "Access" panel** (producing domain only): who reads each port,
-since when, approved by whom, until when, with Revoke and the per-table state:
-- `waiting for table in dev`;
-- `no Databricks account for ana@…`;
-- `expires in 9 days`.
+**Product page, "Access in Databricks" panel** (producing domain only): who reads each
+port, since when, approved by whom, until when, with Revoke and the per-table state.
+Each port is one row, closed unless it is the only one, with how many read it and what
+needs attention (`2 expiring soon · 1 without account`). It opens to its readers:
+those who need attention first, then domains, then people. Past 8 readers the list
+scrolls and gets a search. Each reader is one short row (`Reads in dev · waiting for
+2 tables`, `Expires in 9 days`) that opens to the rest:
+- `waiting for table pre.risco_exposicao.exposicao`;
+- `no Databricks account for ana@…`.
 
-A last section lists "Outside the platform", the unmanaged grants (B5), read-only.
+A last section, closed at first, lists "Outside the platform", the unmanaged grants
+that reach the data (B5), by principal, read-only.
 
 **Admin page, "Access reconciliation":** the last pass's summary, a Dry run button,
 and Force when the last pass stopped.
