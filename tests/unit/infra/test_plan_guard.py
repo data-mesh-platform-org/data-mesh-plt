@@ -1,19 +1,23 @@
-"""The guard between the identity stack's plan and its apply: never delete,
-review every change to something that exists, apply new domains on its own."""
+"""The guard between the identity stack's plan and its apply: delete only for a
+domain deleted in the platform whose principal owns nothing, review every change to
+something that exists, apply the rest on its own."""
 
 import json
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 STACK = Path(__file__).parents[3] / "infra/terraform/domain_identities"
 sys.path.insert(0, str(STACK))
 
-from plan_guard import classify  # noqa: E402
+from plan_guard import classify, word  # noqa: E402
 
 SP = "databricks_service_principal.domain"
 POLICY = "databricks_service_principal_federation_policy.domain"
 MEMBER = "databricks_group_member.domain"
+ASSIGNMENT = "databricks_mws_permission_assignment.domain"
 
 
 def _change(address: str, *actions: str) -> dict:
@@ -66,8 +70,9 @@ def test_no_changes_is_noop():
     verdict = classify(
         _plan(_change(f'{SP}["d1"]', "no-op"), _change("data.x", "read"))
     )
-    assert verdict == ([], [], [])
-    assert classify({"format_version": "1.2"}) == ([], [], [])
+    assert verdict == ([], [], [], [])
+    assert classify({"format_version": "1.2"}) == ([], [], [], [])
+    assert word(verdict) == "noop"
 
 
 def test_any_delete_blocks_even_with_creates():
@@ -80,13 +85,63 @@ def test_any_delete_blocks_even_with_creates():
     assert verdict.blocked == ['databricks_mws_permission_assignment.domain["d1"]']
 
 
-def _cli(tmp_path, plan: dict) -> tuple[subprocess.CompletedProcess, str]:
+def _removal(domain: str) -> list[dict]:
+    """The plan's changes for a domain that leaves the stack."""
+    return [
+        _change(f'{resource}["{domain}"]', "delete")
+        for resource in (SP, POLICY, MEMBER, ASSIGNMENT)
+    ]
+
+
+def test_a_removable_domain_goes_on_its_own():
+    verdict = classify(_plan(*_removal("d1")), ["d1"])
+    assert (verdict.blocked, len(verdict.removes)) == ([], 4)
+    assert word(verdict) == "auto"
+
+
+def test_a_domain_missing_without_a_recorded_deletion_is_blocked():
+    verdict = classify(_plan(*_removal("d1"), *_removal("d2")), ["d1"])
+    assert verdict.blocked == [c["address"] for c in _removal("d2")]
+    assert word(verdict) == "blocked"
+
+
+def test_a_replace_is_blocked_even_for_a_removable_domain():
+    plan = _plan(_change(f'{SP}["d1"]', "delete", "create"))
+    assert word(classify(plan, ["d1"])) == "blocked"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        'databricks_service_principal.other["d1"]',
+        'databricks_schema.domain["d1"]',
+        'module.x.databricks_service_principal.domain["d1"]',
+        "databricks_service_principal.domain",
+    ],
+)
+def test_nothing_else_goes_with_a_removable_domain(address):
+    assert word(classify(_plan(_change(address, "delete")), ["d1"])) == "blocked"
+
+
+def test_a_domain_deleted_and_created_again_is_auto():
+    plan = _plan(*_removal("d1"), _change(f'{SP}["d9"]', "create"))
+    assert word(classify(plan, ["d1"])) == "auto"
+
+
+def test_a_removal_with_a_change_to_another_domain_waits_for_review():
+    plan = _plan(*_removal("d1"), _change(f'{SP}["d2"]', "update"))
+    assert word(classify(plan, ["d1"])) == "review"
+
+
+def _cli(
+    tmp_path, plan: dict, *removable: str
+) -> tuple[subprocess.CompletedProcess, str]:
     plan_file = tmp_path / "plan.json"
     plan_file.write_text(json.dumps(plan), encoding="utf-8")
     output = tmp_path / "github_output"
     output.write_text("", encoding="utf-8")
     result = subprocess.run(  # noqa: S603 - the guard script, run as the workflow does
-        [sys.executable, str(STACK / "plan_guard.py"), str(plan_file)],
+        [sys.executable, str(STACK / "plan_guard.py"), str(plan_file), *removable],
         capture_output=True,
         text=True,
         env={"GITHUB_OUTPUT": str(output)},
@@ -106,3 +161,11 @@ def test_cli_fails_when_blocked(tmp_path):
     assert (result.returncode, result.stdout.strip()) == (1, "blocked")
     assert output == "verdict=blocked\n"
     assert f'{SP}["d1"]' in result.stderr
+
+
+def test_cli_takes_the_removable_domains(tmp_path):
+    result, output = _cli(tmp_path, _plan(*_removal("d1")), '["d1"]')
+    assert (result.returncode, output) == (0, "verdict=auto\n")
+    assert f'{SP}["d1"]' in result.stderr
+    result, output = _cli(tmp_path, _plan(*_removal("d1")), "[]")
+    assert (result.returncode, output) == (1, "verdict=blocked\n")

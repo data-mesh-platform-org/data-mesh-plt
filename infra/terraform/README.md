@@ -226,7 +226,7 @@ replace `dmplt-deploy-dev`, one per domain. They take every right from the group
 - `CAN_USE` on `dmplt-product-jobs`;
 - `USE_CATALOG` and `CREATE_SCHEMA` on `dev`.
 
-The stack `domain_identities` (§6) only adds each principal to the group and assigns
+The stack `domain_identities` (§6) only manages each principal's place in the group and assigns
 it to the workspace (a group assignment is not enough for the OIDC token exchange).
 The catalog grants and the policy permissions are authoritative resources of this
 stack, so no other stack writes them.
@@ -268,22 +268,28 @@ OIDC token of its domain's product repositories in the `dev` environment
 §5), is a member of `dmplt-domain-principals-dev` and is assigned to the workspace.
 
 **How it runs.** `.github/workflows/domain-identities.yml`, never by hand in normal
-operation. The platform dispatches it when a domain is created (and on an admin's
-retry); a daily run and every push to `main` touching the stack reconcile. It:
+operation. The platform dispatches it when a domain is created or deleted (and on an
+admin's retry); a daily run and every push to `main` touching the stack reconcile. It:
 
 1. reads the domains from the platform (`GET /api/v1/internal/domains`) with a
    GitHub OIDC token for the API's audience, which the platform accepts only from
-   this workflow on `main`;
-2. plans, and `plan_guard.py` classifies the plan: **blocked** when anything would
-   be deleted or replaced (the job fails), **review** when an existing principal,
-   policy or membership would change (a renamed domain renames its principal),
-   **auto** when it only creates, **noop** otherwise;
-3. applies an `auto` plan at once; a `review` plan waits in the environment
+   this workflow on `main`. The list includes the domains deleted in the platform,
+   marked `removed`, until their principal is gone;
+2. checks what each deleted domain's principal still owns (`check_removed.sh`,
+   `removable.py`): schemas, and jobs it created or runs. Those that own nothing
+   leave the stack;
+3. plans, and `plan_guard.py` classifies the plan: **blocked** when anything else
+   would be deleted, or anything replaced (the job fails), **review** when an
+   existing principal, policy or membership would change (a renamed domain renames
+   its principal), **auto** when it only creates or removes those domains, **noop**
+   otherwise;
+4. applies an `auto` plan at once; a `review` plan waits in the environment
    `domain-identities-review` for its reviewer (`github_org` variable
    `identity_reviewer`), then is planned, guarded and applied again;
-4. reports every domain's client id to the platform
+5. reports every domain's client id to the platform
    (`PUT /api/v1/internal/domains/{id}/identity`), so the domain shows "Identity
-   ready" and its repositories can be created.
+   ready" and its repositories can be created, and what became of each deleted
+   domain's principal (`PUT /api/v1/internal/domains/{id}/removal`).
 
 Both jobs sign in to Azure as `dmplt-admin` through federated credentials on the
 environments `domain-identities` and `domain-identities-review`
@@ -292,12 +298,20 @@ state account (`platform/grant-ci-permissions.sh`, grant 2b). The domain list's
 token is stored in this stack's state by the `http` data source; it expires within
 minutes and opens only the domain list.
 
-**Why it never deletes.** A principal owns the schemas its products created. An
-empty or wrong domain list from the platform must not take them away, so the guard
-refuses any delete and the principals and policies carry `prevent_destroy`.
+**When a principal is removed.** Only when the platform recorded its domain's deletion
+and it owns nothing. A principal owns the schemas its products created, and an empty or
+wrong domain list must not take them away, so a domain that is merely missing from the
+list keeps its principal and its run is blocked. The guard is the only barrier: Terraform's
+`prevent_destroy` allows no exception. The stack cannot be planned from a laptop, since the
+platform answers the domain list only to the workflow.
 
-**Removing a deleted domain's principal** (manual; until then every run fails on
-`prevent_destroy`, so do it soon after deleting the domain):
+**A deleted domain that still owns something** keeps its principal and blocks nobody. Each
+run warns with what it owns. Transfer those schemas to another owner or drop them, delete
+or take over those jobs, and the next run removes the principal.
+
+**A blocked run** means a domain left the list with no recorded deletion: deleted before
+the platform recorded deletions (v0.6.2 and earlier), or straight in the database. Find out
+why first. If the domain is really gone, remove its principal by hand:
 
 1. Transfer the schemas the principal owns in `dev` to another owner, or drop them.
 2. `terraform state rm` its four resources (`databricks_service_principal.domain`,
