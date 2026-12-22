@@ -1,5 +1,5 @@
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -10,7 +10,8 @@ from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.interface.permissions import (
-    is_domain_member,
+    domain_role,
+    domain_roles,
     may_manage_members,
     require_roles,
 )
@@ -40,6 +41,27 @@ async def test_require_roles_allows_any_of_multiple_roles():
     dep = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_STEWARD)
     result = await dep(current_user=user)
     assert result is user
+
+
+async def test_the_callers_role_in_each_of_their_domains():
+    risco, vendas = uuid.uuid4(), uuid.uuid4()
+    db = AsyncMock()
+    db.fetch.return_value = [
+        {"domain_id": risco, "role": "owner"},
+        {"domain_id": vendas, "role": "member"},
+    ]
+    assert await domain_roles(uuid.uuid4(), db) == {
+        risco: DomainRole.OWNER,
+        vendas: DomainRole.MEMBER,
+    }
+    db.fetch.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("stored", "role"), [("steward", DomainRole.STEWARD), (None, None)])
+async def test_the_callers_role_in_one_domain(stored, role):
+    db = AsyncMock()
+    db.fetchval.return_value = stored
+    assert await domain_role(uuid.uuid4(), uuid.uuid4(), db) is role
 
 
 @pytest.mark.parametrize(

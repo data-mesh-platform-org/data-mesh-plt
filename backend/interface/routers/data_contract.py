@@ -1,5 +1,6 @@
 import logging
 import uuid
+from dataclasses import replace
 from typing import Any, List
 
 import httpx
@@ -16,6 +17,7 @@ from backend.domain.contract_access import (
     can_edit,
     can_manage_stakeholders,
     can_read,
+    can_write,
     check_transition,
 )
 from backend.domain.contract_evolution import ContractEvolutionError
@@ -41,8 +43,8 @@ from backend.interface.dependencies import (
     get_update_data_contract_use_case,
 )
 from backend.interface.permissions import (
-    is_domain_member,
-    member_domain_ids,
+    domain_role,
+    domain_roles,
     require_roles,
 )
 from backend.interface.schemas.data_contract import (
@@ -78,13 +80,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-_steward_or_admin = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_STEWARD)
-_owner_or_admin = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_OWNER)
 _admin_only = require_roles(UserRole.PLATFORM_ADMIN)
-_create_contract = require_roles(
-    UserRole.PLATFORM_ADMIN, UserRole.DATA_STEWARD, UserRole.DATA_OWNER
+
+_CANNOT_CREATE = "Only Owners and Stewards of the domain can create contracts"
+_CANNOT_EDIT = "Only Owners and Stewards of its domain can change this contract"
+_CANNOT_DELETE = (
+    "Only an Owner of its domain or a platform admin can delete this contract"
 )
-_DOMAIN_RESTRICTED_ROLES = {UserRole.DATA_STEWARD, UserRole.DATA_OWNER}
 
 
 async def _push_to_github(
@@ -104,27 +106,24 @@ async def _push_to_github(
 DRAFT_UNREADABLE = (
     "This contract is a draft. Only its domain and invited reviewers can read it."
 )
-_DOMAIN_ROLES = {UserRole.DATA_STEWARD, UserRole.DATA_OWNER}
+
+
+async def _actor_in(domain_id: uuid.UUID, user: User, db) -> ContractActor:
+    """The caller as the access rules see them in one domain."""
+    if user.role == UserRole.PLATFORM_ADMIN:
+        return ContractActor(is_admin=True, role=None)
+    return ContractActor(is_admin=False, role=await domain_role(user.id, domain_id, db))
 
 
 async def _actor(
     contract: DataContract, user: User, db, stakeholder_repo
 ) -> ContractActor:
-    """The caller as the access rules see them for `contract`.
-
-    Asks only what the answer needs: membership for a steward or owner, and
-    the stakeholder row only for a draft the caller cannot read otherwise.
-    """
-    is_member = user.role in _DOMAIN_ROLES and await is_domain_member(
-        user.id, contract.domain_id, db
-    )
-    actor = ContractActor(user.role, is_member)
+    """The caller as the access rules see them for `contract`. The stakeholder row
+    is read only for a draft the caller cannot read otherwise."""
+    actor = await _actor_in(contract.domain_id, user, db)
     if not can_read(contract.status, actor):
-        actor = ContractActor(
-            user.role,
-            is_member,
-            is_stakeholder=await stakeholder_repo.is_stakeholder(contract.id, user.id),
-        )
+        invited = await stakeholder_repo.is_stakeholder(contract.id, user.id)
+        actor = replace(actor, is_stakeholder=invited)
     return actor
 
 
@@ -175,16 +174,14 @@ async def _readable(
     drafts = [c for c in contracts if c.status not in PUBLISHED_STATUSES]
     if not drafts or user.role == UserRole.PLATFORM_ADMIN:
         return contracts
-    domains = (
-        await member_domain_ids(user.id, db) if user.role in _DOMAIN_ROLES else set()
-    )
+    roles = await domain_roles(user.id, db)
     invited = await stakeholder_repo.contract_ids_of(user.id)
     return [
         c
         for c in contracts
         if can_read(
             c.status,
-            ContractActor(user.role, c.domain_id in domains, c.id in invited),
+            ContractActor(False, roles.get(c.domain_id), c.id in invited),
         )
     ]
 
@@ -237,17 +234,12 @@ def _stakeholder_to_response(s: ContractStakeholder) -> StakeholderResponseModel
 async def create_data_contract(
     body: DataContractCreateModel,
     use_case: CreateDataContractUseCase = Depends(get_create_data_contract_use_case),
-    current_user: User = Depends(_create_contract),
+    current_user: User = Depends(get_current_user),
     github: GitHubClient | None = Depends(get_github_client),
     db=Depends(get_db_connection),
 ):
-    if current_user.role in _DOMAIN_RESTRICTED_ROLES and not await is_domain_member(
-        current_user.id, body.domain_id, db
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="You are not a member of the specified domain",
-        )
+    if not can_write(await _actor_in(body.domain_id, current_user, db)):
+        raise HTTPException(status_code=403, detail=_CANNOT_CREATE)
     try:
         contract = await use_case.execute(**_content(body), created_by=current_user.id)
     except ContractTitleTaken as e:
@@ -351,22 +343,37 @@ async def get_data_contract(
     return _to_response(contract, actor)
 
 
+async def _ensure_may_update(
+    contract_id: uuid.UUID,
+    body: DataContractUpdateModel,
+    user: User,
+    get_use_case: GetDataContractUseCase,
+    db,
+) -> None:
+    """The role in the contract's domain and, when the change moves it, in the
+    domain it goes to: a contract arriving there is as good as created there."""
+    contract = await get_use_case.execute(contract_id)
+    if not contract:
+        raise HTTPException(status_code=404, detail="Data contract not found")
+    if not can_write(await _actor_in(contract.domain_id, user, db)):
+        raise HTTPException(status_code=403, detail=_CANNOT_EDIT)
+    moves = body.domain_id not in (None, contract.domain_id)
+    if moves and not can_write(await _actor_in(body.domain_id, user, db)):
+        raise HTTPException(status_code=403, detail=_CANNOT_CREATE)
+
+
 @router.put("/data-contracts/{contract_id}", response_model=DataContractResponseModel)
 async def update_data_contract(
     contract_id: uuid.UUID,
     body: DataContractUpdateModel,
     use_case: UpdateDataContractUseCase = Depends(get_update_data_contract_use_case),
     get_use_case: GetDataContractUseCase = Depends(get_get_data_contract_use_case),
-    current_user: User = Depends(_steward_or_admin),
+    current_user: User = Depends(get_current_user),
     github: GitHubClient | None = Depends(get_github_client),
     db=Depends(get_db_connection),
 ):
-    if current_user.role == UserRole.DATA_STEWARD:
-        existing = await get_use_case.execute(contract_id)
-        if not existing:
-            raise HTTPException(status_code=404, detail="Data contract not found")
-        if not await is_domain_member(current_user.id, existing.domain_id, db):
-            raise HTTPException(status_code=403, detail="Not a member of this domain")
+    if current_user.role != UserRole.PLATFORM_ADMIN:
+        await _ensure_may_update(contract_id, body, current_user, get_use_case, db)
     try:
         # Only the sent values: the use case merges them into the row it locks,
         # so a concurrent update is never overwritten with stale values.
@@ -448,17 +455,15 @@ async def delete_data_contract(
     contract_id: uuid.UUID,
     use_case: DeleteDataContractUseCase = Depends(get_delete_data_contract_use_case),
     get_use_case: GetDataContractUseCase = Depends(get_get_data_contract_use_case),
-    current_user: User = Depends(_owner_or_admin),
+    current_user: User = Depends(get_current_user),
     github: GitHubClient | None = Depends(get_github_client),
     db=Depends(get_db_connection),
 ):
     contract = await get_use_case.execute(contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Data contract not found")
-    if current_user.role == UserRole.DATA_OWNER and not await is_domain_member(
-        current_user.id, contract.domain_id, db
-    ):
-        raise HTTPException(status_code=403, detail="Not a member of this domain")
+    if not can_delete(await _actor_in(contract.domain_id, current_user, db)):
+        raise HTTPException(status_code=403, detail=_CANNOT_DELETE)
     try:
         deleted = await use_case.execute(contract_id)
     except ValueError as e:

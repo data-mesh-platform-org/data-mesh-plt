@@ -13,6 +13,7 @@ from backend.domain.entities.contract_stakeholder import ContractStakeholder
 from backend.domain.entities.contract_version import ContractVersion
 from backend.domain.entities.data_contract import DataContract
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.postgres import get_db_connection
@@ -54,6 +55,7 @@ from tests.quality_rule_builders import library_rule
 
 NOW = datetime.now(tz=timezone.utc)
 CONTRACT_ID = uuid.uuid4()
+OTHER_DOMAIN_ID = uuid.uuid4()
 DOMAIN_ID = uuid.uuid4()
 USER_ID = uuid.uuid4()
 
@@ -80,6 +82,11 @@ def _contract(**kw) -> DataContract:
         support=kw.get("support"),
         servers=kw.get("servers"),
     )
+
+
+# Anyone who is not a platform admin: what they may do comes from the domain.
+PERSON = UserRole.DATA_CONSUMER
+OWNER, STEWARD, MEMBER = DomainRole.OWNER, DomainRole.STEWARD, DomainRole.MEMBER
 
 
 def _user(role: UserRole = UserRole.PLATFORM_ADMIN) -> User:
@@ -437,14 +444,11 @@ def test_sync_with_github_returns_result(admin_client):
     assert resp.json() == {"created": 0, "updated": 0, "errors": []}
 
 
-# ── DATA_STEWARD stakeholder paths ────────────────────────────────────────────
-
-def _steward_client():
-    return _user(UserRole.DATA_STEWARD)
+# ── Stakeholders of an unknown contract, for someone who is not an admin ─────
 
 
-def test_assign_stakeholder_steward_contract_not_found(admin_client):
-    app.dependency_overrides[get_current_user] = lambda: _steward_client()
+def test_assign_stakeholder_contract_not_found(admin_client):
+    app.dependency_overrides[get_current_user] = lambda: _user(PERSON)
     mock_get = AsyncMock()
     mock_get.execute.return_value = None
     mock_assign = AsyncMock()
@@ -457,8 +461,8 @@ def test_assign_stakeholder_steward_contract_not_found(admin_client):
     assert resp.status_code == 404
 
 
-def test_remove_stakeholder_steward_contract_not_found(admin_client):
-    app.dependency_overrides[get_current_user] = lambda: _steward_client()
+def test_remove_stakeholder_contract_not_found(admin_client):
+    app.dependency_overrides[get_current_user] = lambda: _user(PERSON)
     mock_get = AsyncMock()
     mock_get.execute.return_value = None
     mock_remove = AsyncMock()
@@ -474,11 +478,8 @@ def test_remove_stakeholder_steward_contract_not_found(admin_client):
 
 @pytest.fixture
 def consumer_client():
-    """TestClient authenticated as DATA_CONSUMER with a mocked DB."""
-    mock_db = AsyncMock()
-    consumer = _user(UserRole.DATA_CONSUMER)
-    app.dependency_overrides[get_current_user] = lambda: consumer
-    app.dependency_overrides[get_db_connection] = lambda: mock_db
+    """TestClient authenticated as someone in no domain."""
+    _as()
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -625,15 +626,85 @@ def test_update_invalid_version_returns_400(admin_client):
     assert resp.status_code == 400
 
 
-@pytest.mark.parametrize("member, status", [(True, 200), (False, 403)])
-def test_steward_updates_only_a_contract_of_their_domain(admin_client, member, status):
-    app.dependency_overrides[get_current_user] = lambda: _user(UserRole.DATA_STEWARD)
-    db = AsyncMock()
-    db.fetchrow.return_value = {"?column?": 1} if member else None
-    app.dependency_overrides[get_db_connection] = lambda: db
-    resp, mock_update, _ = _put_contract(admin_client, {"title": "Orders"})
+CANNOT_EDIT = "Only Owners and Stewards of its domain can change this contract"
+CANNOT_CREATE = "Only Owners and Stewards of the domain can create contracts"
+CANNOT_DELETE = (
+    "Only an Owner of its domain or a platform admin can delete this contract"
+)
+
+
+@pytest.mark.parametrize("role, status", [
+    (OWNER, 200), (STEWARD, 200), (MEMBER, 403), (None, 403),
+])
+def test_who_updates_a_contract(consumer_client, role, status):
+    _as({DOMAIN_ID: role} if role else {})
+    resp, mock_update, _ = _put_contract(consumer_client, {"title": "Orders"})
     assert resp.status_code == status
-    assert mock_update.execute.called is member
+    assert mock_update.execute.called is (status == 200)
+    if status == 403:
+        assert resp.json()["detail"] == CANNOT_EDIT
+
+
+def test_updating_an_unknown_contract_is_404(consumer_client):
+    _as({DOMAIN_ID: OWNER})
+    mock_get, mock_update = AsyncMock(), AsyncMock()
+    mock_get.execute.return_value = None
+    app.dependency_overrides[get_get_data_contract_use_case] = lambda: mock_get
+    app.dependency_overrides[get_update_data_contract_use_case] = lambda: mock_update
+    resp = consumer_client.put(f"/api/v1/data-contracts/{CONTRACT_ID}", json={"tier": 1})
+    assert resp.status_code == 404
+    mock_update.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("there, status", [
+    (OWNER, 200), (STEWARD, 200), (MEMBER, 403), (None, 403),
+])
+def test_moving_a_contract_needs_the_role_in_both_domains(consumer_client, there, status):
+    _as({DOMAIN_ID: STEWARD} | ({OTHER_DOMAIN_ID: there} if there else {}))
+    resp, mock_update, _ = _put_contract(
+        consumer_client, {"domain_id": str(OTHER_DOMAIN_ID)}
+    )
+    assert resp.status_code == status
+    assert mock_update.execute.called is (status == 200)
+    if status == 403:
+        assert resp.json()["detail"] == CANNOT_CREATE
+
+
+def test_an_edit_that_keeps_the_domain_needs_one_role(consumer_client):
+    """The form sends the domain along with every edit."""
+    _as({DOMAIN_ID: STEWARD})
+    resp, _, _ = _put_contract(consumer_client, {"domain_id": str(DOMAIN_ID)})
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("role, status", [
+    (OWNER, 201), (STEWARD, 201), (MEMBER, 403), (None, 403),
+])
+def test_who_creates_a_contract(consumer_client, role, status):
+    _as({DOMAIN_ID: role} if role else {})
+    resp, mock_uc = _post_contract(consumer_client, {"fields": []}, {"properties": []})
+    assert resp.status_code == status
+    assert mock_uc.execute.called is (status == 201)
+    if status == 403:
+        assert resp.json()["detail"] == CANNOT_CREATE
+
+
+@pytest.mark.parametrize("role, status", [
+    (OWNER, 204), (STEWARD, 403), (MEMBER, 403), (None, 403),
+])
+def test_who_deletes_a_contract(consumer_client, role, status):
+    _as({DOMAIN_ID: role} if role else {})
+    mock_get, mock_delete = AsyncMock(), AsyncMock()
+    mock_get.execute.return_value = _contract()
+    mock_delete.execute.return_value = True
+    app.dependency_overrides[get_get_data_contract_use_case] = lambda: mock_get
+    app.dependency_overrides[get_delete_data_contract_use_case] = lambda: mock_delete
+    app.dependency_overrides[get_github_client] = lambda: None
+    resp = consumer_client.delete(f"/api/v1/data-contracts/{CONTRACT_ID}")
+    assert resp.status_code == status
+    assert mock_delete.execute.called is (status == 204)
+    if status == 403:
+        assert resp.json()["detail"] == CANNOT_DELETE
 
 
 def test_rename_removes_the_file_at_the_locked_path(admin_client):
@@ -741,22 +812,31 @@ DRAFT_MESSAGE = (
     "This contract is a draft. Only its domain and invited reviewers can read it."
 )
 READ_PATHS = ["", "/yaml", "/versions", "/versions/1.0.0/yaml"]
-OTHER_DOMAIN_ID = uuid.uuid4()
 
 
-def _as(role: UserRole, member_domains=()):
-    """Act as `role`, a member of `member_domains` (membership answered by the db)."""
+def _as(roles=None, admin=False):
+    """Act as someone with `roles`, by domain (answered by the db), or as an admin."""
     db = AsyncMock()
-    domains = set(member_domains)
+    held = {d: role.value for d, role in (roles or {}).items()}
 
-    async def fetchrow(_sql, _user_id, domain_id, *args):
-        return {"?column?": 1} if domain_id in domains else None
+    async def fetchval(_sql, _user_id, domain_id):
+        return held.get(domain_id)
 
-    db.fetchrow = AsyncMock(side_effect=fetchrow)
-    db.fetch = AsyncMock(return_value=[{"domain_id": d} for d in domains])
-    app.dependency_overrides[get_current_user] = lambda: _user(role)
+    db.fetchval = AsyncMock(side_effect=fetchval)
+    db.fetch = AsyncMock(
+        return_value=[{"domain_id": d, "role": role} for d, role in held.items()]
+    )
+    who = _user(UserRole.PLATFORM_ADMIN if admin else PERSON)
+    app.dependency_overrides[get_current_user] = lambda: who
     app.dependency_overrides[get_db_connection] = lambda: db
     return db
+
+
+def _as_one(role):
+    """Act as "admin", or with one role in the contract's domain, or in none."""
+    if role == "admin":
+        return _as(admin=True)
+    return _as({DOMAIN_ID: role} if role else {})
 
 
 def _reads(contract, stakeholder=False):
@@ -813,17 +893,14 @@ def test_invited_consumer_reads_the_draft(consumer_client, path):
     assert resp.status_code == 200
 
 
-def test_member_consumer_does_not_read_a_draft(consumer_client):
-    _as(UserRole.DATA_CONSUMER, member_domains={DOMAIN_ID})
-    _reads(_contract(status="draft"), stakeholder=False)
-    resp = consumer_client.get(f"/api/v1/data-contracts/{CONTRACT_ID}")
-    assert resp.status_code == 403
-
-
-@pytest.mark.parametrize("role", [UserRole.DATA_STEWARD, UserRole.DATA_OWNER])
-@pytest.mark.parametrize("member, code", [(True, 200), (False, 403)])
-def test_the_domain_reads_its_drafts(consumer_client, role, member, code):
-    _as(role, member_domains={DOMAIN_ID} if member else ())
+@pytest.mark.parametrize("roles, code", [
+    ({DOMAIN_ID: OWNER}, 200),
+    ({DOMAIN_ID: STEWARD}, 200),
+    ({DOMAIN_ID: MEMBER}, 403),
+    ({OTHER_DOMAIN_ID: OWNER}, 403),
+])
+def test_who_in_the_domain_reads_its_drafts(consumer_client, roles, code):
+    _as(roles)
     _reads(_contract(status="draft"), stakeholder=False)
     resp = consumer_client.get(f"/api/v1/data-contracts/{CONTRACT_ID}")
     assert resp.status_code == code
@@ -849,7 +926,7 @@ def test_list_shows_published_in_full_and_hides_unreadable_drafts(consumer_clien
 
 
 def test_list_shows_a_steward_the_drafts_of_their_domain(consumer_client):
-    _as(UserRole.DATA_STEWARD, member_domains={DOMAIN_ID})
+    _as({DOMAIN_ID: STEWARD, OTHER_DOMAIN_ID: MEMBER})
     mine = _contract(id=uuid.uuid4(), status="draft")
     other = _in_domain(_contract(id=uuid.uuid4(), status="draft"), OTHER_DOMAIN_ID)
     _list([mine, other])
@@ -857,14 +934,21 @@ def test_list_shows_a_steward_the_drafts_of_their_domain(consumer_client):
     assert [c["id"] for c in listed] == [str(mine.id)]
 
 
-def test_list_hides_domain_drafts_from_a_member_consumer(consumer_client):
-    _as(UserRole.DATA_CONSUMER, member_domains={DOMAIN_ID})
+def test_the_contract_list_reads_the_roles_once(consumer_client):
+    db = _as({DOMAIN_ID: STEWARD})
+    _list([_contract(id=uuid.uuid4(), status="draft") for _ in range(20)])
+    assert len(consumer_client.get("/api/v1/data-contracts").json()) == 20
+    assert (db.fetch.await_count, db.fetchval.await_count) == (1, 0)
+
+
+def test_list_hides_domain_drafts_from_a_plain_member(consumer_client):
+    _as({DOMAIN_ID: MEMBER})
     _list([_contract(status="draft")])
     assert consumer_client.get("/api/v1/data-contracts").json() == []
 
 
 def test_list_of_published_contracts_asks_nothing_more(consumer_client):
-    db = _as(UserRole.DATA_STEWARD)
+    db = _as({DOMAIN_ID: STEWARD})
     sr = _list([_contract(status="active"), _contract(id=uuid.uuid4(), status="retired")])
     assert len(consumer_client.get("/api/v1/data-contracts").json()) == 2
     sr.contract_ids_of.assert_not_called()
@@ -895,22 +979,23 @@ def _status_change(current, result_status=None):
     return update_uc, github
 
 
-@pytest.mark.parametrize("role, member, current, target, code", [
-    (UserRole.DATA_STEWARD, True, "draft", "in_review", 200),
-    (UserRole.DATA_STEWARD, True, "in_review", "draft", 200),
-    (UserRole.DATA_STEWARD, True, "in_review", "active", 403),
-    (UserRole.DATA_STEWARD, False, "draft", "in_review", 403),
-    (UserRole.DATA_OWNER, True, "in_review", "active", 200),
-    (UserRole.DATA_OWNER, True, "in_review", "draft", 200),
-    (UserRole.DATA_OWNER, True, "active", "retired", 200),
-    (UserRole.DATA_OWNER, False, "in_review", "active", 403),
-    (UserRole.PLATFORM_ADMIN, False, "in_review", "active", 200),
-    (UserRole.PLATFORM_ADMIN, False, "active", "draft", 409),
-    (UserRole.DATA_OWNER, True, "retired", "active", 409),
-    (UserRole.DATA_CONSUMER, True, "draft", "in_review", 403),
+@pytest.mark.parametrize("role, current, target, code", [
+    (STEWARD, "draft", "in_review", 200),
+    (STEWARD, "in_review", "draft", 200),
+    (STEWARD, "in_review", "active", 403),
+    (OWNER, "draft", "in_review", 200),
+    (OWNER, "in_review", "active", 200),
+    (OWNER, "in_review", "draft", 200),
+    (OWNER, "active", "retired", 200),
+    (OWNER, "retired", "active", 409),
+    (MEMBER, "draft", "in_review", 403),
+    (None, "draft", "in_review", 403),
+    (None, "in_review", "active", 403),
+    ("admin", "in_review", "active", 200),
+    ("admin", "active", "draft", 409),
 ])
-def test_status_change(consumer_client, role, member, current, target, code):
-    _as(role, member_domains={DOMAIN_ID} if member else ())
+def test_status_change(consumer_client, role, current, target, code):
+    _as_one(role)
     update_uc, github = _status_change(current, target)
     resp = consumer_client.post(STATUS_PATH, json={"status": target})
     assert resp.status_code == code
@@ -924,6 +1009,19 @@ def test_status_change(consumer_client, role, member, current, target, code):
     else:
         update_uc.execute.assert_not_called()
         github.push.assert_not_called()
+
+
+@pytest.mark.parametrize("domain_id, code", [(DOMAIN_ID, 200), (OTHER_DOMAIN_ID, 403)])
+def test_the_role_counts_only_in_its_own_domain(consumer_client, domain_id, code):
+    """An Owner of one domain who is a Steward of another approves only in the first."""
+    _as({DOMAIN_ID: OWNER, OTHER_DOMAIN_ID: STEWARD})
+    update_uc, _ = _status_change("in_review", "active")
+    app.dependency_overrides[get_get_data_contract_use_case]().execute.return_value = (
+        _in_domain(_contract(status="in_review"), domain_id)
+    )
+    resp = consumer_client.post(STATUS_PATH, json={"status": "active"})
+    assert resp.status_code == code
+    assert update_uc.execute.called is (code == 200)
 
 
 def test_status_change_explains_the_refusal(admin_client):
@@ -996,28 +1094,29 @@ def test_create_is_always_a_draft(admin_client):
 NOTHING = {"edit": False, "delete": False, "transitions": [], "manage_stakeholders": False}
 
 
-@pytest.mark.parametrize("role, member, stakeholder, status, expected", [
-    (UserRole.DATA_STEWARD, True, False, "draft",
+@pytest.mark.parametrize("role, stakeholder, status, expected", [
+    (STEWARD, False, "draft",
      {"edit": True, "delete": False, "transitions": ["in_review"],
       "manage_stakeholders": True}),
-    (UserRole.DATA_STEWARD, True, False, "in_review",
+    (STEWARD, False, "in_review",
      {"edit": False, "delete": False, "transitions": ["draft"],
       "manage_stakeholders": True}),
-    (UserRole.DATA_OWNER, True, False, "in_review",
+    (OWNER, False, "in_review",
      {"edit": False, "delete": True, "transitions": ["draft", "active"],
+      "manage_stakeholders": True}),
+    (OWNER, False, "active",
+     {"edit": True, "delete": True, "transitions": ["deprecated", "retired"],
       "manage_stakeholders": False}),
-    (UserRole.DATA_OWNER, True, False, "active",
-     {"edit": False, "delete": True, "transitions": ["deprecated", "retired"],
-      "manage_stakeholders": False}),
-    (UserRole.DATA_STEWARD, False, True, "in_review", NOTHING),  # invited, other domain
-    (UserRole.DATA_CONSUMER, False, False, "active", NOTHING),
-    (UserRole.PLATFORM_ADMIN, False, False, "retired",
+    (None, True, "in_review", NOTHING),  # invited, of another domain
+    (MEMBER, False, "active", NOTHING),
+    (None, False, "active", NOTHING),
+    ("admin", False, "retired",
      {"edit": False, "delete": True, "transitions": [], "manage_stakeholders": False}),
 ])
 def test_detail_carries_the_callers_permissions(
-    consumer_client, role, member, stakeholder, status, expected
+    consumer_client, role, stakeholder, status, expected
 ):
-    _as(role, member_domains={DOMAIN_ID} if member else ())
+    _as_one(role)
     _reads(_contract(status=status), stakeholder=stakeholder)
     resp = consumer_client.get(f"/api/v1/data-contracts/{CONTRACT_ID}")
     assert resp.status_code == 200
@@ -1025,7 +1124,7 @@ def test_detail_carries_the_callers_permissions(
 
 
 def test_status_response_carries_the_new_permissions(consumer_client):
-    _as(UserRole.DATA_OWNER, member_domains={DOMAIN_ID})
+    _as({DOMAIN_ID: OWNER})
     _status_change("in_review", "active")
     resp = consumer_client.post(STATUS_PATH, json={"status": "active"})
     assert resp.json()["permissions"]["transitions"] == ["deprecated", "retired"]
@@ -1097,15 +1196,15 @@ def test_stakeholders_frozen_once_published(admin_client, method, status):
     remove_uc.execute.assert_not_called()
 
 
-@pytest.mark.parametrize("role, member, post_code, delete_code", [
-    (UserRole.DATA_STEWARD, True, 201, 204),
-    (UserRole.DATA_STEWARD, False, 403, 403),
-    (UserRole.DATA_OWNER, True, 403, 403),
-    (UserRole.DATA_CONSUMER, True, 403, 403),
-    (UserRole.PLATFORM_ADMIN, False, 201, 204),
+@pytest.mark.parametrize("role, post_code, delete_code", [
+    (STEWARD, 201, 204),
+    (OWNER, 201, 204),
+    (MEMBER, 403, 403),
+    (None, 403, 403),
+    ("admin", 201, 204),
 ])
-def test_who_invites(consumer_client, role, member, post_code, delete_code):
-    _as(role, member_domains={DOMAIN_ID} if member else ())
+def test_who_invites(consumer_client, role, post_code, delete_code):
+    _as_one(role)
     assign_uc, remove_uc, _ = _stakeholder_calls(status="in_review")
     post = consumer_client.post(STAKEHOLDERS_PATH, json={"user_id": str(USER_ID)})
     delete = consumer_client.delete(f"{STAKEHOLDERS_PATH}/{USER_ID}")

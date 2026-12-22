@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException
 
 from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.user_role import UserRole
 from backend.interface.security import get_current_user
 
@@ -27,16 +28,28 @@ async def member_domain_ids(user_id: uuid.UUID, db) -> set[uuid.UUID]:
     return {row["domain_id"] for row in rows}
 
 
-async def is_domain_member(user_id: uuid.UUID, domain_id: uuid.UUID, db) -> bool:
-    row = await db.fetchrow(
+async def domain_roles(user_id: uuid.UUID, db) -> dict[uuid.UUID, DomainRole]:
+    """The user's role in each of their domains, in one query."""
+    rows = await db.fetch(
+        "SELECT domain_id, role FROM catalog.domain_members WHERE user_id = $1;",
+        user_id,
+    )
+    return {row["domain_id"]: DomainRole(row["role"]) for row in rows}
+
+
+async def domain_role(
+    user_id: uuid.UUID, domain_id: uuid.UUID, db
+) -> DomainRole | None:
+    """The user's role in one domain; None outside it."""
+    role = await db.fetchval(
         """
-        SELECT 1 FROM catalog.domain_members
+        SELECT role FROM catalog.domain_members
         WHERE user_id = $1 AND domain_id = $2;
         """,
         user_id,
         domain_id,
     )
-    return row is not None
+    return DomainRole(role) if role else None
 
 
 def may_manage_members(user: User, domain: Domain) -> bool:
