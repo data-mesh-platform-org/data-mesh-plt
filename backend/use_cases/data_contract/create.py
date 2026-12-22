@@ -3,6 +3,7 @@ from typing import Any
 
 from backend.domain.entities.data_contract import DataContract
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
+from backend.use_cases.data_contract.titles import check_contract_title
 from backend.use_cases.data_contract.versioning import (
     apply_evolution,
     validate_new_version,
@@ -33,6 +34,7 @@ class CreateDataContractUseCase:
             raise ValueError("Data contract title cannot be empty")
         validate_new_version(version, None)
         async with self.repository.transaction():
+            await check_contract_title(self.repository, title, domain_id)
             contract = await self.repository.create(
                 title=title,
                 version=version,

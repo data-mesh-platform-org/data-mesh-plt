@@ -26,6 +26,7 @@ from backend.interface.dependencies import (
 )
 from backend.interface.security import get_current_user
 from backend.main import app
+from backend.use_cases.domain.names import DomainNameTaken
 
 NOW = datetime.now(tz=timezone.utc)
 DOMAIN_ID = uuid.uuid4()
@@ -107,6 +108,23 @@ def test_create_domain_with_owner(admin_client):
         json={"name": "Ops", "description": "Operations", "owner_id": str(USER_ID)},
     )
     assert resp.status_code == 201
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [(DomainNameTaken("taken"), 409), (ValueError("no letters"), 400)],
+)
+def test_a_refused_domain_name_says_why(admin_client, error, status):
+    mock_uc = MagicMock()
+    mock_uc.repository.get_by_id = AsyncMock(return_value=_domain(name="Old"))
+    mock_uc.execute = AsyncMock(side_effect=error)
+    app.dependency_overrides[get_create_domain_use_case] = lambda: mock_uc
+    app.dependency_overrides[get_update_domain_use_case] = lambda: mock_uc
+    app.dependency_overrides[get_data_contract_repository] = lambda: AsyncMock()
+    created = admin_client.post("/api/v1/domains", json={"name": "X"})
+    renamed = admin_client.put(f"/api/v1/domains/{DOMAIN_ID}", json={"name": "X"})
+    for resp in (created, renamed):
+        assert (resp.status_code, resp.json()["detail"]) == (status, str(error))
 
 
 def test_update_domain(admin_client):

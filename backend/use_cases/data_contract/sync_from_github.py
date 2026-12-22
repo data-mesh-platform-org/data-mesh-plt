@@ -18,10 +18,12 @@ from backend.use_cases.data_contract.contract_document import (
 )
 from backend.use_cases.data_contract.odcs import to_odcs
 from backend.use_cases.data_contract.parsed_contract import ParsedContract
+from backend.use_cases.data_contract.titles import check_contract_title
 from backend.use_cases.data_contract.versioning import (
     apply_evolution,
     validate_new_version,
 )
+from backend.use_cases.domain.names import check_domain_name
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,7 @@ class SyncFromGitHubUseCase:
         existing = await self.domain_repo.find_by_name(name)
         if existing:
             return existing.id
+        await check_domain_name(self.domain_repo, name)
         created = await self.domain_repo.create(
             name=name, description="", owner_id=None
         )
@@ -100,6 +103,9 @@ class SyncFromGitHubUseCase:
             validate_new_version(parsed.version, current)
             # Inside the transaction, so a rejected file leaves no new domain.
             domain_id = await self._resolve_domain_id(parsed.domain_name)
+            await check_contract_title(
+                self.repository, parsed.title, domain_id, current
+            )
             stored = await self.repository.upsert(
                 contract_id=parsed.id,
                 domain_id=domain_id,

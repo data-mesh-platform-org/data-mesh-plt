@@ -68,6 +68,7 @@ from backend.use_cases.data_contract.get_version_yaml import (
 from backend.use_cases.data_contract.list import ListDataContractsUseCase
 from backend.use_cases.data_contract.list_versions import ListContractVersionsUseCase
 from backend.use_cases.data_contract.sync_from_github import SyncFromGitHubUseCase
+from backend.use_cases.data_contract.titles import ContractTitleTaken
 from backend.use_cases.data_contract.update import UpdateDataContractUseCase
 from backend.use_cases.data_contract.yaml_builder import assemble_yaml
 from backend.use_cases.stakeholder.assign import AssignStakeholderUseCase
@@ -249,6 +250,8 @@ async def create_data_contract(
         )
     try:
         contract = await use_case.execute(**_content(body), created_by=current_user.id)
+    except ContractTitleTaken as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     await _push_to_github(github, contract, "Add contract")
@@ -372,7 +375,7 @@ async def update_data_contract(
             changes=_content(body),
             created_by=current_user.id,
         )
-    except ContractEvolutionError as e:
+    except (ContractEvolutionError, ContractTitleTaken) as e:
         # A rejected change never reaches GitHub: the push below is skipped.
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
