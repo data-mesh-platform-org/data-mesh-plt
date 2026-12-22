@@ -1,7 +1,7 @@
 # Contract Access Layers: Readers, Approval and Owner
 
 **Date:** 2026-11-26
-**Status:** Approved by the owner (2026-11-26)
+**Status:** Approved by the owner (2026-11-26); implemented in PR #67, on `develop`, not released yet
 
 ## Why
 

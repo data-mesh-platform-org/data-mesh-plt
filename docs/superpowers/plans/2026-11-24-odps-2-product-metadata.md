@@ -1,5 +1,7 @@
 # ODPS Plan 2 — Every Other ODPS Field Implementation Plan
 
+**Status:** Implemented — PR #59 (released in v0.5.0). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give the data product every remaining ODPS v1.1.0 field (structured description, version, type, tenant, tags, synonyms, context, team, support, custom properties, authoritative definitions, management ports, and the extra port fields), drop `data_contracts_id` and the `platform.control_*` tables, and add the "More ODPS fields" section to the product form.

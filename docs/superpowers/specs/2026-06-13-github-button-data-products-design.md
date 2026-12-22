@@ -1,6 +1,7 @@
 # GitHub Button on Data Products Pages — Design Spec
 
 **Date:** 2026-06-13
+**Status:** Implemented — PR #21 (released in v0.2.7)
 
 ## Summary
 

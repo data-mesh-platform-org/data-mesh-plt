@@ -1,5 +1,7 @@
 # Scaffolds Plan 3: Create a Product's Repository From the Platform Implementation Plan
 
+**Status:** Implemented — PR #69, on `develop`, not released yet. The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A "Create repository" action on the product page renders the chosen scaffold from the product and its contracts, and pushes it as one commit to the product's repository. Products no longer get repositories automatically.

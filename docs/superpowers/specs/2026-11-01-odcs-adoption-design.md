@@ -1,7 +1,7 @@
 # ODCS Adoption Design
 
 **Date:** 2026-11-01
-**Status:** Draft
+**Status:** Implemented, except plan 2 Task 7 — plans 1, 3, 4 and 5 in PRs #30, #33, #34 and #35, plan 2 Tasks 1–4 in PR #31 (released in v0.3.0). Plan 2 Task 7, which removes the legacy DCS reader, is still to do.
 **Target standard:** Open Data Contract Standard (ODCS) `v3.2.0`
 **Baseline:** `develop` at `f02160d`, 217 backend tests passing
 

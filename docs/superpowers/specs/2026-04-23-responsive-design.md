@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-23
 **Branch:** feature/login-frontpage
-**Status:** Approved
+**Status:** Implemented — PR #13 (released in v0.2.1)
 
 ## Problem
 

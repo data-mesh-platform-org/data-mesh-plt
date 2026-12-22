@@ -1,5 +1,7 @@
 # ODPS Plan 1 — Ports, Status, Domain Implementation Plan
 
+**Status:** Implemented — PR #57 (released in v0.4.4). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Turn the one-contract data product into an ODPS product with input and output ports, an ODPS status and its own domain, with rules 1–4, a contract usage endpoint, existing products migrated, and the screens to use it day to day.

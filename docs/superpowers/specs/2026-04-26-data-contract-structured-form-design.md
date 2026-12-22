@@ -2,7 +2,8 @@
 
 **Date:** 2026-04-26  
 **Branch:** feature/using-data-contract  
-**Scope:** Core ODCS fields + tier classification wizard + YAML preview (UI/DB layer only)
+**Scope:** Core ODCS fields + tier classification wizard + YAML preview (UI/DB layer only)\
+**Status:** Implemented — PR #14 (released in v0.2.2). The contract format was later moved to ODCS `v3.2.0` by the [ODCS adoption](2026-11-01-odcs-adoption-design.md).
 
 ---
 

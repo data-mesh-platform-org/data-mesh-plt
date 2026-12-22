@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-05
 **Author:** GuhBrando
-**Status:** Approved
+**Status:** Implemented — PR #4 (released in v0.1.0)
 
 ---
 

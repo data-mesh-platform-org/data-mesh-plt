@@ -1,5 +1,7 @@
 # ODCS Versioning Implementation Plan
 
+**Status:** Implemented — PR #35 (released in v0.3.0). The checkboxes below were not ticked during execution.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give every data contract an immutable ODCS version history, enforce semver on `active` and `deprecated` contracts in the update path and in sync, add the terminal `retired` status, and show the history on the detail page.
