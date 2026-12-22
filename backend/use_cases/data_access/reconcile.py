@@ -21,11 +21,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from backend.domain.entities.access_request import GrantState, RunSummary
 from backend.infra.databricks_client import DatabricksError
 from backend.infra.unity_catalog_grants import UnknownPrincipal
+from backend.use_cases.data_access.port_tables import output_snapshots, port_tables
 from backend.use_cases.data_access.principals import (
     databricks_principal,
     domain_principal,
@@ -39,7 +38,7 @@ from backend.use_cases.data_access.reconcile_core import (
     schema_of,
     stop_reason,
 )
-from backend.use_cases.data_product.locations import TARGETS, output_tables
+from backend.use_cases.data_product.locations import TARGETS
 
 if TYPE_CHECKING:
     import uuid
@@ -92,11 +91,6 @@ class _Failed:
 
     def __init__(self, error: Exception) -> None:
         self.detail = str(error)
-
-
-def _repo(product: DataProduct) -> str | None:
-    """The name of the product's repository, which names its convention schema."""
-    return product.repo_url.rstrip("/").rsplit("/", 1)[-1] if product.repo_url else None
 
 
 def _change(action: str, grant: Grant) -> dict[str, str]:
@@ -242,7 +236,7 @@ class ReconcileAccess:
         users = {u.id: u for u in await self._users.list()}
         domains = {d.id: d for d in await self._domains.list()}
         approved = await self._requests.approved()
-        snapshots = await self._snapshots(products)
+        snapshots = await output_snapshots(products, self._contracts)
         managed = {databricks_principal(u) for u in users.values()} | {
             principal
             for d in domains.values()
@@ -259,18 +253,6 @@ class ReconcileAccess:
                 needs.setdefault((product.id, *key, need.principal, need.label), need)
         return list(needs.values()), managed, products
 
-    async def _snapshots(self, products: Iterable[DataProduct]):
-        refs = list(
-            dict.fromkeys(
-                (port.contract_id, port.version)
-                for product in products
-                for port in product.output_ports
-                if port.contract_id is not None and port.version
-            )
-        )
-        yamls = await self._contracts.get_version_yamls(refs)
-        return {ref: yaml.safe_load(text) or {} for ref, text in yamls.items()}
-
     @staticmethod
     def _needs_of(
         product: DataProduct,
@@ -281,7 +263,7 @@ class ReconcileAccess:
     ) -> Iterable[_Need]:
         producing = domains.get(product.domain_id)
         members = [users[m.user_id] for m in (producing.members if producing else [])]
-        tables = output_tables(product, snapshots, _repo(product))
+        tables = port_tables(product, snapshots)
         for port in product.output_ports:
             if port.contract_id is None:
                 continue
@@ -447,8 +429,8 @@ class ReconcileAccess:
     def _unmanaged(
         changes: Changes, tables_of: dict[uuid.UUID, set[str]]
     ) -> dict[str, list[dict[str, Any]]]:
-        """Per product, the grants on its tables, their schemas and catalogs whose
-        principal the platform does not manage."""
+        """Per product, the grants on its tables, their schemas and catalogs that
+        the platform did not make."""
         found: dict[str, list[dict[str, Any]]] = {}
         for product_id, tables in tables_of.items():
             names = (

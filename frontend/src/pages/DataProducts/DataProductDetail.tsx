@@ -14,11 +14,11 @@ import { DomainChip, StatusGlyph } from '../../components/ui/Glyphs'
 import {
   ClockIcon,
   CodeFileIcon,
+  DatabricksIcon,
   EditIcon,
   ProductIcon,
   RepoIcon,
   SchemaIcon,
-  ShieldIcon,
   TrashIcon,
 } from '../../components/icons'
 import { relativeTime } from '../../lib/format'
@@ -158,7 +158,7 @@ function Rail({ product }: { product: DataProduct }) {
         <RepositoryPanel product={product} />
       </Panel>
       {producing && (
-        <Panel title="Access" icon={<ShieldIcon size={15} />}>
+        <Panel title="Access in Databricks" icon={<DatabricksIcon size={15} />}>
           <AccessPanel product={product} />
         </Panel>
       )}

@@ -18,6 +18,9 @@ SecurableKind = Literal["schema", "table", "catalog"]
 
 # The privilege the platform grants on each kind of securable.
 _MANAGED_PRIVILEGE = {"table": "SELECT", "schema": "USE_SCHEMA"}
+# Privileges that open a catalog or a schema, or add a schema, and touch no data
+# already there.
+_NO_DATA = frozenset({"USE_CATALOG", "USE_SCHEMA", "CREATE_SCHEMA", "BROWSE"})
 
 
 class Securable(NamedTuple):
@@ -35,7 +38,8 @@ class Grant(NamedTuple):
 class Changes:
     add: frozenset[Grant]
     remove: frozenset[Grant]
-    # Grants whose principal the platform does not manage: reported, never changed.
+    # Grants the platform did not make: another principal's, or a privilege it
+    # never grants, whoever holds it. Reported, never changed.
     unmanaged: frozenset[Grant]
 
 
@@ -57,6 +61,12 @@ def desired_grants(tables: Iterable[str], principals: Iterable[str]) -> set[Gran
     return grants
 
 
+def reaches_data(privilege: str) -> bool:
+    """Whether `privilege` can read or change data, or let someone do it. One
+    Databricks adds later counts, until it is known to be harmless."""
+    return privilege not in _NO_DATA
+
+
 def _platforms(grant: Grant) -> bool:
     return _MANAGED_PRIVILEGE.get(grant.securable.kind) == grant.privilege
 
@@ -72,7 +82,7 @@ def diff(desired: set[Grant], actual: set[Grant], managed: set[str]) -> Changes:
     return Changes(
         add=frozenset(desired - actual),
         remove=frozenset(managed_grants(actual, managed) - desired),
-        unmanaged=frozenset(g for g in actual if g.principal not in managed),
+        unmanaged=frozenset(actual - managed_grants(actual, managed)),
     )
 
 

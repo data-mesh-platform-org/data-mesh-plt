@@ -120,7 +120,7 @@ describe('Access requests — mine', () => {
       }),
     ])
     expect(screen.getByText('reads dev.risco_exposicao.exposicao')).toBeInTheDocument()
-    expect(screen.getByText('waiting for table in pre')).toBeInTheDocument()
+    expect(screen.getByText('waiting for table pre.risco_exposicao.exposicao')).toBeInTheDocument()
     expect(screen.getByText('no Databricks account for Cobranca')).toBeInTheDocument()
     expect(screen.getByText('error: Not applied yet')).toBeInTheDocument()
   })

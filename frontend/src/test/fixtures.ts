@@ -37,6 +37,7 @@ export function makeInput(over: Partial<InputPort> = {}): InputPort {
     custom_properties: [],
     contract: null,
     produced_by: [],
+    platforms: ['databricks'],
     ...over,
   }
 }
@@ -59,6 +60,7 @@ export function makeOutput(over: Partial<OutputPort> = {}): OutputPort {
     sbom: [],
     contract: null,
     consumed_by: [],
+    platforms: ['databricks'],
     ...over,
   }
 }

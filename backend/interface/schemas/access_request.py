@@ -116,13 +116,16 @@ class TermsModel(BaseModel):
 class AccessTermsModel(BaseModel):
     roles: list[RoleOptionModel]
     terms: TermsModel | None
+    # `catalog.schema.table` of what an approved request reads, in every
+    # environment; a table not created yet is read once it exists.
+    tables: list[str]
 
 
 class ProductAccessModel(BaseModel):
     grants: list[AccessRequestResponseModel]
     states: list[GrantStateModel]
-    # Grants on the product's tables, schemas and catalogs whose principal the
-    # platform does not manage, as the last full pass found them.
+    # Grants on the product's tables, schemas and catalogs that reach its data and
+    # that the platform did not make, as the last full pass found them.
     outside_platform: list[dict[str, Any]]
 
 

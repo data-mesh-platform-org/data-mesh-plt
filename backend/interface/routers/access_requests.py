@@ -39,6 +39,7 @@ from backend.domain.interfaces.access_request_repository import (
     LiveRequestExists,
 )
 from backend.domain.value_objects.user_role import UserRole
+from backend.infra.config import AZURE_CLIENT_ID
 from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
     get_access_request_repository,
@@ -64,12 +65,18 @@ from backend.interface.schemas.access_request import (
     TermsModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.port_tables import output_snapshots, port_tables
 from backend.use_cases.data_access.principals import (
     databricks_principal,
     domain_principal,
 )
 from backend.use_cases.data_access.reconcile import ReconcileAccess, Scope
-from backend.use_cases.data_product.locations import TARGETS
+from backend.use_cases.data_access.reconcile_core import reaches_data
+from backend.use_cases.data_product.locations import (
+    TARGETS,
+    declared_platforms,
+    only_elsewhere,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -173,9 +180,10 @@ async def get_access_terms(
     _: User = Depends(get_current_user),
 ):
     """The contract's roles (requestable or not) and terms of use, at the port's
-    pinned version."""
-    _product, port = await _output_port(product_id, port_name, products)
-    snapshot = await _snapshot(contracts, port)
+    pinned version, and the tables a request would read."""
+    product, port = await _output_port(product_id, port_name, products)
+    snapshots = await output_snapshots([product], contracts)
+    snapshot = snapshots.get((port.contract_id, port.version or ""), {})
     stated = terms(snapshot)
     return AccessTermsModel(
         roles=[RoleOptionModel.model_validate(o) for o in role_options(snapshot)],
@@ -186,6 +194,12 @@ async def get_access_terms(
         )
         if stated
         else None,
+        tables=[
+            table.locations[target]
+            for table in port_tables(product, snapshots)[port.name]
+            for target in TARGETS
+            if table.locations[target]
+        ],
     )
 
 
@@ -224,6 +238,12 @@ async def request_access(
 ):
     product, port = await _output_port(product_id, port_name, products)
     snapshot = await _snapshot(contracts, port)
+    if only_elsewhere(declared_platforms(snapshot)):
+        raise HTTPException(
+            status_code=422,
+            detail="This port's data is not in Databricks, where the platform grants"
+            " access",
+        )
     context = PortContext(
         producing_domain_id=product.domain_id,
         product_status=product.status,
@@ -489,8 +509,8 @@ async def get_product_access(
     domains=Depends(get_domain_repository),
     users=Depends(get_user_repository),
 ):
-    """The producing domain's members and admins see every grant and what the
-    platform does not manage; anyone else, only their own and their domains'."""
+    """The producing domain's members and admins see every grant, and who else
+    reaches the data; anyone else, only their own and their domains' grants."""
     product = await products.execute(product_id)
     if product is None:
         raise HTTPException(status_code=404, detail="Data product not found")
@@ -517,7 +537,11 @@ async def get_product_access(
     outside = []
     if producing:
         run = await access_requests.latest_run()
-        outside = run.unmanaged.get(str(product_id), []) if run else []
+        outside = [
+            g
+            for g in (run.unmanaged.get(str(product_id), []) if run else [])
+            if reaches_data(g["privilege"]) and g["principal"] != AZURE_CLIENT_ID
+        ]
     return ProductAccessModel(
         grants=[_response(v, _states_for(v, states, per_grant[v.id])) for v in grants],
         states=[GrantStateModel.model_validate(s) for s in states],

@@ -62,11 +62,18 @@ from backend.interface.schemas.data_product import (
     PortUsageResponseModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.port_tables import Snapshots, port_snapshots
 from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.data_product.contract_ports import ListContractPortsUseCase
 from backend.use_cases.data_product.delete import DeleteDataProductUseCase
 from backend.use_cases.data_product.get import GetDataProductUseCase
 from backend.use_cases.data_product.list import ListDataProductsUseCase
+from backend.use_cases.data_product.locations import (
+    DATABRICKS,
+    declared_platforms,
+    only_elsewhere,
+    snapshot,
+)
 from backend.use_cases.data_product.odps import odps_yaml
 from backend.use_cases.data_product.save import (
     CreateDataProductUseCase,
@@ -211,13 +218,25 @@ def _to_response(
     return response.model_copy(update={"warnings": warnings or []})
 
 
+def _platforms(port: InputPort | OutputPort, snapshots: Snapshots | None) -> list[str]:
+    """Where the port's data is: what its contract declares, else Databricks, where
+    the platform places the tables its products write. Empty when neither says, or
+    without `snapshots`."""
+    if port.contract_id is None or snapshots is None:
+        return []
+    declared = declared_platforms(snapshot(port, snapshots))
+    written = isinstance(port, OutputPort) or bool(port.produced_by)
+    return declared or ([DATABRICKS] if written else [])
+
+
 def _output_access(
     product: DataProduct,
     port: OutputPort,
     member_of: set[uuid.UUID],
     summary: dict[tuple[uuid.UUID, str], str],
+    platforms: list[str],
 ) -> str:
-    if port.contract_id is None:
+    if port.contract_id is None or only_elsewhere(platforms):
         return "not_requestable"
     if product.domain_id in member_of:
         return "own_domain"
@@ -229,10 +248,11 @@ def _input_access(
     port: InputPort,
     producers: dict[tuple[uuid.UUID, str], list[PortUsage]],
     read: dict[tuple[uuid.UUID, uuid.UUID, str], str],
+    platforms: list[str],
 ) -> tuple[str, dict | None]:
     """The consuming product's domain's access to the output port that produces
     the input's contract version, and that port."""
-    if port.contract_id is None:
+    if port.contract_id is None or only_elsewhere(platforms):
         return "not_requestable", None
     found = producers.get((port.contract_id, port.version), [])
     if not found:
@@ -251,10 +271,12 @@ async def _with_access(
     db,
     requests: IAccessRequestRepository,
     product_repo: IDataProductRepository,
+    snapshots: Snapshots | None = None,
 ) -> list[DataProductResponseModel]:
     """Each port's access, whatever the number of products: the caller's
     memberships, the producers of the inputs' contracts, the caller's requests
-    and the consuming domains' requests are one query each."""
+    and the consuming domains' requests are one query each. With the ports'
+    contracts in `snapshots`, also where each port's data is."""
     member_of = await member_domain_ids(user.id, db)
     contract_ids = {
         port.contract_id
@@ -280,16 +302,23 @@ async def _with_access(
         response = _to_response(product)
         outputs = [
             model.model_copy(
-                update={"access": _output_access(product, port, member_of, summary)}
+                update={
+                    "platforms": (platforms := _platforms(port, snapshots)),
+                    "access": _output_access(
+                        product, port, member_of, summary, platforms
+                    ),
+                }
             )
             for port, model in zip(product.output_ports, response.output_ports)
         ]
         inputs = []
         for port, model in zip(product.input_ports, response.input_ports):
-            access, target = _input_access(product, port, producers, read)
+            platforms = _platforms(port, snapshots)
+            access, target = _input_access(product, port, producers, read, platforms)
             inputs.append(
                 model.model_copy(
                     update={
+                        "platforms": platforms,
                         "access": access,
                         "access_target": AccessTargetModel(**target)
                         if target
@@ -337,11 +366,17 @@ async def get_data_product(
     db=Depends(get_db_connection),
     requests: IAccessRequestRepository = Depends(get_access_request_repository),
     product_repo: IDataProductRepository = Depends(get_data_product_repository),
+    contracts: IDataContractRepository = Depends(get_data_contract_repository),
 ):
     product = await use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
-    (response,) = await _with_access([product], user, db, requests, product_repo)
+    snapshots = await port_snapshots(
+        [*product.input_ports, *product.output_ports], contracts
+    )
+    (response,) = await _with_access(
+        [product], user, db, requests, product_repo, snapshots
+    )
     return response
 
 
