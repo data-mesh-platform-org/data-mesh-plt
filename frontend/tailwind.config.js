@@ -40,6 +40,12 @@ export default {
         dep: token('dep'),
         mute: token('mute'),
         bad: token('bad'),
+        // Databricks' own palette (Lava), on its logo and its badge only. Its primary
+        // is too light for small text, so the text takes a neighbouring shade.
+        databricks: {
+          DEFAULT: '#FF3621',
+          fg: token('databricks-fg'),
+        },
         // Legacy scales re-tuned so untouched screens share the new neutrals.
         // Light mode reads `gray`, dark mode reads `slate`.
         gray: {

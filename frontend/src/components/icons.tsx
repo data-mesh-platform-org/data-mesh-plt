@@ -126,6 +126,33 @@ export const ArrowRightIcon = icon(<path d="M3 8h10M9 4l4 4-4 4" />, 'ArrowRight
 
 export const ArrowUpRightIcon = icon(<path d="M5 11 11 5M6 5h5v5" />, 'ArrowUpRightIcon')
 
+export const GlobeIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M2.5 8h11M8 2.5c2 1.6 2.75 3.4 2.75 5.5S10 11.9 8 13.5C6 11.9 5.25 10.1 5.25 8S6 4.1 8 2.5z" />
+  </>,
+  'GlobeIcon',
+)
+
+/**
+ * The Databricks logo (Simple Icons, CC0). The exception to this set: a filled
+ * mark, in the brand's colour wherever it is shown.
+ */
+export function DatabricksIcon({ size = 16, className = '', ...props }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={`shrink-0 fill-databricks ${className}`}
+      {...props}
+    >
+      <path d="M.95 14.184L12 20.403l9.919-5.55v2.21L12 22.662l-10.484-5.96-.565.308v.77L12 24l11.05-6.218v-4.317l-.515-.309L12 19.118l-9.867-5.653v-2.21L12 16.805l11.05-6.218V6.32l-.515-.308L12 11.974 2.647 6.681 12 1.388l7.76 4.368.668-.411v-.566L12 0 .95 6.27v.72L12 13.207l9.919-5.55v2.26L12 15.52 1.516 9.56l-.565.308Z" />
+    </svg>
+  )
+}
+
 export const SunIcon = icon(
   <>
     <circle cx="8" cy="8" r="2.75" />

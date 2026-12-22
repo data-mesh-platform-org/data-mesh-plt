@@ -4,7 +4,7 @@ import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import { DomainChip, StatusGlyph } from '../../components/ui/Glyphs'
-import { ArrowRightIcon, ProductIcon } from '../../components/icons'
+import { ArrowRightIcon, ArrowUpRightIcon, DatabricksIcon, GlobeIcon, ProductIcon } from '../../components/icons'
 import { safeUrl } from '../DataContracts/contractMetadata'
 import {
   isMajorMove,
@@ -30,11 +30,46 @@ function PortList({ label, empty, children }: { label: string; empty: string; ch
   )
 }
 
-function Row({ name, port, children }: { name: string; port: InputPort | OutputPort; children: ReactNode }) {
+/**
+ * Where a port's data is. An input without a contract comes from outside. The
+ * platform places the tables of its products in Databricks; it says nothing of an
+ * output without a contract, or of an input no product writes.
+ */
+function Place({ port, kind }: { port: InputPort | OutputPort; kind: 'input' | 'output' }) {
+  if (kind === 'input' && !port.contract_id) {
+    return (
+      <Badge variant="purple" className="gap-1">
+        <GlobeIcon size={12} />
+        External
+      </Badge>
+    )
+  }
+  const placed = kind === 'output' ? port.contract_id : (port as InputPort).produced_by?.length
+  if (!placed) return null
+  return (
+    <Badge variant="orange" className="gap-1">
+      <DatabricksIcon size={12} />
+      Databricks
+    </Badge>
+  )
+}
+
+function Row({
+  name,
+  port,
+  kind,
+  children,
+}: {
+  name: string
+  port: InputPort | OutputPort
+  kind: 'input' | 'output'
+  children: ReactNode
+}) {
   return (
     <li className="rounded-lg border border-line bg-raised/40 px-3 py-2.5 text-[12.5px]">
       <div className="flex items-center gap-2">
         <span className="min-w-0 truncate font-mono font-medium text-tx">{name}</span>
+        <Place port={port} kind={kind} />
         {port.deprecated && <Badge>deprecated</Badge>}
       </div>
       <div className="mt-1 space-y-1 text-tx2">{children}</div>
@@ -85,6 +120,7 @@ function Producers({ port }: { port: InputPort }) {
   if (producers.length === 0) return <p className="text-tx3">No producer on the platform</p>
   return (
     <p>
+      <ProductIcon size={13} className="mr-1 inline-block align-[-2px] text-tx3" />
       by{' '}
       {producers.map((p, i) => (
         <span key={p.id}>
@@ -104,14 +140,34 @@ function ContractFlag({ port }: { port: InputPort }) {
   return null
 }
 
-function External({ port }: { port: InputPort }) {
+/** The site or address a link leads to; the link itself when it is not a valid URL. */
+function sourceName(url: string): string {
+  try {
+    const { protocol, hostname, pathname } = new URL(url)
+    return protocol === 'mailto:' ? pathname : hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+/** Where an external input comes from. */
+function Source({ port }: { port: InputPort }) {
   // A link a user typed: only http, https and mailto become clickable.
   const url = safeUrl(port.authoritative_definitions[0]?.url ?? '')
-  if (!url) return <p className="text-tx3">External source</p>
+  if (!url) return <p className="text-tx3">No link to the source</p>
   return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="text-tx hover:text-accent-fg hover:underline">
-      External source
-    </a>
+    <p>
+      from{' '}
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-0.5 break-all text-tx hover:text-accent-fg hover:underline"
+      >
+        {sourceName(url)}
+        <ArrowUpRightIcon size={12} />
+      </a>
+    </p>
   )
 }
 
@@ -219,7 +275,7 @@ export default function ProductLineage({
         {product.input_ports.map((port, index) => {
           const to = movable(port)
           return (
-            <Row key={port.id ?? `${port.name}-${port.version}`} name={port.name} port={port}>
+            <Row key={port.id ?? `${port.name}-${port.version}`} name={port.name} port={port} kind="input">
               {port.contract_id ? (
                 <>
                   <ContractLine port={port} />
@@ -228,7 +284,7 @@ export default function ProductLineage({
                   {to && <MoveAction to={to} label="Switch" saving={saving} onClick={() => switchTo(port, index, to)} />}
                 </>
               ) : (
-                <External port={port} />
+                <Source port={port} />
               )}
               {port.contract_id && access?.(port, 'input')}
               {removable('input', index) && (
@@ -243,7 +299,7 @@ export default function ProductLineage({
         {product.output_ports.map((port, index) => {
           const to = movable(port)
           return (
-            <Row key={port.id ?? `${port.name}-${port.version}`} name={port.name} port={port}>
+            <Row key={port.id ?? `${port.name}-${port.version}`} name={port.name} port={port} kind="output">
               {port.contract_id ? (
                 <>
                   <ContractLine port={port} />

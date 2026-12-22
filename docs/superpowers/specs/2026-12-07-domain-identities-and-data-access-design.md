@@ -615,7 +615,9 @@ alerta-limite       v1.0.0  ○ No access                [Request access]
 limites-diarios     —       No contract: cannot be requested
 ```
 
-Members of the producing domain see "Your domain" and no button.
+Members of the producing domain see "Your domain" and no button. A Databricks badge
+beside the port's name says where the access is: a contract can also declare Postgres
+or Azure servers, where an approval grants nothing.
 
 **Request access modal:**
 
@@ -659,7 +661,8 @@ that reach the data (B5), by principal, read-only.
 and Force when the last pass stopped.
 
 **Input ports:** an input port on another domain's contract shows its domain's
-access, with "Request access for <domain>".
+access, with "Request access for <domain>". An input without a contract comes from
+outside the platform: an "External" badge says so, with a link to its source.
 
 **Domains page:** the identity state (A3).
 
