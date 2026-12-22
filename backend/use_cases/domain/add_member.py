@@ -3,7 +3,11 @@ import uuid
 from fastapi import HTTPException
 
 from backend.domain.entities.domain import DomainMember
-from backend.domain.interfaces.domain_repository import IDomainRepository
+from backend.domain.interfaces.domain_repository import (
+    AlreadyMember,
+    IDomainRepository,
+    UnknownUser,
+)
 
 
 class AddDomainMemberUseCase:
@@ -16,6 +20,14 @@ class AddDomainMemberUseCase:
         domain = await self.repository.get_by_id(domain_id)
         if not domain:
             raise HTTPException(status_code=404, detail="Domain not found")
-        return await self.repository.add_member(
-            domain_id=domain_id, user_id=user_id, role=role
-        )
+        try:
+            return await self.repository.add_member(
+                domain_id=domain_id, user_id=user_id, role=role
+            )
+        except AlreadyMember:
+            raise HTTPException(
+                status_code=409,
+                detail="This person is already a member of this domain",
+            ) from None
+        except UnknownUser:
+            raise HTTPException(status_code=404, detail="User not found") from None

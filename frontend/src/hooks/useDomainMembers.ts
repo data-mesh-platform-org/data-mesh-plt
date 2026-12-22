@@ -2,8 +2,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { post, patch, del } from '../lib/api'
 import type { DomainMember } from '../types'
 
-const KEYS = {
-  all: ['domains'] as const,
+/**
+ * Reads the domains again after a change. A refusal does too, since it usually
+ * means someone else changed the members first; its error shows at once, without
+ * waiting for the list.
+ */
+function useRefreshDomains() {
+  const qc = useQueryClient()
+  const refresh = () => qc.invalidateQueries({ queryKey: ['domains'] })
+  return { onSuccess: refresh, onError: () => void refresh() }
 }
 
 export interface AddMemberInput {
@@ -12,26 +19,26 @@ export interface AddMemberInput {
 }
 
 export function useAddDomainMember(domainId: string) {
-  const qc = useQueryClient()
+  const refresh = useRefreshDomains()
   return useMutation<DomainMember, Error, AddMemberInput>({
     mutationFn: (data) => post<DomainMember>(`/domains/${domainId}/members`, data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    ...refresh,
   })
 }
 
 export function useUpdateDomainMember(domainId: string) {
-  const qc = useQueryClient()
+  const refresh = useRefreshDomains()
   return useMutation<DomainMember, Error, { userId: string; role: 'maintainer' | 'member' }>({
     mutationFn: ({ userId, role }) =>
       patch<DomainMember>(`/domains/${domainId}/members/${userId}`, { role }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    ...refresh,
   })
 }
 
 export function useRemoveDomainMember(domainId: string) {
-  const qc = useQueryClient()
+  const refresh = useRefreshDomains()
   return useMutation<void, Error, string>({
     mutationFn: (userId) => del(`/domains/${domainId}/members/${userId}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    ...refresh,
   })
 }

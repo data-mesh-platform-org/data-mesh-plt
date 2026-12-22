@@ -5,6 +5,14 @@ from datetime import datetime
 from backend.domain.entities.domain import Domain, DomainMember
 
 
+class AlreadyMember(Exception):
+    """The person is already a member of the domain."""
+
+
+class UnknownUser(Exception):
+    """No platform user has this id."""
+
+
 class IDomainRepository(ABC):
     @abstractmethod
     async def create(
@@ -35,7 +43,8 @@ class IDomainRepository(ABC):
     @abstractmethod
     async def add_member(
         self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
-    ) -> DomainMember: ...
+    ) -> DomainMember:
+        """Raises AlreadyMember, leaving their role as it is, or UnknownUser."""
 
     @abstractmethod
     async def update_member_role(

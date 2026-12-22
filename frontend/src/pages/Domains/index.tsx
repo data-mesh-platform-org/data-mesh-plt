@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { DomainIcon } from '../../components/icons'
 import { useAllDomains, useRetryDomainIdentity } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { getDomainAccess } from '../../lib/domains'
+import { getDomainAccess, managesMembers } from '../../lib/domains'
 import type { DomainAccess } from '../../types'
 import DomainCard from './DomainCard'
 import DomainPanel from './DomainPanel'
@@ -19,7 +19,7 @@ const FILTER_LABELS: Record<FilterTab, string> = {
 
 export default function DomainsList() {
   const { user } = useAuth()
-  const { data: domains = [], isLoading, error, refetch } = useAllDomains()
+  const { data: domains = [], isLoading, isLoadingError, error, refetch } = useAllDomains()
   const retryIdentity = useRetryDomainIdentity()
   const [filter, setFilter] = useState<FilterTab>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -77,7 +77,9 @@ export default function DomainsList() {
     )
   }
 
-  if (error) {
+  // Only when there is nothing to show: a failed re-read keeps the page, and the
+  // dialog open on it, with what was read before.
+  if (isLoadingError) {
     return (
       <div className="flex flex-col items-center justify-center h-48 gap-3">
         <p className="text-sm text-red-600 dark:text-red-400">
@@ -178,6 +180,7 @@ export default function DomainsList() {
           <DomainPanel
             domain={selectedEntry.domain}
             access={selectedEntry.access}
+            canManageMembers={managesMembers(selectedEntry.domain, user)}
             onClose={() => setSelectedId(null)}
           />
         )}
