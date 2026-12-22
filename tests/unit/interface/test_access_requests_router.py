@@ -89,7 +89,7 @@ def _request(**kw) -> AccessRequest:
 
 class Ctx:
     def __init__(self):
-        self.user = User(ANA, "ana", Email("ana@x.io"), role=UserRole.DATA_CONSUMER)
+        self.user = User(ANA, "ana", Email("ana@x.io"))
         # The caller's role in each of their domains.
         self.roles: dict[uuid.UUID, DomainRole] = {}
         self.product: DataProduct | None = _product()
@@ -121,9 +121,8 @@ class Ctx:
         ]
 
     def be(self, roles=None, user_id=None, admin=False):
-        """Someone with these domain roles; what their platform role says besides
-        being an admin counts for nothing."""
-        role = UserRole.PLATFORM_ADMIN if admin else UserRole.DATA_CONSUMER
+        """Someone with these domain roles."""
+        role = UserRole.PLATFORM_ADMIN if admin else UserRole.USER
         self.user = User(user_id or ANA, "ana", Email("ana@x.io"), role=role)
         self.roles = roles or {}
 

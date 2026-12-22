@@ -17,6 +17,7 @@ from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.postgres import get_db_connection
 from backend.infra.repositories.domain_repository import PostgresDomainRepository
+from backend.infra.repositories.user_repository import PostgresUserRepository
 from backend.interface.dependencies import get_github_client, get_reconcile_access
 from backend.interface.security import get_current_user
 from backend.main import app
@@ -280,6 +281,49 @@ async def test_the_only_owners_account_can_be_deleted(api):
     assert await api.roles() == {"ana": "steward"}
     assert (await _step_down(api, domain_id, api.ana, "owner")).status_code == 200
     assert await api.roles() == {"ana": "owner"}
+
+
+async def test_a_persons_domains_carry_their_role_in_each(api):
+    await api.domain(olga="owner", ana="steward")
+    api.be(api.ana)
+    [domain] = (await api.client.get(f"/users/{api.ana}/domains")).json()
+    assert (domain["name"], domain["role"]) == ("Risco", "steward")
+
+
+# --- the platform role -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stored", "given", "left"),
+    [
+        # Going back to the version before domain roles finds what it stored.
+        ("DATA_STEWARD", UserRole.USER, "DATA_STEWARD"),
+        ("DATA_OWNER", UserRole.USER, "DATA_OWNER"),
+        ("PLATFORM_ADMIN", UserRole.USER, "DATA_CONSUMER"),
+        ("DATA_STEWARD", UserRole.PLATFORM_ADMIN, "PLATFORM_ADMIN"),
+    ],
+)
+async def test_what_giving_a_platform_role_stores(conn, stored, given, left):
+    await with_people(conn)
+    ana = await _person(conn, "ana", stored)
+    user = await PostgresUserRepository(conn).assign_role(ana, given)
+    assert user.role is given
+    role = await conn.fetchval("SELECT role FROM iam.users WHERE id = $1", ana)
+    assert role == left
+
+
+@pytest.mark.parametrize("stored", ["DATA_OWNER", "DATA_STEWARD", "DATA_CONSUMER"])
+async def test_every_stored_role_but_admin_reads_as_user(conn, stored):
+    await with_people(conn)
+    ana = await _person(conn, "ana", stored)
+    users = PostgresUserRepository(conn)
+    read = [
+        await users.get_by_id(ana),
+        await users.get_by_email("ana@example.com"),
+        *await users.list(),
+        await users.update(ana, "Ana", None),
+    ]
+    assert [u.role for u in read] == [UserRole.USER] * 4
 
 
 # --- two Owners at once ---------------------------------------------------------------

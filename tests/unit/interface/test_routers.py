@@ -85,7 +85,7 @@ def _contract(**kw) -> DataContract:
 
 
 # Anyone who is not a platform admin: what they may do comes from the domain.
-PERSON = UserRole.DATA_CONSUMER
+PERSON = UserRole.USER
 OWNER, STEWARD, MEMBER = DomainRole.OWNER, DomainRole.STEWARD, DomainRole.MEMBER
 
 
@@ -351,23 +351,27 @@ def test_delete_user_not_found(admin_client):
 
 def test_assign_user_role(admin_client):
     mock_uc = AsyncMock()
-    mock_uc.execute.return_value = _user(UserRole.DATA_STEWARD)
+    mock_uc.execute.return_value = _user(UserRole.USER)
     app.dependency_overrides[get_assign_role_use_case] = lambda: mock_uc
     resp = admin_client.patch(
         f"/api/v1/users/{USER_ID}/role",
-        json={"role": "DATA_STEWARD"},
+        json={"role": "USER"},
     )
     assert resp.status_code == 200
+    assert resp.json()["role"] == "USER"
+    assert mock_uc.execute.await_args.kwargs["role"] is UserRole.USER
 
 
-def test_assign_user_role_invalid(admin_client):
+@pytest.mark.parametrize("role", ["DATA_OWNER", "DATA_STEWARD", "INVALID_ROLE"])
+def test_assign_user_role_invalid(admin_client, role):
     mock_uc = AsyncMock()
     app.dependency_overrides[get_assign_role_use_case] = lambda: mock_uc
     resp = admin_client.patch(
         f"/api/v1/users/{USER_ID}/role",
-        json={"role": "INVALID_ROLE"},
+        json={"role": role},
     )
-    assert resp.status_code == 400
+    assert (resp.status_code, resp.json()["detail"]) == (400, f"Invalid role: {role}")
+    mock_uc.execute.assert_not_awaited()
 
 
 def test_create_user_value_error(admin_client):
@@ -395,11 +399,15 @@ def test_update_user_value_error(admin_client):
 def test_get_user_domains(admin_client):
     domain_id = uuid.uuid4()
     mock_db = AsyncMock()
-    mock_db.fetch.return_value = [{"id": domain_id, "name": "Finance"}]
+    mock_db.fetch.return_value = [
+        {"id": domain_id, "name": "Finance", "role": "steward"}
+    ]
     app.dependency_overrides[get_db_connection] = lambda: mock_db
     resp = admin_client.get(f"/api/v1/users/{USER_ID}/domains")
     assert resp.status_code == 200
-    assert resp.json()[0]["name"] == "Finance"
+    assert resp.json() == [
+        {"id": str(domain_id), "name": "Finance", "role": "steward"}
+    ]
 
 
 def test_get_user_domains_empty(admin_client):
@@ -1145,7 +1153,7 @@ def _stakeholder_view(**kw):
     from backend.domain.entities.stakeholder_view import StakeholderView
 
     return StakeholderView(**{
-        "user_id": USER_ID, "username": "ana", "role": "DATA_CONSUMER",
+        "user_id": USER_ID, "username": "ana", "role": "USER",
         "assigned_by_username": "joao", "assigned_at": NOW, **kw})
 
 
@@ -1168,7 +1176,7 @@ def test_list_stakeholders(admin_client):
     assert resp.status_code == 200
     [row] = resp.json()
     assert row["username"] == "ana"
-    assert row["role"] == "DATA_CONSUMER"
+    assert row["role"] == "USER"
     assert row["assigned_by_username"] == "joao"
     assert row["user_id"] == str(USER_ID)
     sr.list_for_contract.assert_awaited_once_with(CONTRACT_ID)

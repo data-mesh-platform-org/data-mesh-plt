@@ -23,7 +23,7 @@ from backend.interface.dependencies import (
     get_user_repository,
 )
 from backend.interface.permissions import require_roles
-from backend.interface.schemas.domain import DomainResponseModel, RoleAssignModel
+from backend.interface.schemas.domain import RoleAssignModel, UserDomainModel
 from backend.interface.schemas.user import (
     ChangePasswordModel,
     UserCreateModel,
@@ -147,7 +147,7 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
 
 
-@router.get("/users/{user_id}/domains", response_model=List[DomainResponseModel])
+@router.get("/users/{user_id}/domains", response_model=List[UserDomainModel])
 async def get_user_domains(
     user_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
@@ -157,7 +157,7 @@ async def get_user_domains(
         raise HTTPException(status_code=403, detail="Insufficient permissions")
     rows = await db.fetch(
         """
-        SELECT d.id, d.name
+        SELECT d.id, d.name, dm.role
         FROM catalog.domains d
         JOIN catalog.domain_members dm ON dm.domain_id = d.id
         WHERE dm.user_id = $1
@@ -165,7 +165,7 @@ async def get_user_domains(
         """,
         user_id,
     )
-    return [DomainResponseModel(id=row["id"], name=row["name"]) for row in rows]
+    return [UserDomainModel(**dict(row)) for row in rows]
 
 
 @router.patch("/users/{user_id}/password", status_code=204)

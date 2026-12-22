@@ -29,7 +29,7 @@ async def test_require_roles_passes_when_role_matches():
 
 
 async def test_require_roles_raises_403_when_role_does_not_match():
-    user = _make_user(UserRole.DATA_CONSUMER)
+    user = _make_user(UserRole.USER)
     dep = require_roles(UserRole.PLATFORM_ADMIN)
     with pytest.raises(HTTPException) as exc:
         await dep(current_user=user)
@@ -37,8 +37,8 @@ async def test_require_roles_raises_403_when_role_does_not_match():
 
 
 async def test_require_roles_allows_any_of_multiple_roles():
-    user = _make_user(UserRole.DATA_STEWARD)
-    dep = require_roles(UserRole.PLATFORM_ADMIN, UserRole.DATA_STEWARD)
+    user = _make_user(UserRole.USER)
+    dep = require_roles(UserRole.PLATFORM_ADMIN, UserRole.USER)
     result = await dep(current_user=user)
     assert result is user
 
@@ -74,7 +74,7 @@ async def _change(domain_ids, *rule, admin=False):
         {"domain_id": RISCO, "role": "owner"},
         {"domain_id": VENDAS, "role": "steward"},
     ]
-    user = _make_user(UserRole.PLATFORM_ADMIN if admin else UserRole.DATA_CONSUMER)
+    user = _make_user(UserRole.PLATFORM_ADMIN if admin else UserRole.USER)
     await ensure_may_change_product(user, db, domain_ids, *rule)
 
 

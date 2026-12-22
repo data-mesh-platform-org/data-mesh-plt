@@ -3,6 +3,7 @@ import uuid
 from backend.domain.entities.contract_stakeholder import ContractStakeholder
 from backend.domain.entities.stakeholder_view import StakeholderView
 from backend.domain.interfaces.stakeholder_repository import IStakeholderRepository
+from backend.domain.value_objects.user_role import UserRole
 
 
 class PostgresStakeholderRepository(IStakeholderRepository):
@@ -78,4 +79,9 @@ class PostgresStakeholderRepository(IStakeholderRepository):
             """,
             contract_id,
         )
-        return [StakeholderView(**dict(row)) for row in rows]
+        return [
+            StakeholderView(
+                **{**dict(row), "role": UserRole.from_stored(row["role"]).value}
+            )
+            for row in rows
+        ]

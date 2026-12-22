@@ -341,13 +341,8 @@ def test_create_domain_dispatch_failure_still_creates(admin_client, caplog):
     assert "identity workflow" in caplog.text
 
 
-def _consumer() -> User:
-    return User(
-        id=USER_ID,
-        name="Ana",
-        email=Email("ana@example.com"),
-        role=UserRole.DATA_OWNER,
-    )
+def _ana() -> User:
+    return User(id=USER_ID, name="Ana", email=Email("ana@example.com"))
 
 
 @pytest.fixture
@@ -359,7 +354,7 @@ def domain_repo():
 
 
 def test_retry_requires_admin(admin_client, domain_repo):
-    app.dependency_overrides[get_current_user] = lambda: _consumer()
+    app.dependency_overrides[get_current_user] = lambda: _ana()
     app.dependency_overrides[get_github_client] = lambda: _github()
     resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
     assert resp.status_code == 403
@@ -519,10 +514,6 @@ def test_a_failed_reconcile_does_not_block_a_membership_change(admin_client):
 
 
 # ── Who changes a domain's members ─────────────────────────────────────────
-
-
-def _ana() -> User:
-    return User(id=USER_ID, name="Ana", email=Email("ana@example.com"))
 
 
 def _domain_where_ana_is(role: DomainRole | None) -> Domain:

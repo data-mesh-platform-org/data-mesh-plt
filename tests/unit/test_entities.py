@@ -109,12 +109,12 @@ def test_refresh_token_revoked_flag_is_stored():
 def test_user_stores_all_fields():
     uid = uuid.uuid4()
     email = Email("alice@example.com")
-    u = User(id=uid, name="Alice", email=email, password_hash="hashed!", role=UserRole.DATA_OWNER)
+    u = User(id=uid, name="Alice", email=email, password_hash="hashed!", role=UserRole.PLATFORM_ADMIN)
     assert u.id == uid
     assert u.name == "Alice"
     assert u.email is email
     assert u.password_hash == "hashed!"
-    assert u.role == UserRole.DATA_OWNER
+    assert u.role == UserRole.PLATFORM_ADMIN
 
 
 def test_user_password_hash_defaults_to_empty_string():
@@ -122,9 +122,9 @@ def test_user_password_hash_defaults_to_empty_string():
     assert u.password_hash == ""
 
 
-def test_user_role_defaults_to_data_consumer():
+def test_user_role_defaults_to_user():
     u = User(id=uuid.uuid4(), name="Carol", email=Email("carol@example.com"))
-    assert u.role == UserRole.DATA_CONSUMER
+    assert u.role == UserRole.USER
 
 
 def test_user_repr_contains_name_and_role():
@@ -163,17 +163,18 @@ def test_email_rejects_invalid_address():
 
 # ── UserRole enum ─────────────────────────────────────────────────────────────
 
-def test_user_role_platform_admin_value():
-    assert UserRole.PLATFORM_ADMIN.value == "PLATFORM_ADMIN"
+def test_a_platform_role_is_admin_or_user():
+    assert [role.value for role in UserRole] == ["PLATFORM_ADMIN", "USER"]
 
 
-def test_user_role_data_owner_value():
-    assert UserRole.DATA_OWNER.value == "DATA_OWNER"
-
-
-def test_user_role_data_steward_value():
-    assert UserRole.DATA_STEWARD.value == "DATA_STEWARD"
-
-
-def test_user_role_data_consumer_value():
-    assert UserRole.DATA_CONSUMER.value == "DATA_CONSUMER"
+@pytest.mark.parametrize(
+    ("stored", "role"),
+    [
+        ("PLATFORM_ADMIN", UserRole.PLATFORM_ADMIN),
+        ("DATA_OWNER", UserRole.USER),
+        ("DATA_STEWARD", UserRole.USER),
+        ("DATA_CONSUMER", UserRole.USER),
+    ],
+)
+def test_the_stored_role_reads_as_admin_or_user(stored, role):
+    assert UserRole.from_stored(stored) is role

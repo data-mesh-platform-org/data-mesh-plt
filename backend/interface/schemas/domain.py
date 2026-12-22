@@ -45,12 +45,15 @@ class DomainUpdateMemberModel(BaseModel):
     role: DomainRole
 
 
-# Legacy — kept for backward compatibility
-class DomainResponseModel(BaseModel):
+class UserDomainModel(BaseModel):
+    """One of a person's domains, with their role in it."""
+
     id: uuid.UUID
     name: str
+    role: DomainRole
 
 
+# Legacy — kept for backward compatibility
 class DomainMemberModel(BaseModel):
     user_id: uuid.UUID
 
