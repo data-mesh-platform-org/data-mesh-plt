@@ -26,7 +26,6 @@ from backend.domain.interfaces.access_request_repository import (
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
 from backend.domain.interfaces.data_product_repository import IDataProductRepository
 from backend.domain.interfaces.domain_repository import IDomainRepository
-from backend.domain.value_objects.user_role import UserRole
 from backend.infra.github_client import GitHubClient
 from backend.infra.postgres import get_db_connection
 from backend.interface.access_hooks import (
@@ -47,7 +46,11 @@ from backend.interface.dependencies import (
     get_reconcile_access,
     get_update_data_product_use_case,
 )
-from backend.interface.permissions import member_domain_ids
+from backend.interface.permissions import (
+    PRODUCT_DELETERS,
+    ensure_may_change_product,
+    member_domain_ids,
+)
 from backend.interface.routers.product_repository import (
     refresh_platform_files,
     repo_full_name,
@@ -84,30 +87,6 @@ from backend.use_cases.data_product.save import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-# A product belongs to its domain: the domain's owners and stewards create and edit
-# it, and only its owners delete it, as for the domain's contracts. Consumers read.
-_EDITORS = frozenset({UserRole.DATA_OWNER, UserRole.DATA_STEWARD})
-_DELETERS = frozenset({UserRole.DATA_OWNER})
-_ROLE_REFUSALS = {
-    _EDITORS: "Only Data Owners and Data Stewards of its domain can change a product",
-    _DELETERS: "Only a Data Owner of the product's domain or an admin can delete it",
-}
-
-
-async def _ensure_may_change(
-    user: User, db, domain_ids: set[uuid.UUID], roles=_EDITORS
-) -> None:
-    """403 unless the caller is an admin, or holds one of `roles` and is a member
-    of every domain in `domain_ids` (a moved product's old and new domains)."""
-    if user.role == UserRole.PLATFORM_ADMIN:
-        return
-    if user.role not in roles:
-        raise HTTPException(status_code=403, detail=_ROLE_REFUSALS[roles])
-    if not domain_ids <= await member_domain_ids(user.id, db):
-        raise HTTPException(
-            status_code=403, detail="Not a member of this product's domain"
-        )
 
 
 async def _archive_product_repo(
@@ -235,12 +214,14 @@ def _output_access(
     member_of: set[uuid.UUID],
     summary: dict[tuple[uuid.UUID, str], str],
     platforms: list[str],
+    requestable: bool,
 ) -> str:
     if port.contract_id is None or only_elsewhere(platforms):
         return "not_requestable"
     if product.domain_id in member_of:
         return "own_domain"
-    return summary.get((product.id, port.name), "none")
+    offered = "none" if requestable else "not_requestable"
+    return summary.get((product.id, port.name), offered)
 
 
 def _input_access(
@@ -249,6 +230,7 @@ def _input_access(
     producers: dict[tuple[uuid.UUID, str], list[PortUsage]],
     read: dict[tuple[uuid.UUID, uuid.UUID, str], str],
     platforms: list[str],
+    requestable: bool,
 ) -> tuple[str, dict | None]:
     """The consuming product's domain's access to the output port that produces
     the input's contract version, and that port."""
@@ -261,6 +243,8 @@ def _input_access(
         return "own_domain", None
     statuses = {read.get((product.domain_id, u.product_id, u.port_name)) for u in found}
     access = next((s for s in ("approved", "pending") if s in statuses), "none")
+    if access == "none" and not requestable:
+        return "not_requestable", None
     target = found[0]
     return access, {"product_id": target.product_id, "port_name": target.port_name}
 
@@ -271,12 +255,14 @@ async def _with_access(
     db,
     requests: IAccessRequestRepository,
     product_repo: IDataProductRepository,
+    contracts: IDataContractRepository,
     snapshots: Snapshots | None = None,
 ) -> list[DataProductResponseModel]:
     """Each port's access, whatever the number of products: the caller's
-    memberships, the producers of the inputs' contracts, the caller's requests
-    and the consuming domains' requests are one query each. With the ports'
-    contracts in `snapshots`, also where each port's data is."""
+    memberships, the producers of the inputs' contracts, the caller's requests,
+    the consuming domains' requests and the ports' published contracts are one
+    query each. With the ports' contracts in `snapshots`, also where each port's
+    data is."""
     member_of = await member_domain_ids(user.id, db)
     contract_ids = {
         port.contract_id
@@ -297,6 +283,14 @@ async def _with_access(
     )
     consuming = list(dict.fromkeys(p.domain_id for p in products if p.input_ports))
     read = await requests.domain_access(consuming, producer_ids) if producer_ids else {}
+    pinned = {
+        (port.contract_id, port.version)
+        for p in products
+        for port in [*p.input_ports, *p.output_ports]
+        if port.contract_id is not None and port.version
+    }
+    # Only an approved contract offers a request.
+    published = await contracts.published_versions(list(pinned))
     responses = []
     for product in products:
         response = _to_response(product)
@@ -305,7 +299,12 @@ async def _with_access(
                 update={
                     "platforms": (platforms := _platforms(port, snapshots)),
                     "access": _output_access(
-                        product, port, member_of, summary, platforms
+                        product,
+                        port,
+                        member_of,
+                        summary,
+                        platforms,
+                        (port.contract_id, port.version) in published,
                     ),
                 }
             )
@@ -314,7 +313,14 @@ async def _with_access(
         inputs = []
         for port, model in zip(product.input_ports, response.input_ports):
             platforms = _platforms(port, snapshots)
-            access, target = _input_access(product, port, producers, read, platforms)
+            access, target = _input_access(
+                product,
+                port,
+                producers,
+                read,
+                platforms,
+                (port.contract_id, port.version) in published,
+            )
             inputs.append(
                 model.model_copy(
                     update={
@@ -341,7 +347,7 @@ async def create_data_product(
 ):
     """Creates the product only: its repository is created from the product page
     (POST /data-products/{id}/repository), with the language chosen there."""
-    await _ensure_may_change(user, db, {body.domain_id})
+    await ensure_may_change_product(user, db, {body.domain_id})
     saved = await _saving(use_case.execute(**_fields(body)))
     return _to_response(saved.product, saved.warnings)
 
@@ -353,9 +359,10 @@ async def list_data_products(
     db=Depends(get_db_connection),
     requests: IAccessRequestRepository = Depends(get_access_request_repository),
     product_repo: IDataProductRepository = Depends(get_data_product_repository),
+    contracts: IDataContractRepository = Depends(get_data_contract_repository),
 ):
     products = await use_case.execute()
-    return await _with_access(products, user, db, requests, product_repo)
+    return await _with_access(products, user, db, requests, product_repo, contracts)
 
 
 @router.get("/data-products/{product_id}", response_model=DataProductResponseModel)
@@ -375,7 +382,7 @@ async def get_data_product(
         [*product.input_ports, *product.output_ports], contracts
     )
     (response,) = await _with_access(
-        [product], user, db, requests, product_repo, snapshots
+        [product], user, db, requests, product_repo, contracts, snapshots
     )
     return response
 
@@ -409,7 +416,7 @@ async def update_data_product(
 ):
     before = await get_use_case.execute(product_id)
     touched = {body.domain_id} | ({before.domain_id} if before else set())
-    await _ensure_may_change(user, db, touched)
+    await ensure_may_change_product(user, db, touched)
     saved = await _saving(use_case.execute(product_id, **_fields(body)))
     if saved is None:
         raise HTTPException(status_code=404, detail="Data product not found")
@@ -433,7 +440,9 @@ async def delete_data_product(
     product = await get_use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
-    await _ensure_may_change(user, db, {product.domain_id}, roles=_DELETERS)
+    await ensure_may_change_product(
+        user, db, {product.domain_id}, roles=PRODUCT_DELETERS
+    )
     await end_access_to_product(product, requests, reconcile)
     deleted = await use_case.execute(product_id)
     if not deleted:

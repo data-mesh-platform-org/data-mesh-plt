@@ -236,14 +236,17 @@ describe('canManageRepository', () => {
   ]
   const product = makeProduct({ domain_id: 'd1' })
 
-  it('lets admins and the domain owner and members manage the repository', () => {
+  it('lets admins and whoever edits the product manage the repository', () => {
     expect(canManageRepository(product, domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(true)
-    expect(canManageRepository(product, domains, { id: 'u1', role: 'user' })).toBe(true)
-    expect(canManageRepository(product, domains, { id: 'u2', role: 'user' })).toBe(true)
+    expect(canManageRepository(product, domains, { id: 'u2', role: 'DATA_OWNER' })).toBe(true)
+    expect(canManageRepository(product, domains, { id: 'u2', role: 'DATA_STEWARD' })).toBe(true)
   })
 
-  it('refuses outsiders and signed-out users', () => {
-    expect(canManageRepository(product, domains, { id: 'u9', role: 'user' })).toBe(false)
+  it('refuses consumers, whoever is not a member of the domain, and signed-out users', () => {
+    expect(canManageRepository(product, domains, { id: 'u2', role: 'DATA_CONSUMER' })).toBe(false)
+    expect(canManageRepository(product, domains, { id: 'u9', role: 'DATA_OWNER' })).toBe(false)
+    // The API reads the members only, so a registered owner outside them is refused.
+    expect(canManageRepository(product, domains, { id: 'u1', role: 'DATA_OWNER' })).toBe(false)
     expect(canManageRepository(product, domains, null)).toBe(false)
   })
 

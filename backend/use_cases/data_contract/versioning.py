@@ -7,6 +7,7 @@ entities into ODCS documents for it and records snapshots through the port.
 import uuid
 from typing import Any
 
+from backend.domain.contract_access import PUBLISHED_STATUSES
 from backend.domain.contract_evolution import (
     ContractEvolutionError,
     evolution_violation,
@@ -26,7 +27,11 @@ def baseline(
     so it sorts before any version written after it."""
     doc = document if document is not None else to_odcs(contract)
     return ContractBaseline(
-        contract.id, contract.version, dump_odcs(doc), contract.updated_at
+        contract.id,
+        contract.version,
+        dump_odcs(doc),
+        contract.updated_at,
+        published=contract.status in PUBLISHED_STATUSES,
     )
 
 
@@ -44,8 +49,9 @@ async def apply_evolution(
     current: DataContract,
     created_by: uuid.UUID | None,
 ) -> None:
-    """Refuse a change the policy forbids, then snapshot `current` when it is new
-    or its version changed.
+    """Refuse a change the policy forbids, then snapshot `current`, unless the
+    version it had is already published and did not change. Until then the
+    snapshot follows the draft, so it holds the text that gets approved.
 
     Call it after the write, inside the use case's transaction, so a refusal
     rolls the write back. Each contract is turned into ODCS once.
@@ -56,12 +62,17 @@ async def apply_evolution(
         violation = evolution_violation(previous_doc, current_doc)
         if violation:
             raise ContractEvolutionError(violation)
-        if previous.version == current.version:
+        if previous.version != current.version:
+            # A contract older than the history has no row for the version it had.
+            # The baseline is a no-op when the row exists. updated_at keeps it
+            # ordered before the new row, which gets now().
+            await repository.add_baseline_versions([baseline(previous, previous_doc)])
+        elif previous.status in PUBLISHED_STATUSES:
             return
-        # A contract older than the history has no row for the version it had.
-        # The baseline is a no-op when the row exists. updated_at keeps it
-        # ordered before the new row, which gets now().
-        await repository.add_baseline_versions([baseline(previous, previous_doc)])
     await repository.add_version(
-        current.id, current.version, dump_odcs(current_doc), created_by
+        current.id,
+        current.version,
+        dump_odcs(current_doc),
+        created_by,
+        published=current.status in PUBLISHED_STATUSES,
     )

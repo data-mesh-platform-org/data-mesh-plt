@@ -672,9 +672,10 @@ def test_odps_export_does_not_provision_a_repository(admin_client):
 
 
 def _access_client(
-    member_of=(), summary=None, domain_access=None, usage=(), servers=None
+    member_of=(), summary=None, domain_access=None, usage=(), drafts=(), servers=None
 ):
-    """`servers`: the server types of each contract version, by version."""
+    """`drafts`: the contract versions no one approved. `servers`: the server types
+    of each contract version, by version."""
     from backend.interface.dependencies import get_access_request_repository
 
     user = User(
@@ -690,18 +691,20 @@ def _access_client(
     requests.domain_access.return_value = domain_access or {}
     products = AsyncMock()
     products.list_port_usage.return_value = list(usage)
-    app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[get_db_connection] = lambda: db
-    app.dependency_overrides[get_github_client] = lambda: None
-    app.dependency_overrides[get_access_request_repository] = lambda: requests
-    app.dependency_overrides[get_data_product_repository] = lambda: products
-    contracts = AsyncMock()
+    contracts = _use(get_data_contract_repository)
+    contracts.published_versions.side_effect = lambda refs: {
+        r: DOMAIN_ID for r in refs if r[1] not in drafts
+    }
     contracts.get_version_yamls.side_effect = lambda refs: {
         ref: yaml.safe_dump({"servers": [{"type": t} for t in servers[ref[1]]]})
         for ref in refs
         if servers and ref[1] in servers
     }
-    app.dependency_overrides[get_data_contract_repository] = lambda: contracts
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_db_connection] = lambda: db
+    app.dependency_overrides[get_github_client] = lambda: None
+    app.dependency_overrides[get_access_request_repository] = lambda: requests
+    app.dependency_overrides[get_data_product_repository] = lambda: products
     return TestClient(app), requests
 
 
@@ -765,6 +768,66 @@ def test_each_output_port_carries_the_callers_access(clear_overrides):
         {mine},
         {PRODUCT_ID, other},
     )
+
+
+def test_a_port_whose_contract_is_not_approved_offers_no_request(clear_overrides):
+    outputs = [
+        OutputPort(name, CONTRACT_ID, "2.0.0", id=uuid.uuid4())
+        for name in ("new", "approved", "pending")
+    ]
+    inputs = [
+        InputPort("cad", CONTRACT_ID, "2.0.0", id=uuid.uuid4()),
+        InputPort("read", CONTRACT_ID, "3.0.0", id=uuid.uuid4()),
+    ]
+    mine, producer = uuid.uuid4(), uuid.uuid4()
+    products = [
+        _with_ports(PRODUCT_ID, DOMAIN_ID, outputs, inputs),
+        _with_ports(
+            uuid.uuid4(), mine, [OutputPort("own", CONTRACT_ID, "2.0.0", id=uuid.uuid4())]
+        ),
+    ]
+    client, _ = _access_client(
+        member_of=[mine],
+        summary={
+            (PRODUCT_ID, "approved"): "approved",
+            (PRODUCT_ID, "pending"): "pending",
+        },
+        domain_access={(DOMAIN_ID, producer, "v3"): "approved"},
+        usage=[
+            PortUsage(producer, "Exposicao", "Risco", "active", "output", port,
+                      CONTRACT_ID, version)
+            for port, version in (("v2", "2.0.0"), ("v3", "3.0.0"))
+        ],
+        drafts=("2.0.0", "3.0.0"),
+    )
+    _use(get_list_data_products_use_case).execute.return_value = products
+    body = client.get("/api/v1/data-products").json()
+    access = {p["name"]: p["access"] for b in body for p in b["output_ports"]}
+    assert access == {
+        "new": "not_requestable",
+        "approved": "approved",
+        "pending": "pending",
+        "own": "own_domain",
+    }
+    [cad, read] = body[0]["input_ports"]
+    assert (cad["access"], cad["access_target"]) == ("not_requestable", None)
+    assert read["access"] == "approved"
+
+
+def test_which_versions_are_approved_is_one_query_for_the_whole_list(clear_overrides):
+    client, _ = _access_client()
+    contracts = app.dependency_overrides[get_data_contract_repository]()
+    _use(get_list_data_products_use_case).execute.return_value = [
+        _with_ports(
+            uuid.uuid4(),
+            DOMAIN_ID,
+            [OutputPort("o", CONTRACT_ID, f"{i}.0.0", id=uuid.uuid4())],
+            [InputPort("i", CONTRACT_ID, f"{i}.1.0", id=uuid.uuid4())],
+        )
+        for i in range(5)
+    ]
+    assert client.get("/api/v1/data-products").status_code == 200
+    contracts.published_versions.assert_awaited_once()
 
 
 def test_the_detail_costs_one_summary_too(clear_overrides):

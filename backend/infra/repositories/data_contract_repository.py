@@ -70,40 +70,51 @@ class PostgresDataContractRepository(IDataContractRepository):
         version: str,
         yaml_content: str,
         created_by: uuid.UUID | None,
+        *,
+        published: bool,
     ) -> None:
-        try:
-            await self.db.execute(
-                """
-                INSERT INTO catalog.contract_versions
-                    (contract_id, version, yaml_content, created_by)
-                VALUES ($1, $2, $3, $4);
-                """,
-                contract_id,
-                version,
-                yaml_content,
-                created_by,
-            )
-        except asyncpg.UniqueViolationError:
+        written = await self.db.fetchval(
+            """
+            INSERT INTO catalog.contract_versions AS v
+                (contract_id, version, yaml_content, created_by, published)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (contract_id, version) DO UPDATE
+                SET yaml_content = EXCLUDED.yaml_content,
+                    published = EXCLUDED.published
+                WHERE NOT v.published
+            RETURNING true;
+            """,
+            contract_id,
+            version,
+            yaml_content,
+            created_by,
+            published,
+        )
+        if not written:
             raise ContractVersionConflictError(
                 f"Version {version} already exists for this contract"
-            ) from None
+            )
 
     async def add_baseline_versions(self, baselines: list[ContractBaseline]) -> None:
         if not baselines:
             return
-        contract_ids, versions, contents, created = zip(*baselines, strict=True)
-        # DO NOTHING needs no UPDATE privilege, which the history table lacks.
+        contract_ids, versions, contents, created, published = zip(
+            *baselines, strict=True
+        )
         await self.db.execute(
             """
             INSERT INTO catalog.contract_versions
-                (contract_id, version, yaml_content, created_at)
-            SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::timestamptz[])
+                (contract_id, version, yaml_content, created_at, published)
+            SELECT * FROM unnest(
+                $1::uuid[], $2::text[], $3::text[], $4::timestamptz[], $5::boolean[]
+            )
             ON CONFLICT (contract_id, version) DO NOTHING;
             """,
             list(contract_ids),
             list(versions),
             list(contents),
             list(created),
+            list(published),
         )
 
     async def list_by_ids(self, contract_ids: list[uuid.UUID]) -> list[DataContract]:
@@ -162,6 +173,25 @@ class PostgresDataContractRepository(IDataContractRepository):
             [version for _, version in refs],
         )
         return {(r["contract_id"], r["version"]): r["yaml_content"] for r in rows}
+
+    async def published_versions(
+        self, refs: list[tuple[uuid.UUID, str]]
+    ) -> dict[tuple[uuid.UUID, str], uuid.UUID]:
+        if not refs:
+            return {}
+        rows = await self.db.fetch(
+            """
+            SELECT v.contract_id, v.version, dc.domain_id
+            FROM catalog.contract_versions v
+            JOIN unnest($1::uuid[], $2::text[]) AS r(contract_id, version)
+              ON v.contract_id = r.contract_id AND v.version = r.version
+            JOIN catalog.data_contracts dc ON dc.id = v.contract_id
+            WHERE v.published;
+            """,
+            [contract_id for contract_id, _ in refs],
+            [version for _, version in refs],
+        )
+        return {(r["contract_id"], r["version"]): r["domain_id"] for r in rows}
 
     async def create(
         self,

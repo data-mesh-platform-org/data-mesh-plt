@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from backend.use_cases.data_product.locations import output_tables
+from backend.use_cases.data_product.locations import existing_repo, output_tables
 
 if TYPE_CHECKING:
     import uuid
@@ -58,5 +58,4 @@ def port_tables(
 ) -> dict[str, list[TableLocation]]:
     """Port name to its tables. The product's repository names its convention
     schema."""
-    repo = product.repo_url.rstrip("/").rsplit("/", 1)[-1] if product.repo_url else None
-    return output_tables(product, snapshots, repo)
+    return output_tables(product, snapshots, existing_repo(product))

@@ -25,6 +25,7 @@ from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
     get_access_request_repository,
     get_data_contract_repository,
+    get_data_product_repository,
     get_domain_repository,
     get_get_data_product_use_case,
     get_reconcile_access,
@@ -89,7 +90,10 @@ class Ctx:
         self.user = User(ANA, "ana", Email("ana@x.io"), role=UserRole.DATA_CONSUMER)
         self.member_of: list[uuid.UUID] = []
         self.product: DataProduct | None = _product()
+        # The other products of the platform.
+        self.others: list[DataProduct] = []
         self.snapshot: dict = {}
+        self.published = True
         self.requests = AsyncMock()
         self.requests.list_for_product.return_value = []
         self.requests.get.return_value = _view()
@@ -125,14 +129,20 @@ def ctx():
     db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in ctx.member_of]
     products = AsyncMock()
     products.execute.side_effect = lambda _id: ctx.product
+    every_product = AsyncMock()
+    every_product.list.side_effect = lambda: [ctx.product, *ctx.others]
     contracts = AsyncMock()
     contracts.get_version_yaml.side_effect = lambda *_: yaml.safe_dump(ctx.snapshot)
+    contracts.published_versions.side_effect = lambda refs: (
+        dict.fromkeys(refs, PRODUCER) if ctx.published else {}
+    )
     contracts.get_version_yamls.side_effect = lambda refs: {
         ref: yaml.safe_dump(ctx.snapshot) for ref in refs
     }
     app.dependency_overrides[get_current_user] = lambda: ctx.user
     app.dependency_overrides[get_db_connection] = lambda: db
     app.dependency_overrides[get_get_data_product_use_case] = lambda: products
+    app.dependency_overrides[get_data_product_repository] = lambda: every_product
     app.dependency_overrides[get_data_contract_repository] = lambda: contracts
     app.dependency_overrides[get_access_request_repository] = lambda: ctx.requests
     app.dependency_overrides[get_reconcile_access] = lambda: ctx.reconcile
@@ -269,6 +279,16 @@ def test_a_member_of_the_producing_domain_already_reads(client, ctx):
     )
 
 
+def test_a_port_whose_contract_is_not_approved(client, ctx):
+    ctx.published = False
+    response = _request_access(client)
+    assert (response.status_code, response.json()["detail"]) == (
+        409,
+        "This port's contract is not approved yet",
+    )
+    ctx.requests.create.assert_not_awaited()
+
+
 def test_an_unknown_port(client, ctx):
     response = client.post(
         f"/api/v1/data-products/{PRODUCT_ID}/output-ports/nope/access-requests",
@@ -383,6 +403,38 @@ def test_the_tables_a_request_gives_are_the_requested_ports_only(client, ctx):
         "pre.risco_exposicao.atraso",
         "risco_pro.credito.atraso",
     ]
+
+
+def _in_pro(schema):
+    return {
+        "servers": [
+            {
+                "type": "databricks",
+                "environment": "pro",
+                "catalog": "pro",
+                "schema": schema,
+            }
+        ]
+    }
+
+
+CONVENTION = ["dev.risco_exposicao.exposicao", "pre.risco_exposicao.exposicao"]
+
+
+def test_a_table_of_another_domains_product_is_not_among_them(client, ctx):
+    """No approval opens it, so the request does not offer it."""
+    other = _product()
+    other.id, other.domain_id = uuid.uuid4(), CONSUMER
+    other.repo_url = "https://github.com/org/dp-cobranca-fila"
+    ctx.others = [other]
+    ctx.snapshot = _in_pro("cobranca_fila")
+    assert client.get(f"{PORT}/access-terms").json()["tables"] == CONVENTION
+
+
+def test_a_table_only_an_unapproved_contract_names_is_not_among_them(client, ctx):
+    ctx.snapshot = _in_pro("credito")
+    ctx.published = False
+    assert client.get(f"{PORT}/access-terms").json()["tables"] == CONVENTION
 
 
 # --- lists --------------------------------------------------------------------------

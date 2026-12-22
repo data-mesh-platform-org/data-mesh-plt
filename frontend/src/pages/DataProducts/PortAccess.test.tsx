@@ -124,6 +124,12 @@ describe('PortAccess on an output port', () => {
     expect(screen.getByText('No contract: cannot be requested')).toBeInTheDocument()
   })
 
+  it('says a port whose contract no one approved cannot be requested', () => {
+    setup(makeOutput({ name: 'exposicao', platforms: ['databricks'], access: 'not_requestable' }))
+    expect(screen.getByText('Contract not approved yet: cannot be requested')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('says a port outside Databricks has its access managed elsewhere', () => {
     setup(makeOutput({ name: 'exposicao', platforms: ['postgres'], access: 'not_requestable' }))
     expect(screen.getByText('Access is not managed here')).toBeInTheDocument()

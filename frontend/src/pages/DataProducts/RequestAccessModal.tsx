@@ -92,6 +92,7 @@ function Roles({ roles, value, onChange }: { roles: RoleOption[]; value: string;
 /** What an approval gives: reading these tables, and where they are. */
 function Tables({ tables }: { tables: string[] }) {
   const titleId = useId()
+  if (tables.length === 0) return <p className="text-tx3">This port gives read access to no table</p>
   return (
     <div className="flex flex-col gap-1.5">
       <p id={titleId} className="text-[12px] font-medium text-tx2">

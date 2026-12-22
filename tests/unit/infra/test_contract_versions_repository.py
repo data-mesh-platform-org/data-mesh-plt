@@ -2,7 +2,6 @@ import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
-import asyncpg
 import pytest
 
 from backend.domain.contract_evolution import ContractVersionConflictError
@@ -20,33 +19,39 @@ def _db() -> MagicMock:
     return db
 
 
-async def test_add_version_maps_unique_violation_to_conflict():
+async def test_add_version_refuses_a_version_already_published():
     db = _db()
-    db.execute.side_effect = asyncpg.UniqueViolationError("duplicate key")
+    db.fetchval.return_value = None
     with pytest.raises(ContractVersionConflictError, match="1.1.0"):
-        await PostgresDataContractRepository(db).add_version(CONTRACT_ID, "1.1.0", "y", None)
+        await PostgresDataContractRepository(db).add_version(
+            CONTRACT_ID, "1.1.0", "y", None, published=True
+        )
 
 
-async def test_add_version_inserts_the_snapshot():
+async def test_add_version_writes_the_snapshot():
     db, user = _db(), uuid.uuid4()
-    await PostgresDataContractRepository(db).add_version(CONTRACT_ID, "1.1.0", "y", user)
-    sql, *params = db.execute.call_args.args
+    await PostgresDataContractRepository(db).add_version(
+        CONTRACT_ID, "1.1.0", "y", user, published=True
+    )
+    sql, *params = db.fetchval.call_args.args
     assert "INSERT INTO catalog.contract_versions" in sql
-    assert params == [CONTRACT_ID, "1.1.0", "y", user]
+    assert params == [CONTRACT_ID, "1.1.0", "y", user, True]
 
 
 async def test_add_baseline_versions_writes_all_in_one_statement():
     db, at = _db(), datetime.now(tz=timezone.utc)
     other = uuid.uuid4()
     await PostgresDataContractRepository(db).add_baseline_versions([
-        ContractBaseline(CONTRACT_ID, "1.0.0", "y", at),
-        ContractBaseline(other, "2.0.0", "z", at),
+        ContractBaseline(CONTRACT_ID, "1.0.0", "y", at, published=True),
+        ContractBaseline(other, "2.0.0", "z", at, published=False),
     ])
     db.execute.assert_awaited_once()
     sql, *params = db.execute.call_args.args
     assert "unnest" in sql
     assert "ON CONFLICT (contract_id, version) DO NOTHING" in sql
-    assert params == [[CONTRACT_ID, other], ["1.0.0", "2.0.0"], ["y", "z"], [at, at]]
+    assert params == [
+        [CONTRACT_ID, other], ["1.0.0", "2.0.0"], ["y", "z"], [at, at], [True, False],
+    ]
 
 
 async def test_add_baseline_versions_skips_an_empty_list():
@@ -124,4 +129,10 @@ async def test_get_version_yamls_reads_every_ref_in_one_query():
 async def test_get_version_yamls_skips_an_empty_list():
     db = _db()
     assert await PostgresDataContractRepository(db).get_version_yamls([]) == {}
+    db.fetch.assert_not_awaited()
+
+
+async def test_published_versions_skips_an_empty_list():
+    db = _db()
+    assert await PostgresDataContractRepository(db).published_versions([]) == {}
     db.fetch.assert_not_awaited()

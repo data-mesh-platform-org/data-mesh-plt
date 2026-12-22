@@ -70,6 +70,12 @@ describe('RequestAccessModal', () => {
     expect(screen.getByText('exposicao · Exposicao Credito (Risco)')).toBeInTheDocument()
   })
 
+  it('says when the port opens no table', () => {
+    setup({ terms: { ...TERMS, tables: [] } })
+    expect(screen.getByText('This port gives read access to no table')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Read access in Databricks to' })).not.toBeInTheDocument()
+  })
+
   it('says which tables will be read, and that they are in Databricks', () => {
     setup()
     const tables = screen.getByRole('list', { name: 'Read access in Databricks to' })

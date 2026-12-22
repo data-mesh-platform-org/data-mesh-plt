@@ -46,6 +46,14 @@ function targetOf(product: DataProduct, port: OutputPort | InputPort, kind: Prop
   }
 }
 
+/** Why no one can ask to read the port here. */
+function refusal(port: OutputPort | InputPort): string {
+  if (!port.contract_id) return 'No contract: cannot be requested'
+  const platforms = port.platforms ?? []
+  if (platforms.length > 0 && !platforms.includes('databricks')) return 'Access is not managed here'
+  return 'Contract not approved yet: cannot be requested'
+}
+
 /** Nobody new reads a retired product, so a request to it would only be refused. */
 function offersRequest(access: PortAccessState, target: Target | null, product: DataProduct, kind: Props['kind']) {
   if (kind === 'output' && product.status === 'retired') return false
@@ -113,7 +121,7 @@ export default function PortAccess({ product, port, kind }: Props) {
   const access = port.access ?? 'none'
 
   if (access === 'not_requestable') {
-    return <p className="text-tx3">{port.contract_id ? 'Access is not managed here' : 'No contract: cannot be requested'}</p>
+    return <p className="text-tx3">{refusal(port)}</p>
   }
 
   const output = kind === 'output'

@@ -163,6 +163,42 @@ def test_create_makes_the_repo_saves_the_url_commits_then_records(env):
     )
 
 
+def _be(role, member_of=()):
+    db = AsyncMock()
+    db.fetch.return_value = [{"domain_id": d} for d in member_of]
+    app.dependency_overrides[get_db_connection] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: User(
+        id=uuid.uuid4(), name="Ana", email=Email("ana@example.com"), role=role
+    )
+
+
+@pytest.mark.parametrize("role", [UserRole.DATA_OWNER, UserRole.DATA_STEWARD])
+def test_who_edits_the_product_creates_its_repository(env, role):
+    _be(role, [DOMAIN_ID])
+    assert _create(env).status_code == 201
+
+
+@pytest.mark.parametrize(
+    ("role", "member_of", "detail"),
+    [
+        (UserRole.DATA_OWNER, [], "Not a member of this product's domain"),
+        (UserRole.DATA_STEWARD, [], "Not a member of this product's domain"),
+        (
+            UserRole.DATA_CONSUMER,
+            [DOMAIN_ID],
+            "Only Data Owners and Data Stewards of its domain can change a product",
+        ),
+    ],
+)
+def test_no_one_else_creates_a_repository(env, role, member_of, detail):
+    """It deploys as the domain's principal."""
+    _be(role, member_of)
+    resp = _create(env)
+    assert (resp.status_code, resp.json()["detail"]) == (403, detail)
+    env.renderer.render.assert_not_awaited()
+    env.github.create_product_repo.assert_not_awaited()
+
+
 def test_contract_state_costs_two_queries(env):
     resp = _create(env)
     assert resp.status_code == 201, resp.text
@@ -439,6 +475,8 @@ def move(env):
     databricks = FakeDatabricks(order)
     app.dependency_overrides[get_databricks_client] = lambda: databricks
     env.get.execute.return_value = _organization_product()
+    env.products.list.return_value = [_organization_product()]
+    env.contracts.published_versions.return_value = {}
     env.github.set_custom_property.side_effect = lambda *a: order.append("property")
     env.github.opt_in_oidc_template.side_effect = lambda *a: order.append("opt-in")
     env.github.commit_files.side_effect = lambda *a, **k: order.append("refresh")
@@ -486,6 +524,33 @@ def test_move_sets_property_opts_in_transfers_and_refreshes(move):
     assert move.github.commit_files.await_args.kwargs == {"replace": False}
     recorded = move.products.set_implementation.await_args.args[1]
     assert recorded.identity == "domain"
+
+
+def test_move_takes_no_schema_the_port_may_not_open(move):
+    """The contract is a draft that names another domain's schema: moving would
+    make this domain its owner."""
+    move.contracts.get_version_yamls.return_value = {
+        (CONTRACT_ID, "1.0.0"): yaml.safe_dump(
+            {
+                "servers": [
+                    {
+                        "server": "d",
+                        "type": "databricks",
+                        "environment": "dev",
+                        "catalog": "dev",
+                        "schema": "folha_salarios",
+                    }
+                ]
+            }
+        )
+    }
+    resp = _move(move)
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409,
+        "The port's contract version is not approved, so it gives no access:"
+        " dev.folha_salarios",
+    )
+    assert (move.order, move.databricks.calls) == ([], [])
 
 
 def test_move_skips_missing_schema(move):
