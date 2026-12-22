@@ -1,6 +1,6 @@
 # Removed Domains Implementation Plan
 
-**Status:** In review. Not verified until the release: the run as `dmplt-admin`, and a domain created and deleted live.
+**Status:** In review — PR #85 (`feat/removed-domains`), open against `develop`. Not verified until the release: the run as `dmplt-admin`, and a domain created and deleted live.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
