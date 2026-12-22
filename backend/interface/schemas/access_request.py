@@ -116,6 +116,9 @@ class TermsModel(BaseModel):
 class AccessTermsModel(BaseModel):
     roles: list[RoleOptionModel]
     terms: TermsModel | None
+    # `catalog.schema.table` of what an approved request reads, in every
+    # environment; a table not created yet is read once it exists.
+    tables: list[str]
 
 
 class ProductAccessModel(BaseModel):

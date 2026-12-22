@@ -65,6 +65,7 @@ from backend.interface.schemas.access_request import (
     TermsModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.port_tables import output_snapshots, port_tables
 from backend.use_cases.data_access.principals import (
     databricks_principal,
     domain_principal,
@@ -175,9 +176,10 @@ async def get_access_terms(
     _: User = Depends(get_current_user),
 ):
     """The contract's roles (requestable or not) and terms of use, at the port's
-    pinned version."""
-    _product, port = await _output_port(product_id, port_name, products)
-    snapshot = await _snapshot(contracts, port)
+    pinned version, and the tables a request would read."""
+    product, port = await _output_port(product_id, port_name, products)
+    snapshots = await output_snapshots([product], contracts)
+    snapshot = snapshots.get((port.contract_id, port.version or ""), {})
     stated = terms(snapshot)
     return AccessTermsModel(
         roles=[RoleOptionModel.model_validate(o) for o in role_options(snapshot)],
@@ -188,6 +190,12 @@ async def get_access_terms(
         )
         if stated
         else None,
+        tables=[
+            table.locations[target]
+            for table in port_tables(product, snapshots)[port.name]
+            for target in TARGETS
+            if table.locations[target]
+        ],
     )
 
 

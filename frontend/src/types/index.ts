@@ -438,6 +438,8 @@ export interface RoleOption {
 export interface AccessTerms {
   roles: RoleOption[]
   terms: { usage: string; limitations: string; version: string } | null
+  /** `catalog.schema.table` of what an approved request reads, in every environment. */
+  tables: string[]
 }
 
 export interface AccessRequestInput {

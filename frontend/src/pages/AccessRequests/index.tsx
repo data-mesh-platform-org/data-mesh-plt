@@ -167,7 +167,7 @@ export default function AccessRequestsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Access requests" subtitle="Read access to output ports, asked for and decided" />
+      <PageHeader title="Access requests" subtitle="Read access to output ports in Databricks, asked for and decided" />
       {decider && (
         <div role="tablist" className="flex gap-1 border-b border-line">
           {(['inbox', 'mine'] as Tab[]).map((t) => (

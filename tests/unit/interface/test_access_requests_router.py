@@ -127,6 +127,9 @@ def ctx():
     products.execute.side_effect = lambda _id: ctx.product
     contracts = AsyncMock()
     contracts.get_version_yaml.side_effect = lambda *_: yaml.safe_dump(ctx.snapshot)
+    contracts.get_version_yamls.side_effect = lambda refs: {
+        ref: yaml.safe_dump(ctx.snapshot) for ref in refs
+    }
     app.dependency_overrides[get_current_user] = lambda: ctx.user
     app.dependency_overrides[get_db_connection] = lambda: db
     app.dependency_overrides[get_get_data_product_use_case] = lambda: products
@@ -314,6 +317,11 @@ def test_the_terms_and_roles_of_a_port(client, ctx):
             "limitations": "No export",
             "version": "1.2.0",
         },
+        "tables": [
+            "dev.risco_exposicao.exposicao",
+            "pre.risco_exposicao.exposicao",
+            "pro.risco_exposicao.exposicao",
+        ],
     }
 
 
@@ -329,7 +337,37 @@ def test_a_port_without_roles_or_terms(client, ctx):
             }
         ],
         "terms": None,
+        "tables": [
+            "dev.risco_exposicao.exposicao",
+            "pre.risco_exposicao.exposicao",
+            "pro.risco_exposicao.exposicao",
+        ],
     }
+
+
+def test_the_tables_a_request_gives_are_the_requested_ports_only(client, ctx):
+    """Where the contract says they are, else by the platform's convention."""
+    ctx.product.output_ports += (OutputPort("limites", CONTRACT_ID, "2.0.0"),)
+    ctx.snapshot = {
+        "schema": [{"name": "saldo"}, {"name": "atraso"}],
+        "servers": [
+            {
+                "type": "databricks",
+                "environment": "pro",
+                "catalog": "risco_pro",
+                "schema": "credito",
+            }
+        ],
+    }
+    body = client.get(f"{PORT}/access-terms").json()
+    assert body["tables"] == [
+        "dev.risco_exposicao.saldo",
+        "pre.risco_exposicao.saldo",
+        "risco_pro.credito.saldo",
+        "dev.risco_exposicao.atraso",
+        "pre.risco_exposicao.atraso",
+        "risco_pro.credito.atraso",
+    ]
 
 
 # --- lists --------------------------------------------------------------------------

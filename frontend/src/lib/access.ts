@@ -61,3 +61,14 @@ export function outsideByPrincipal(grants: UnmanagedGrant[]): { principal: strin
     lines: [...privileges].map(([privilege, securables]) => `${privilege} on ${securables.join(', ')}`),
   }))
 }
+
+/** Each `schema.table` once, with the catalogs (the environments) it is in. */
+export function tablesByName(tables: string[]): { name: string; catalogs: string[] }[] {
+  const found = new Map<string, string[]>()
+  for (const table of tables) {
+    const dot = table.indexOf('.')
+    const name = table.slice(dot + 1)
+    found.set(name, [...(found.get(name) ?? []), table.slice(0, dot)])
+  }
+  return [...found].map(([name, catalogs]) => ({ name, catalogs }))
+}

@@ -626,6 +626,8 @@ or Azure servers, where an approval grants nothing.
 │ exposicao-credito · Exposicao Credito (risco)        │
 │ For    (●) Me   ( ) My domain [Cobranca ▾]           │
 │ Role   [read ▾]   (from the contract's ODCS roles)   │
+│ Read access in Databricks to                         │
+│   risco_exposicao.exposicao          dev, pre, pro   │
 │ Approver: owner of Risco · contract lists "CRO"      │
 │ Terms of use (contract v1.2.0)                       │
 │   Usage: credit risk reporting only.                 │

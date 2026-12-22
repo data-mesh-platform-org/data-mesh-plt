@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import RequestAccessModal from './RequestAccessModal'
 import { useAccessTerms, useRequestAccess } from '../../hooks/useAccess'
@@ -17,6 +17,7 @@ const TERMS: AccessTerms = {
     { name: 'loader', access: 'write', requestable: false, first_level_approvers: '' },
   ],
   terms: { usage: 'Credit risk reporting only.', limitations: 'No export outside the bank.', version: '1.2.0' },
+  tables: ['dev.risco_exposicao.exposicao', 'pre.risco_exposicao.exposicao', 'pro.risco_exposicao.exposicao'],
 }
 const DOMAINS = [
   { id: 'd2', name: 'Cobranca' },
@@ -69,6 +70,15 @@ describe('RequestAccessModal', () => {
     expect(screen.getByText('exposicao · Exposicao Credito (Risco)')).toBeInTheDocument()
   })
 
+  it('says which tables will be read, and that they are in Databricks', () => {
+    setup()
+    const tables = screen.getByRole('list', { name: 'Read access in Databricks to' })
+    expect(within(tables).getAllByRole('listitem')).toHaveLength(1)
+    expect(tables).toHaveTextContent('risco_exposicao.exposicao')
+    expect(tables).toHaveTextContent('dev, pre, pro')
+    expect(screen.getByText('Read access in Databricks to').querySelector('svg')).toBeInTheDocument()
+  })
+
   it('offers the roles of the contract, with the ones that do not read disabled', () => {
     setup()
     const options = screen.getAllByRole('option') as HTMLOptionElement[]
@@ -102,7 +112,7 @@ describe('RequestAccessModal', () => {
   })
 
   it('says when the contract states no terms', async () => {
-    setup({ terms: { roles: [{ name: 'read', access: 'read', requestable: true, first_level_approvers: '' }], terms: null } })
+    setup({ terms: { roles: [{ name: 'read', access: 'read', requestable: true, first_level_approvers: '' }], terms: null, tables: [] } })
     expect(screen.getByText('The contract states no terms of use')).toBeInTheDocument()
     expect(screen.getByText('Approver: owner of Risco')).toBeInTheDocument()
     fireEvent.click(request())
@@ -148,7 +158,7 @@ describe('RequestAccessModal', () => {
   })
 
   it('explains a contract that offers no read access, with no Request button', () => {
-    setup({ terms: { roles: [TERMS.roles[1]], terms: null } })
+    setup({ terms: { ...TERMS, roles: [TERMS.roles[1]], terms: null } })
     expect(screen.getByText('This contract offers no read access')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Request' })).not.toBeInTheDocument()
   })

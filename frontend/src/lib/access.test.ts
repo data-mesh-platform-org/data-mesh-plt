@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { accessSummary, outsideByPrincipal, stateLines } from './access'
+import { accessSummary, outsideByPrincipal, stateLines, tablesByName } from './access'
 import type { GrantState } from '../types'
 
 function state(over: Partial<GrantState> = {}): GrantState {
@@ -88,6 +88,16 @@ describe('outsideByPrincipal', () => {
     ).toEqual([
       { principal: 'dmplt-readers', lines: ['SELECT on dev, pre', 'MODIFY on dev'] },
       { principal: 'ana@x.io', lines: ['MODIFY on dev.risco.exposicao'] },
+    ])
+  })
+})
+
+describe('tablesByName', () => {
+  it('shows a table once, with the catalogs it is in', () => {
+    expect(tablesByName(['dev.risco.saldo', 'pre.risco.saldo', 'dev.risco.atraso', 'pro_x.credito.saldo'])).toEqual([
+      { name: 'risco.saldo', catalogs: ['dev', 'pre'] },
+      { name: 'risco.atraso', catalogs: ['dev'] },
+      { name: 'credito.saldo', catalogs: ['pro_x'] },
     ])
   })
 })
