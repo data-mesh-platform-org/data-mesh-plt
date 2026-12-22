@@ -22,14 +22,16 @@ def _domain():
 async def test_delete_domain_returns_true():
     repo = AsyncMock()
     repo.delete.return_value = True
-    result = await DeleteDomainUseCase(repo).execute(uuid.uuid4())
+    domain_id, admin = uuid.uuid4(), uuid.uuid4()
+    result = await DeleteDomainUseCase(repo).execute(domain_id, admin)
     assert result is True
+    repo.delete.assert_awaited_once_with(domain_id, admin)
 
 
 async def test_delete_domain_returns_false_when_not_found():
     repo = AsyncMock()
     repo.delete.return_value = False
-    result = await DeleteDomainUseCase(repo).execute(uuid.uuid4())
+    result = await DeleteDomainUseCase(repo).execute(uuid.uuid4(), uuid.uuid4())
     assert result is False
 
 
