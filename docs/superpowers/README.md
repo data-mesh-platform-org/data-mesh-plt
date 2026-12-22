@@ -33,7 +33,7 @@ Last checked on 2026-12-15 against `develop` at `bf85ee2`. The latest release is
 | 2026-12-05 | [Product scaffolds](specs/2026-12-05-product-scaffolds-design.md) | [1](plans/2026-12-06-scaffolds-1-templates-and-workflows.md), [2](plans/2026-12-06-scaffolds-2-databricks-oidc.md), [3](plans/2026-12-06-scaffolds-3-platform.md) | Implemented (plan 1 in other repositories) | #69 | not released |
 | 2026-12-07 | [Domain identities and data access](specs/2026-12-07-domain-identities-and-data-access-design.md) | [1](plans/2026-12-07-data-access-1-domain-identities.md), [2](plans/2026-12-07-data-access-2-access-requests.md) | Part A implemented; **Part B in review** | #71; #72 open | not released |
 | 2026-12-07 | [Entra ID sign-in](specs/2026-12-07-entra-id-sign-in-design.md) | none yet | **Draft** for the owner's review | — | — |
-| 2026-12-22 | none (the plan carries the design) | [Domain membership](plans/2026-12-22-domain-membership.md) | **In progress** | — | — |
+| 2026-12-22 | none (the plan carries the design) | [plan](plans/2026-12-22-domain-membership.md) | Domain membership: **in review** | #78 open | — |
 
 ## Open Work
 

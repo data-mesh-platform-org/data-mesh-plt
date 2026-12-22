@@ -1,6 +1,6 @@
 # Domain Membership Implementation Plan
 
-**Status:** In progress — branch `fix/domain-members`, in its own PR against `develop`.
+**Status:** In review — PR #78 (`fix/domain-members`), open against `develop`. What changed on the way is under [Changes during execution](#changes-during-execution).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -400,6 +400,19 @@ Expected: all pass. The 80% gate counts only files that a test imports, so the n
   4. Open another domain: no name from the first one appears.
 
 - [ ] **Step 6: Commit** `feat(frontend): change a member's role, and ask before removing one`
+
+---
+
+## Changes during execution
+
+The tasks above are as first written. The code differs in these points:
+
+- **Refreshing after a refusal:** the three member hooks refresh on success and on error, not `onSettled`. On error they do not wait for the list, which would delay the message by the query's retries.
+- **The page's own error:** that refresh can fail too, and the Domains page then replaced everything, dialog included, with "Failed to load domains". It now does so only when it has nothing to show (`isLoadingError`).
+- **Changing a role:** every role select is disabled while one is being saved, not only that row's. One mutation serves the list, so a second change would hide a failure of the first.
+- **Keys in `DomainPanel`:** `DomainMembers` and `EditDomainModal` are siblings, so their keys carry a prefix. With the same key, members of the previous domain stayed on screen.
+- **Who sees the list:** `access !== 'none'` alone, since everyone who manages members is an admin, the owner or a member.
+- **Tests:** they mock `lib/api` and run the real hooks. `index.test.tsx` covers the page, which the plan left out.
 
 ---
 
