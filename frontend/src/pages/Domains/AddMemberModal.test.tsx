@@ -111,6 +111,24 @@ describe('AddMemberModal', () => {
     expect(submit()).toBeDisabled()
   })
 
+  it('keeps a new choice when an add that was cancelled ends later', async () => {
+    let finish: (value: unknown) => void = () => {}
+    vi.mocked(post).mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const { show, invalidated } = await setup()
+    pick(/carol\.risco@/)
+    fireEvent.click(submit())
+    await waitFor(() => expect(post).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    show(false)
+    show(true)
+    pick(/carol\.vendas@/)
+    finish({})
+    await waitFor(() => expect(invalidated).toHaveBeenCalledWith({ queryKey: ['domains'] }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onClose).toHaveBeenCalledOnce() // the Cancel, and nothing else
+    expect(screen.getByRole('option', { name: /carol\.vendas@/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('says when the users could not be read', async () => {
     vi.mocked(get).mockRejectedValue(new Error('down'))
     render(

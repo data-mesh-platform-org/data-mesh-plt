@@ -16,6 +16,7 @@ const ROLES = {
 export default function DomainMembers({ domain, canManage }: { domain: DomainWithMembers; canManage: boolean }) {
   const [addOpen, setAddOpen] = useState(false)
   const [removing, setRemoving] = useState<DomainMember | null>(null)
+  // One at a time: a second change would hide how the first one ended.
   const updateRole = useUpdateDomainMember(domain.id)
   const removeMember = useRemoveDomainMember(domain.id)
 
@@ -58,7 +59,7 @@ export default function DomainMembers({ domain, canManage }: { domain: DomainWit
                     <select
                       aria-label={`Role of ${m.username}`}
                       value={m.role}
-                      disabled={updateRole.isPending && updateRole.variables.userId === m.user_id}
+                      disabled={updateRole.isPending}
                       onChange={(e) =>
                         updateRole.mutate({ userId: m.user_id, role: e.target.value as DomainMember['role'] })
                       }

@@ -45,10 +45,11 @@ async def _contracts(repo, domain_id, n):
 @pytest.mark.parametrize("contracts", [0, 1, 3])
 async def test_each_member_is_read_once_whatever_the_contracts(repo, contracts):
     domain = await repo.create("Risco", "", None)
-    ana = await _person(repo, "ana", "ana@example.com")
+    # Created and added out of order: the list goes by name.
     bia = await _person(repo, "bia", "bia@example.com")
-    await repo.add_member(domain.id, ana, "maintainer")
+    ana = await _person(repo, "ana", "ana@example.com")
     await repo.add_member(domain.id, bia, "member")
+    await repo.add_member(domain.id, ana, "maintainer")
     await _contracts(repo, domain.id, contracts)
     for read in (await repo.get_by_id(domain.id), (await repo.list())[0]):
         assert [(m.user_id, m.role) for m in read.members] == [

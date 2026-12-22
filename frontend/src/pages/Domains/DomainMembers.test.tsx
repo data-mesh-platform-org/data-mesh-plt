@@ -100,11 +100,15 @@ describe('DomainMembers', () => {
     expect(roleOf('carol')).toHaveValue('maintainer')
   })
 
-  it('locks only the role being saved', async () => {
-    vi.mocked(patch).mockReturnValue(new Promise(() => {}))
+  it('locks every role while one is being saved, so no failure goes unseen', async () => {
+    let fail: (reason: Error) => void = () => {}
+    vi.mocked(patch).mockReturnValue(new Promise((_, reject) => { fail = reject }))
     await setup()
     fireEvent.change(roleOf('bob'), { target: { value: 'maintainer' } })
     await waitFor(() => expect(roleOf('bob')).toBeDisabled())
+    expect(roleOf('carol')).toBeDisabled()
+    fail(new Error('HTTP error 503'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP error 503')
     expect(roleOf('carol')).toBeEnabled()
   })
 

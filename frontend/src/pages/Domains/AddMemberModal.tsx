@@ -40,14 +40,11 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
     onClose()
   }
 
-  async function handleSubmit() {
+  function handleSubmit() {
     if (!picked) return
-    try {
-      await addMember.mutateAsync({ user_id: picked.id, role })
-      handleClose()
-    } catch {
-      // error surfaced via addMember.error
-    }
+    // Closing resets the mutation, which drops this callback: an add cancelled
+    // halfway never closes the dialog opened after it.
+    addMember.mutate({ user_id: picked.id, role }, { onSuccess: handleClose })
   }
 
   return (
