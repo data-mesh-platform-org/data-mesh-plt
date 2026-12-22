@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING
 import asyncpg
 
 from backend.domain.entities.domain import Domain, DomainMember
-from backend.domain.interfaces.domain_repository import IDomainRepository
+from backend.domain.interfaces.domain_repository import (
+    AlreadyMember,
+    IDomainRepository,
+    UnknownUser,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -171,16 +175,22 @@ class PostgresDomainRepository(IDomainRepository):
     async def add_member(
         self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str
     ) -> DomainMember:
-        await self.db.execute(
-            """
-            INSERT INTO catalog.domain_members (domain_id, user_id, role)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (domain_id, user_id) DO UPDATE SET role = EXCLUDED.role;
-            """,
-            domain_id,
-            user_id,
-            role,
-        )
+        try:
+            added = await self.db.fetchrow(
+                """
+                INSERT INTO catalog.domain_members (domain_id, user_id, role)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (domain_id, user_id) DO NOTHING
+                RETURNING user_id;
+                """,
+                domain_id,
+                user_id,
+                role,
+            )
+        except asyncpg.ForeignKeyViolationError:
+            raise UnknownUser() from None
+        if added is None:
+            raise AlreadyMember()
         row = await self.db.fetchrow(
             "SELECT name FROM iam.users WHERE id = $1;",
             user_id,

@@ -1,9 +1,12 @@
 """Each member of a domain is read once, on a throwaway Postgres
 (TEST_DATABASE_URL). Each test runs in a rolled-back transaction."""
 
+import uuid
+
 import asyncpg
 import pytest
 
+from backend.domain.interfaces.domain_repository import AlreadyMember, UnknownUser
 from backend.infra.repositories.domain_repository import PostgresDomainRepository
 from tests.integration.odps_schema import DATABASE_URL, requires_database, with_people
 
@@ -70,3 +73,18 @@ async def test_a_domain_without_members_reads_an_empty_list(repo):
     domain = await repo.create("Risco", "", None)
     await _contracts(repo, domain.id, 2)
     assert (await repo.get_by_id(domain.id)).members == []
+
+
+async def test_adding_a_member_again_is_refused_and_keeps_the_role(repo):
+    domain = await repo.create("Risco", "", None)
+    ana = await _person(repo, "ana", "ana@example.com")
+    await repo.add_member(domain.id, ana, "maintainer")
+    with pytest.raises(AlreadyMember):
+        await repo.add_member(domain.id, ana, "member")
+    assert [m.role for m in (await repo.get_by_id(domain.id)).members] == ["maintainer"]
+
+
+async def test_adding_an_unknown_user_is_refused(repo):
+    domain = await repo.create("Risco", "", None)
+    with pytest.raises(UnknownUser):
+        await repo.add_member(domain.id, uuid.uuid4(), "member")

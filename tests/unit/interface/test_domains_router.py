@@ -190,6 +190,22 @@ def test_update_domain_member(admin_client):
     assert resp.json()["username"] == "alice"
 
 
+@pytest.mark.parametrize("verb", ["post", "patch"])
+def test_an_unknown_member_role_is_422(admin_client, verb):
+    use_case = AsyncMock()
+    use_case.execute.return_value = _member()
+    path = f"/api/v1/domains/{DOMAIN_ID}/members"
+    body = {"role": "boss"}
+    if verb == "post":
+        app.dependency_overrides[get_add_domain_member_use_case] = lambda: use_case
+        body["user_id"] = str(USER_ID)
+    else:
+        app.dependency_overrides[get_update_domain_member_use_case] = lambda: use_case
+        path += f"/{USER_ID}"
+    assert getattr(admin_client, verb)(path, json=body).status_code == 422
+    use_case.execute.assert_not_awaited()
+
+
 def test_remove_domain_member(admin_client):
     mock_uc = AsyncMock()
     mock_uc.execute.return_value = None

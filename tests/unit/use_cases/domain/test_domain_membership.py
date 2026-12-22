@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from backend.domain.interfaces.domain_repository import AlreadyMember, UnknownUser
 from backend.use_cases.domain.add_member import AddDomainMemberUseCase
 from backend.use_cases.domain.remove_member import RemoveDomainMemberUseCase
 
@@ -39,3 +40,19 @@ async def test_remove_member_calls_repo():
     use_case = RemoveDomainMemberUseCase(repo)
     await use_case.execute(domain_id=uuid.uuid4(), user_id=uuid.uuid4())
     repo.remove_member.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "detail"),
+    [
+        (AlreadyMember(), 409, "This person is already a member of this domain"),
+        (UnknownUser(), 404, "User not found"),
+    ],
+)
+async def test_add_member_says_why_it_was_refused(error, status, detail):
+    repo = AsyncMock()
+    repo.get_by_id.return_value = object()
+    repo.add_member.side_effect = error
+    with pytest.raises(HTTPException) as exc:
+        await AddDomainMemberUseCase(repo).execute(uuid.uuid4(), uuid.uuid4())
+    assert (exc.value.status_code, exc.value.detail) == (status, detail)

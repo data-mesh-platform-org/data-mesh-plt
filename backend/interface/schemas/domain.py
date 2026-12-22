@@ -1,7 +1,10 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+MemberRole = Literal["maintainer", "member"]
 
 
 class DomainCreateModel(BaseModel):
@@ -39,11 +42,11 @@ class DomainWithMembersResponse(BaseModel):
 
 class DomainAddMemberModel(BaseModel):
     user_id: uuid.UUID
-    role: str = "member"
+    role: MemberRole = "member"
 
 
 class DomainUpdateMemberModel(BaseModel):
-    role: str
+    role: MemberRole
 
 
 # Legacy — kept for backward compatibility
