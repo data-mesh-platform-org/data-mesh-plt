@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from backend.domain.entities.data_product import (
@@ -671,9 +672,10 @@ def test_odps_export_does_not_provision_a_repository(admin_client):
 
 
 def _access_client(
-    member_of=(), summary=None, domain_access=None, usage=(), drafts=()
+    member_of=(), summary=None, domain_access=None, usage=(), drafts=(), servers=None
 ):
-    """`drafts`: the contract versions no one approved."""
+    """`drafts`: the contract versions no one approved. `servers`: the server types
+    of each contract version, by version."""
     from backend.interface.dependencies import get_access_request_repository
 
     user = User(
@@ -692,6 +694,11 @@ def _access_client(
     contracts = _use(get_data_contract_repository)
     contracts.published_versions.side_effect = lambda refs: {
         r: DOMAIN_ID for r in refs if r[1] not in drafts
+    }
+    contracts.get_version_yamls.side_effect = lambda refs: {
+        ref: yaml.safe_dump({"servers": [{"type": t} for t in servers[ref[1]]]})
+        for ref in refs
+        if servers and ref[1] in servers
     }
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[get_db_connection] = lambda: db
@@ -874,6 +881,76 @@ def test_an_input_port_read_from_its_own_domain(clear_overrides):
     _use(get_get_data_product_use_case).execute.return_value = product
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
     assert body["input_ports"][0]["access"] == "own_domain"
+
+
+def _detail(client, **kw):
+    _use(get_get_data_product_use_case).execute.return_value = _product(**kw)
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}").json()
+    return {
+        p["name"]: (p["platforms"], p["access"])
+        for p in body["output_ports"] + body["input_ports"]
+    }
+
+
+def test_an_output_port_says_which_platforms_its_contract_declares(clear_overrides):
+    """At the port's pinned version. The platform grants in Databricks only, so a
+    port elsewhere cannot be requested, not even by who produces it."""
+    outputs = [
+        OutputPort("analytic", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+        OutputPort("online", CONTRACT_ID, "2.0.0", id=uuid.uuid4()),
+        OutputPort("both", CONTRACT_ID, "3.0.0", id=uuid.uuid4()),
+        OutputPort("silent", CONTRACT_ID, "4.0.0", id=uuid.uuid4()),
+        OutputPort("bare", id=uuid.uuid4()),
+    ]
+    servers = {
+        "1.0.0": ["databricks"],
+        "2.0.0": ["postgres"],
+        "3.0.0": ["postgres", "databricks"],
+        "4.0.0": [],
+    }
+    client, _ = _access_client(servers=servers)
+    assert _detail(client, output_ports=outputs) == {
+        "analytic": (["databricks"], "none"),
+        "online": (["postgres"], "not_requestable"),
+        "both": (["postgres", "databricks"], "none"),
+        # The convention places its tables in Databricks.
+        "silent": (["databricks"], "none"),
+        "bare": ([], "not_requestable"),
+    }
+    client, _ = _access_client(member_of=[DOMAIN_ID], servers=servers)
+    found = _detail(client, output_ports=outputs)
+    assert (found["analytic"][1], found["online"][1]) == (
+        "own_domain",
+        "not_requestable",
+    )
+
+
+def test_an_input_port_says_which_platforms_its_contract_declares(clear_overrides):
+    producer = ProductRef(uuid.uuid4(), "Exposicao", "active", "Risco")
+    usage = [
+        PortUsage(producer.id, "Exposicao", "Risco", "active", "output", "exposicao",
+                  CONTRACT_ID, version)
+        for version in ("1.0.0", "2.0.0")
+    ]
+    inputs = [
+        InputPort("online", CONTRACT_ID, "1.0.0", id=uuid.uuid4(), produced_by=(producer,)),
+        InputPort("silent", CONTRACT_ID, "2.0.0", id=uuid.uuid4(), produced_by=(producer,)),
+        InputPort("orphan", CONTRACT_ID, "3.0.0", id=uuid.uuid4()),
+        InputPort("orphan-online", CONTRACT_ID, "1.0.0", id=uuid.uuid4()),
+        InputPort("core", id=uuid.uuid4()),
+    ]
+    client, _ = _access_client(
+        usage=usage, servers={"1.0.0": ["postgres"], "2.0.0": [], "3.0.0": []}
+    )
+    found = _detail(client, input_ports=inputs)
+    assert {p.name: found[p.name] for p in inputs} == {
+        "online": (["postgres"], "not_requestable"),
+        "silent": (["databricks"], "none"),
+        # No product writes it and its contract does not say where it is.
+        "orphan": ([], "none"),
+        "orphan-online": (["postgres"], "not_requestable"),
+        "core": ([], "not_requestable"),
+    }
 
 
 # ── Access follows the product's ports ─────────────────────────────────────

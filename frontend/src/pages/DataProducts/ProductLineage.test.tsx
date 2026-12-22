@@ -49,11 +49,45 @@ describe('ProductLineage', () => {
     expect(within(inputs).getByText('cadastro')).toBeInTheDocument()
     expect(within(inputs).getByText('Cadastro · v2.1.0')).toBeInTheDocument()
     expect(within(inputs).getByRole('link', { name: 'Cadastro PF' })).toHaveAttribute('href', '/data-products/pf')
-    expect(within(inputs).getByRole('link', { name: 'External source' })).toHaveAttribute('href', 'https://wiki/core')
+    const [cadastro, core] = within(inputs).getAllByRole('listitem')
+    expect(cadastro).not.toHaveTextContent('External')
+    expect(within(core).getByText('External')).toBeInTheDocument()
+    expect(within(core).getByRole('link', { name: 'wiki' })).toHaveAttribute('href', 'https://wiki/core')
     expect(screen.getByText('Risco de Crédito')).toBeInTheDocument()
     const outputs = screen.getByRole('list', { name: 'Outputs' })
     expect(within(outputs).getByText('2 consumers')).toBeInTheDocument()
     expect(within(outputs).getByText('No contract — not consumable')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['databricks', 'Databricks'],
+    ['postgres', 'Postgres'],
+    ['azure', 'Azure'],
+    ['local', 'Local files'],
+  ] as const)('says beside the name that a port is in %s', (platform, name) => {
+    renderLineage(
+      makeProduct({
+        input_ports: [makeInput({ name: 'cadastro', platforms: [platform] })],
+        output_ports: [makeOutput({ name: 'exposicao', platforms: [platform] })],
+      }),
+    )
+    for (const port of ['cadastro', 'exposicao']) {
+      const badge = screen.getByText(port).nextElementSibling as HTMLElement
+      expect(badge).toHaveTextContent(name)
+      expect(badge.querySelector('svg')).toBeInTheDocument()
+    }
+  })
+
+  it('names every platform of a port that is in more than one', () => {
+    renderLineage(makeProduct({ output_ports: [makeOutput({ platforms: ['postgres', 'databricks'] })] }))
+    const [port] = within(screen.getByRole('list', { name: 'Outputs' })).getAllByRole('listitem')
+    expect(within(port).getByText('Postgres')).toBeInTheDocument()
+    expect(within(port).getByText('Databricks')).toBeInTheDocument()
+  })
+
+  it('names no platform when nothing says where a port is', () => {
+    renderLineage(makeProduct({ input_ports: [makeInput({ platforms: [] })], output_ports: [makeOutput({ platforms: undefined })] }))
+    expect(screen.queryByText('Databricks')).not.toBeInTheDocument()
   })
 
   it('never turns an unsafe source link into a clickable link', () => {
@@ -69,8 +103,20 @@ describe('ProductLineage', () => {
         ],
       }),
     )
-    expect(screen.queryByRole('link', { name: 'External source' })).not.toBeInTheDocument()
-    expect(screen.getByText('External source')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByText('External')).toBeInTheDocument()
+    expect(screen.getByText('No link to the source')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['https://www.bcb.gov.br/estabilidade/scr', 'bcb.gov.br'],
+    ['mailto:dados@partner.com', 'dados@partner.com'],
+    // Typed by hand: not a URL, yet it must not break the page.
+    ['https://', 'https://'],
+  ])('names where an external input comes from: %s', (url, name) => {
+    const source = { contract_id: null, version: null, authoritative_definitions: [{ type: 'implementation', url }] }
+    renderLineage(makeProduct({ input_ports: [makeInput(source)] }))
+    expect(screen.getByRole('link', { name })).toHaveAttribute('href', url)
   })
 
   it('says when an input has no producer on the platform', () => {

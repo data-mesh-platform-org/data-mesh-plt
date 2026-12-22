@@ -1,3 +1,5 @@
+import pytest
+
 from backend.use_cases.data_access.reconcile_core import (
     Changes,
     Grant,
@@ -5,6 +7,7 @@ from backend.use_cases.data_access.reconcile_core import (
     desired_grants,
     diff,
     managed_grants,
+    reaches_data,
     stop_reason,
 )
 
@@ -85,7 +88,30 @@ def test_only_select_on_tables_and_use_schema_on_schemas_are_managed():
         Grant(CATALOG, "ana@x.io", "USE_CATALOG"),
     }
     changes = diff(set(), others, {"ana@x.io"})
-    assert changes == Changes(frozenset(), frozenset(), frozenset())
+    assert (changes.add, changes.remove) == (frozenset(), frozenset())
+
+
+def test_what_a_managed_principal_holds_beyond_the_platforms_grants_is_reported():
+    """A MODIFY given by hand to a platform user is no request's doing."""
+    by_hand = Grant(Securable("table", T1), "ana@x.io", "MODIFY")
+    desired = desired_grants([T1], ["ana@x.io"])
+    changes = diff(desired, desired | {by_hand}, {"ana@x.io"})
+    assert changes == Changes(frozenset(), frozenset(), frozenset({by_hand}))
+
+
+@pytest.mark.parametrize(
+    "privilege", ["USE_CATALOG", "USE_SCHEMA", "CREATE_SCHEMA", "BROWSE"]
+)
+def test_privileges_that_reach_no_data(privilege):
+    assert not reaches_data(privilege)
+
+
+@pytest.mark.parametrize(
+    "privilege", ["SELECT", "MODIFY", "MANAGE", "ALL_PRIVILEGES", "SOMETHING_NEW"]
+)
+def test_any_other_privilege_reaches_data(privilege):
+    """One Databricks adds later is shown until someone says it is harmless."""
+    assert reaches_data(privilege)
 
 
 def test_a_dropped_table_loses_its_select_and_keeps_the_schema():

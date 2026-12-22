@@ -38,6 +38,9 @@ SCAFFOLDS_REPO = (
 SCAFFOLDS_REF = os.getenv("SCAFFOLDS_REF") or "v2.0.0"
 # Workspace URL written into every product's databricks.yml.
 DATABRICKS_HOST = os.getenv("DATABRICKS_HOST", "")
+# The backend's own identity, which is also its Databricks principal. Empty when
+# running locally, where the developer's `az login` stands in for it.
+AZURE_CLIENT_ID = os.getenv("AZURE_CLIENT_ID", "")
 # Reusable workflows the products' CI callers point at.
 CI_WORKFLOWS_REPO = "data-mesh-platform-org/dmplt-gh-workflows"
 

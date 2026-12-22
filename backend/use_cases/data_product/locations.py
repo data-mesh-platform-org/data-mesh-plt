@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     Snapshots = Mapping[tuple[uuid.UUID, str], dict[str, Any]]
 
 TARGETS = ("dev", "pre", "pro")
+# The server type of the platform where products write and access is granted.
+DATABRICKS = "databricks"
 
 
 class TableLocation(NamedTuple):
@@ -73,13 +75,25 @@ def server(snapshot: dict[str, Any], target: str) -> dict[str, Any] | None:
         (
             s
             for s in snapshot.get("servers") or []
-            if s.get("type") == "databricks"
+            if s.get("type") == DATABRICKS
             and s.get("environment") == target
             and s.get("catalog")
             and s.get("schema")
         ),
         None,
     )
+
+
+def declared_platforms(contract: dict[str, Any]) -> list[str]:
+    """The types of the contract's servers, once each: where it says its data is."""
+    types = (s.get("type") for s in contract.get("servers") or [])
+    return list(dict.fromkeys(t for t in types if t))
+
+
+def only_elsewhere(platforms: list[str]) -> bool:
+    """Whether the data is known to be outside Databricks, the only platform where
+    access is granted."""
+    return bool(platforms) and DATABRICKS not in platforms
 
 
 def snapshot(port: InputPort | OutputPort, snapshots: Snapshots) -> dict[str, Any]:

@@ -23,11 +23,14 @@ function inDays(days: number) {
   return new Date(Date.now() + days * DAY - 1000).toISOString()
 }
 
-function setup(port: OutputPort | InputPort, { mine = [] as AccessRequest[], kind = 'output' as 'output' | 'input' } = {}) {
+function setup(
+  port: OutputPort | InputPort,
+  { mine = [] as AccessRequest[], kind = 'output' as 'output' | 'input', of = product } = {},
+) {
   mutateAsync = vi.fn().mockResolvedValue({})
   vi.mocked(useAccessRequests).mockReturnValue({ data: mine } as never)
   vi.mocked(useDecideAccessRequest).mockReturnValue({ mutateAsync, isPending: false } as never)
-  render(<PortAccess product={product} port={port} kind={kind} />)
+  render(<PortAccess product={of} port={port} kind={kind} />)
 }
 
 beforeEach(() => vi.clearAllMocks())
@@ -104,6 +107,12 @@ describe('PortAccess on an output port', () => {
     expect(screen.getByTestId('modal')).toHaveTextContent('p1/exposicao domain= renews=')
   })
 
+  it('offers no request to a retired product, which would be refused', () => {
+    setup(makeOutput({ name: 'exposicao', access: 'none' }), { of: makeProduct({ status: 'retired' }) })
+    expect(screen.getByText('No access')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it("says the caller's domain reads it, with no button", () => {
     setup(makeOutput({ name: 'exposicao', access: 'own_domain' }))
     expect(screen.getByText('Your domain')).toBeInTheDocument()
@@ -116,8 +125,14 @@ describe('PortAccess on an output port', () => {
   })
 
   it('says a port whose contract no one approved cannot be requested', () => {
-    setup(makeOutput({ name: 'exposicao', access: 'not_requestable' }))
+    setup(makeOutput({ name: 'exposicao', platforms: ['databricks'], access: 'not_requestable' }))
     expect(screen.getByText('Contract not approved yet: cannot be requested')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('says a port outside Databricks has its access managed elsewhere', () => {
+    setup(makeOutput({ name: 'exposicao', platforms: ['postgres'], access: 'not_requestable' }))
+    expect(screen.getByText('Access is not managed here')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })

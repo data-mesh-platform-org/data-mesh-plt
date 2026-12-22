@@ -1,9 +1,11 @@
 name: Access reconcile
 
-# Keeps Unity Catalog in step with who may read each output port: every hour the
+# Keeps Unity Catalog in step with who may read each output port: once a day the
 # platform expires approved requests past their expiry, grants what approved
 # requests and domain membership give, and removes what nothing gives anymore.
-# The Container App scales to zero, so the schedule lives here.
+# Decisions and membership changes apply at once, without waiting for this pass;
+# an expired access stays readable until it runs. The Container App scales to zero,
+# so the schedule lives here.
 #
 # The platform accepts the call only with this workflow's GitHub OIDC token, from
 # main: no secret. A pass that would remove more than its limits allow stops and
@@ -18,7 +20,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "23 * * * *"
+    - cron: "0 8 * * *" # 05:00 in Brasília (UTC-3)
 
 permissions: {}
 

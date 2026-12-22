@@ -140,6 +140,7 @@ describe('DataProductDetail — access', () => {
     producing = true
     renderDetail()
     expect(screen.getByText('access panel')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Access in Databricks' })).toBeInTheDocument()
     producing = false
   })
 })

@@ -2,6 +2,8 @@
 
 import uuid
 
+import pytest
+
 from backend.domain.entities.data_product import (
     DataProduct,
     InputPort,
@@ -10,6 +12,7 @@ from backend.domain.entities.data_product import (
 )
 from backend.use_cases.data_product.locations import (
     TableLocation,
+    declared_platforms,
     input_tables,
     output_tables,
 )
@@ -109,3 +112,21 @@ def test_a_port_without_a_contract_is_one_table_named_after_it():
 def test_an_input_without_a_contract_has_no_tables():
     product = _product(inputs=[InputPort("core-bancario")])
     assert input_tables(product, {}) == {"core-bancario": []}
+
+
+@pytest.mark.parametrize(
+    ("servers", "found"),
+    [
+        (["postgres"], ["postgres"]),
+        # Once each, in the order the contract declares them.
+        (["postgres", "databricks", "postgres"], ["postgres", "databricks"]),
+        ([], []),
+    ],
+)
+def test_the_platforms_a_contract_declares(servers, found):
+    contract = {"servers": [{"server": "s", "type": t} for t in servers]}
+    assert declared_platforms(contract) == found
+
+
+def test_a_contract_without_servers_declares_no_platform():
+    assert declared_platforms({}) == []

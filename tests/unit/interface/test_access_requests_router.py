@@ -25,6 +25,7 @@ from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import (
     get_access_request_repository,
     get_data_contract_repository,
+    get_data_product_repository,
     get_domain_repository,
     get_get_data_product_use_case,
     get_reconcile_access,
@@ -89,6 +90,8 @@ class Ctx:
         self.user = User(ANA, "ana", Email("ana@x.io"), role=UserRole.DATA_CONSUMER)
         self.member_of: list[uuid.UUID] = []
         self.product: DataProduct | None = _product()
+        # The other products of the platform.
+        self.others: list[DataProduct] = []
         self.snapshot: dict = {}
         self.published = True
         self.requests = AsyncMock()
@@ -126,14 +129,20 @@ def ctx():
     db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in ctx.member_of]
     products = AsyncMock()
     products.execute.side_effect = lambda _id: ctx.product
+    every_product = AsyncMock()
+    every_product.list.side_effect = lambda: [ctx.product, *ctx.others]
     contracts = AsyncMock()
     contracts.get_version_yaml.side_effect = lambda *_: yaml.safe_dump(ctx.snapshot)
     contracts.published_versions.side_effect = lambda refs: (
         dict.fromkeys(refs, PRODUCER) if ctx.published else {}
     )
+    contracts.get_version_yamls.side_effect = lambda refs: {
+        ref: yaml.safe_dump(ctx.snapshot) for ref in refs
+    }
     app.dependency_overrides[get_current_user] = lambda: ctx.user
     app.dependency_overrides[get_db_connection] = lambda: db
     app.dependency_overrides[get_get_data_product_use_case] = lambda: products
+    app.dependency_overrides[get_data_product_repository] = lambda: every_product
     app.dependency_overrides[get_data_contract_repository] = lambda: contracts
     app.dependency_overrides[get_access_request_repository] = lambda: ctx.requests
     app.dependency_overrides[get_reconcile_access] = lambda: ctx.reconcile
@@ -205,6 +214,21 @@ def test_terms_not_accepted(client, ctx):
         "Accept the contract's terms of use",
     )
     ctx.requests.create.assert_not_awaited()
+
+
+def test_a_port_whose_data_is_not_in_databricks(client, ctx):
+    ctx.snapshot = {"servers": [{"server": "app", "type": "postgres"}]}
+    response = _request_access(client)
+    assert (response.status_code, response.json()["detail"]) == (
+        422,
+        "This port's data is not in Databricks, where the platform grants access",
+    )
+    ctx.requests.create.assert_not_awaited()
+
+
+def test_a_port_also_in_databricks_can_be_requested(client, ctx):
+    ctx.snapshot = {"servers": [{"type": "postgres"}, {"type": "databricks"}]}
+    assert _request_access(client).status_code == 201
 
 
 def test_a_contract_without_a_read_role(client, ctx):
@@ -328,6 +352,11 @@ def test_the_terms_and_roles_of_a_port(client, ctx):
             "limitations": "No export",
             "version": "1.2.0",
         },
+        "tables": [
+            "dev.risco_exposicao.exposicao",
+            "pre.risco_exposicao.exposicao",
+            "pro.risco_exposicao.exposicao",
+        ],
     }
 
 
@@ -343,7 +372,69 @@ def test_a_port_without_roles_or_terms(client, ctx):
             }
         ],
         "terms": None,
+        "tables": [
+            "dev.risco_exposicao.exposicao",
+            "pre.risco_exposicao.exposicao",
+            "pro.risco_exposicao.exposicao",
+        ],
     }
+
+
+def test_the_tables_a_request_gives_are_the_requested_ports_only(client, ctx):
+    """Where the contract says they are, else by the platform's convention."""
+    ctx.product.output_ports += (OutputPort("limites", CONTRACT_ID, "2.0.0"),)
+    ctx.snapshot = {
+        "schema": [{"name": "saldo"}, {"name": "atraso"}],
+        "servers": [
+            {
+                "type": "databricks",
+                "environment": "pro",
+                "catalog": "risco_pro",
+                "schema": "credito",
+            }
+        ],
+    }
+    body = client.get(f"{PORT}/access-terms").json()
+    assert body["tables"] == [
+        "dev.risco_exposicao.saldo",
+        "pre.risco_exposicao.saldo",
+        "risco_pro.credito.saldo",
+        "dev.risco_exposicao.atraso",
+        "pre.risco_exposicao.atraso",
+        "risco_pro.credito.atraso",
+    ]
+
+
+def _in_pro(schema):
+    return {
+        "servers": [
+            {
+                "type": "databricks",
+                "environment": "pro",
+                "catalog": "pro",
+                "schema": schema,
+            }
+        ]
+    }
+
+
+CONVENTION = ["dev.risco_exposicao.exposicao", "pre.risco_exposicao.exposicao"]
+
+
+def test_a_table_of_another_domains_product_is_not_among_them(client, ctx):
+    """No approval opens it, so the request does not offer it."""
+    other = _product()
+    other.id, other.domain_id = uuid.uuid4(), CONSUMER
+    other.repo_url = "https://github.com/org/dp-cobranca-fila"
+    ctx.others = [other]
+    ctx.snapshot = _in_pro("cobranca_fila")
+    assert client.get(f"{PORT}/access-terms").json()["tables"] == CONVENTION
+
+
+def test_a_table_only_an_unapproved_contract_names_is_not_among_them(client, ctx):
+    ctx.snapshot = _in_pro("credito")
+    ctx.published = False
+    assert client.get(f"{PORT}/access-terms").json()["tables"] == CONVENTION
 
 
 # --- lists --------------------------------------------------------------------------
@@ -535,7 +626,9 @@ def _access_world(ctx):
         started_at=NOW,
         unmanaged={
             str(PRODUCT_ID): [
-                {"securable": "dev", "principal": "x", "privilege": "USE_CATALOG"}
+                {"securable": "dev", "principal": "x", "privilege": "USE_CATALOG"},
+                {"securable": "dev", "principal": "x", "privilege": "SELECT"},
+                {"securable": "dev", "principal": "backend", "privilege": "MANAGE"},
             ]
         },
     )
@@ -547,8 +640,18 @@ def test_the_producing_domain_sees_every_grant(client, ctx):
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert len(body["grants"]) == 3
     assert len(body["states"]) == 3
+
+
+def test_outside_the_platform_is_who_else_reaches_the_data(client, ctx, monkeypatch):
+    """Not what opens a catalog without reading it, nor the platform itself."""
+    monkeypatch.setattr(
+        "backend.interface.routers.access_requests.AZURE_CLIENT_ID", "backend"
+    )
+    ctx.be(UserRole.DATA_CONSUMER, [PRODUCER], user_id=OLGA)
+    _access_world(ctx)
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert body["outside_platform"] == [
-        {"securable": "dev", "principal": "x", "privilege": "USE_CATALOG"}
+        {"securable": "dev", "principal": "x", "privilege": "SELECT"}
     ]
 
 

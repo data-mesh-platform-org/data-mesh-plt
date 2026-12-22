@@ -575,11 +575,14 @@ It reads catalogs only to report access outside the platform.
   removals per table without applying them. The admin page shows the last
   summary: when, added, removed, waiting, errors, stopped or not.
 - **Access outside the platform.** Grants on a product's tables, schema or catalog
-  whose principal the platform does not manage are collected during the pass.
+  that the platform did not make are collected during the pass: another
+  principal's, or a privilege the platform never grants (a manual `MODIFY`),
+  whoever holds it.
   - Examples: a manual `GRANT`, the `dmplt-devops` grants, a group someone added by
     hand.
-  - The producing domain sees them in the Access panel, as "Outside the
-    platform". Admins see them in the summary.
+  - The producing domain sees, in the Access panel, those that reach the data, as
+    "Outside the platform": not `USE_CATALOG`, `USE_SCHEMA`, `CREATE_SCHEMA` or
+    `BROWSE`, nor the backend's own grants. The summary keeps them all.
   - The platform never removes them.
 
 **When it runs:**
@@ -589,7 +592,7 @@ It reads catalogs only to report access outside the platform.
 - **Expiry:** each full pass first moves approved requests past their
   `expires_at` to `expired`, then reconciles.
 - **On domain membership changes:** for that domain's ports.
-- **A full pass on schedule:** `.github/workflows/access-reconcile.yml`, hourly,
+- **A full pass on schedule:** `.github/workflows/access-reconcile.yml`, daily,
   calls `POST /internal/access/reconcile` with an OIDC token (A4). The Container
   App scales to zero, so the schedule lives in GitHub.
 
@@ -612,7 +615,12 @@ alerta-limite       v1.0.0  ○ No access                [Request access]
 limites-diarios     —       No contract: cannot be requested
 ```
 
-Members of the producing domain see "Your domain" and no button.
+Members of the producing domain see "Your domain" and no button. A badge beside the
+port's name says where its data is: the servers its contract declares at the pinned
+version, or Databricks when it declares none, where the convention places the tables.
+The platform grants in Databricks only. A port whose contract declares only other
+servers (Postgres, Azure) says "Access is not managed here", and the API refuses a
+request to it.
 
 **Request access modal:**
 
@@ -621,6 +629,8 @@ Members of the producing domain see "Your domain" and no button.
 │ exposicao-credito · Exposicao Credito (risco)        │
 │ For    (●) Me   ( ) My domain [Cobranca ▾]           │
 │ Role   [read ▾]   (from the contract's ODCS roles)   │
+│ Read access in Databricks to                         │
+│   risco_exposicao.exposicao          dev, pre, pro   │
 │ Approver: owner of Risco · contract lists "CRO"      │
 │ Terms of use (contract v1.2.0)                       │
 │   Usage: credit risk reporting only.                 │
@@ -639,19 +649,25 @@ expiry" for Platform Admins.
   (Reject asks for a note);
 - a *Mine* tab, own requests with status and per-table state.
 
-**Product page, "Access" panel** (producing domain only): who reads each port,
-since when, approved by whom, until when, with Revoke and the per-table state:
-- `waiting for table in dev`;
-- `no Databricks account for ana@…`;
-- `expires in 9 days`.
+**Product page, "Access in Databricks" panel** (producing domain only): who reads each
+port, since when, approved by whom, until when, with Revoke and the per-table state.
+Each port is one row, closed unless it is the only one, with how many read it and what
+needs attention (`2 expiring soon · 1 without account`). It opens to its readers:
+those who need attention first, then domains, then people. Past 8 readers the list
+scrolls and gets a search. Each reader is one short row (`Reads in dev · waiting for
+2 tables`, `Expires in 9 days`) that opens to the rest:
+- `waiting for table pre.risco_exposicao.exposicao`;
+- `no Databricks account for ana@…`.
 
-A last section lists "Outside the platform", the unmanaged grants (B5), read-only.
+A last section, closed at first, lists "Outside the platform", the unmanaged grants
+that reach the data (B5), by principal, read-only.
 
 **Admin page, "Access reconciliation":** the last pass's summary, a Dry run button,
 and Force when the last pass stopped.
 
 **Input ports:** an input port on another domain's contract shows its domain's
-access, with "Request access for <domain>".
+access, with "Request access for <domain>". An input without a contract comes from
+outside the platform: an "External" badge says so, with a link to its source.
 
 **Domains page:** the identity state (A3).
 
@@ -673,7 +689,7 @@ English, like the rest of the UI. Each new component ships with tests.
 | The plan would destroy a principal | The guard fails the job; nothing applied; the run log names the resource |
 | A product repository's token is refused (property missing, not opted in) | Visible in its Actions run; "Move to domain identity" repairs it; the README troubleshooting names the claim to check |
 | Grant fails: the person has no Databricks account | State `no_databricks_principal`; the request stays approved; the UI says what is missing |
-| Grant fails: the table does not exist yet | State `waiting_for_table`; the hourly pass applies it once it exists |
+| Grant fails: the table does not exist yet | State `waiting_for_table`; the daily pass applies it once it exists |
 | Databricks API error | State `error`; retried by the next pass; logged with the securable and principal |
 | `/internal` called with a wrong token | `401`; logged without the token |
 
@@ -762,7 +778,7 @@ English, like the rest of the UI. Each new component ships with tests.
    requester never approves their own request, unless they are a Platform Admin.
 8. Approval covers every environment where the port's tables exist.
 9. `deprecated` products accept requests with a warning; `retired` ones refuse.
-10. The hourly full pass runs from GitHub Actions, because the Container App scales
+10. The daily full pass runs from GitHub Actions, because the Container App scales
     to zero.
 11. `dmplt-gh-workflows` ships as v2.1 with a fallback, not v3: the callers need no
     change.
