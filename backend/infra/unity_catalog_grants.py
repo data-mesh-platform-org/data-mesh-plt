@@ -7,6 +7,7 @@ grant and revoke on schemas and tables it does not own); no SQL warehouse.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from backend.infra.databricks_client import DatabricksError, DatabricksNotFound
 
@@ -27,7 +28,8 @@ class UnityCatalogGrants:
 
     @staticmethod
     def _path(securable: Securable) -> str:
-        return f"{_PERMISSIONS}/{securable.kind}/{securable.full_name}"
+        # The name comes from a contract, written by hand.
+        return f"{_PERMISSIONS}/{securable.kind}/{quote(securable.full_name, safe='')}"
 
     async def current(self, securable: Securable) -> set[tuple[str, str]] | None:
         """(principal, privilege) of each grant made directly on the securable;

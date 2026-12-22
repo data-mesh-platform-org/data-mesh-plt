@@ -319,8 +319,9 @@ async def test_a_contract_without_history_can_be_used_after_its_baseline(db, rep
     cid = await _contract(db, domain_id, versions=())
     contracts = PostgresDataContractRepository(db)
     at = datetime.now(tz=timezone.utc)
-    await contracts.add_baseline_versions([ContractBaseline(cid, "1.0", "y", at)])
-    await contracts.add_baseline_versions([ContractBaseline(cid, "1.0", "other", at)])
+    first = ContractBaseline(cid, "1.0", "y", at, published=False)
+    await contracts.add_baseline_versions([first])
+    await contracts.add_baseline_versions([first._replace(yaml_content="other")])
     saved = await repo.add(_product(domain_id, input_ports=[InputPort("in", cid, "1.0")]))
     assert saved.input_ports[0].version == "1.0"
     assert await contracts.get_version_yaml(cid, "1.0") == "y"

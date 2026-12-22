@@ -1,4 +1,3 @@
-import { getDomainAccess } from './domains'
 import type {
   DataProduct,
   DataProductInput,
@@ -36,7 +35,7 @@ function inputOf(port: InputPort): InputPort {
 
 function outputOf(port: OutputPort): OutputPort {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- computed by the API
-  const { id, contract, consumed_by, access, ...writable } = port
+  const { id, contract, consumed_by, platforms, access, ...writable } = port
   return writable
 }
 
@@ -143,19 +142,18 @@ export function producersByContract(products: DataProduct[]): Map<string, Produc
 const CLOSED_STATUSES: ProductStatus[] = ['deprecated', 'retired']
 
 /**
- * Who may create a product's repository (or apply its scaffold): a platform
- * admin or anyone in the product's domain, as for the product form; never on a
- * deprecated or retired product.
+ * Who may create a product's repository (or apply its scaffold): whoever edits
+ * the product, since the repository deploys as its domain; never on a deprecated
+ * or retired product.
  */
 export function canManageRepository(
   product: DataProduct,
   domains: DomainWithMembers[],
   user: Pick<User, 'id' | 'role'> | null,
 ): boolean {
-  if (!user || CLOSED_STATUSES.includes(product.status)) return false
-  if (user.role === 'PLATFORM_ADMIN') return true
-  const domain = domains.find((d) => d.id === product.domain_id)
-  return !!domain && getDomainAccess(domain, user.id, user.role) !== 'none'
+  if (CLOSED_STATUSES.includes(product.status)) return false
+  const memberOf = domains.filter((d) => d.members.some((m) => m.user_id === user?.id)).map((d) => d.id)
+  return editsProduct(user, memberOf, product.domain_id)
 }
 
 // A product belongs to its domain: the domain's owners and stewards create and

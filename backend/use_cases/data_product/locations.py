@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     Snapshots = Mapping[tuple[uuid.UUID, str], dict[str, Any]]
 
 TARGETS = ("dev", "pre", "pro")
+# The server type of the platform where products write and access is granted.
+DATABRICKS = "databricks"
 
 
 class TableLocation(NamedTuple):
@@ -52,19 +54,46 @@ def repo_name(product: DataProduct) -> str:
     return f"dp-{slugify(product.domain)}-{slugify(product.name)}"
 
 
+def _schema_of_repo(name: str) -> str:
+    return snake(name.removeprefix("dp-"))
+
+
+def existing_repo(product: DataProduct) -> str | None:
+    """The name of the product's repository, once it has one."""
+    return product.repo_url.rstrip("/").rsplit("/", 1)[-1] if product.repo_url else None
+
+
+def own_schema(product: DataProduct) -> str:
+    """The schema the product's repository writes to, by convention. GitHub keeps
+    a repository's name unique, so once there is one no other product has it."""
+    return _schema_of_repo(existing_repo(product) or repo_name(product))
+
+
 def server(snapshot: dict[str, Any], target: str) -> dict[str, Any] | None:
     """The contract's Databricks server for `target`, when it names a schema."""
     return next(
         (
             s
             for s in snapshot.get("servers") or []
-            if s.get("type") == "databricks"
+            if s.get("type") == DATABRICKS
             and s.get("environment") == target
             and s.get("catalog")
             and s.get("schema")
         ),
         None,
     )
+
+
+def declared_platforms(contract: dict[str, Any]) -> list[str]:
+    """The types of the contract's servers, once each: where it says its data is."""
+    types = (s.get("type") for s in contract.get("servers") or [])
+    return list(dict.fromkeys(t for t in types if t))
+
+
+def only_elsewhere(platforms: list[str]) -> bool:
+    """Whether the data is known to be outside Databricks, the only platform where
+    access is granted."""
+    return bool(platforms) and DATABRICKS not in platforms
 
 
 def snapshot(port: InputPort | OutputPort, snapshots: Snapshots) -> dict[str, Any]:
@@ -155,10 +184,10 @@ def output_tables(
     product's repository when it differs from the platform's: the repository's
     name, not the product's, names the convention schema, so a same-name
     product's suffixed repository writes none of the other's tables."""
-    own_schema = snake((repo or repo_name(product)).removeprefix("dp-"))
+    schema = _schema_of_repo(repo or repo_name(product))
     keys, taken = _Keys(), set[str]()
     return {
-        p.name: _port_tables(p.name, snapshot(p, snapshots), own_schema, keys, taken)
+        p.name: _port_tables(p.name, snapshot(p, snapshots), schema, keys, taken)
         for p in product.output_ports
     }
 

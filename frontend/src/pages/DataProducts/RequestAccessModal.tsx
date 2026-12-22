@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import Spinner from '../../components/ui/Spinner'
+import { DatabricksIcon } from '../../components/icons'
 import { ROW_INPUT_CLASS } from '../../components/rows/EditableRows'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccessTerms, useRequestAccess } from '../../hooks/useAccess'
 import { useUserDomains } from '../../hooks/useProfile'
+import { tablesByName } from '../../lib/access'
 import type { AccessRequest, AccessRequestInput, AccessTerms, Domain, RoleOption } from '../../types'
 
 // Who may ask on behalf of a domain they are a member of.
@@ -84,6 +86,28 @@ function Roles({ roles, value, onChange }: { roles: RoleOption[]; value: string;
         ))}
       </select>
     </label>
+  )
+}
+
+/** What an approval gives: reading these tables, and where they are. */
+function Tables({ tables }: { tables: string[] }) {
+  const titleId = useId()
+  if (tables.length === 0) return <p className="text-tx3">This port gives read access to no table</p>
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p id={titleId} className="text-[12px] font-medium text-tx2">
+        Read access in <DatabricksIcon size={13} className="inline-block align-[-2px]" /> Databricks to
+      </p>
+      <ul aria-labelledby={titleId} className="max-h-40 overflow-y-auto rounded-md border border-line bg-raised/40 px-3 py-2">
+        {tablesByName(tables).map(({ name, catalogs }) => (
+          <li key={name} className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span className="min-w-0 break-all font-mono text-[12px] text-tx">{name}</span>
+            <span className="text-[12px] text-tx3">{catalogs.join(', ')}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[12px] text-tx3">Once approved, in each environment where the table exists.</p>
+    </div>
   )
 }
 
@@ -212,6 +236,7 @@ function Fields({
         onDomain={form.setDomainId}
       />
       <Roles roles={data.roles} value={form.selectedRole} onChange={form.setRole} />
+      <Tables tables={data.tables} />
       <Approver producingDomain={producingDomain} approvers={approvers} />
       <Terms terms={data.terms} accepted={form.accepted} onAccepted={form.setAccepted} />
       <label className={LABEL}>

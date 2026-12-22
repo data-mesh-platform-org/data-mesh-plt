@@ -2,10 +2,11 @@
 
 Who may read: the grantees of approved requests, and every member of the
 producing domain. What they read: the port's tables at its pinned contract
-version, in every environment where a location is known. A pass computes the
-desired grants, reads the actual ones, and applies the difference, touching only
-`SELECT` on tables and `USE_SCHEMA` on schemas of principals the platform
-manages. It records, per principal and table, what it found.
+version, in every environment where a location is known, when the port may open
+them (table_trust). A pass computes the desired grants, reads the actual ones,
+and applies the difference, touching only `SELECT` on tables and `USE_SCHEMA` on
+schemas of principals the platform manages. It records, per principal and table,
+what it found.
 
 A full pass first expires approved requests past their expiry, and stops without
 applying anything when it would remove more than its limits allow: a bug that
@@ -21,11 +22,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from backend.domain.entities.access_request import GrantState, RunSummary
 from backend.infra.databricks_client import DatabricksError
 from backend.infra.unity_catalog_grants import UnknownPrincipal
+from backend.use_cases.data_access.port_tables import output_snapshots, port_tables
 from backend.use_cases.data_access.principals import (
     databricks_principal,
     domain_principal,
@@ -39,7 +39,8 @@ from backend.use_cases.data_access.reconcile_core import (
     schema_of,
     stop_reason,
 )
-from backend.use_cases.data_product.locations import TARGETS, output_tables
+from backend.use_cases.data_access.table_trust import NO_REPOSITORY, TableTrust
+from backend.use_cases.data_product.locations import TARGETS, snapshot
 
 if TYPE_CHECKING:
     import uuid
@@ -94,9 +95,17 @@ class _Failed:
         self.detail = str(error)
 
 
-def _repo(product: DataProduct) -> str | None:
-    """The name of the product's repository, which names its convention schema."""
-    return product.repo_url.rstrip("/").rsplit("/", 1)[-1] if product.repo_url else None
+def _withheld(
+    product_id: uuid.UUID, port_name: str, env: str, principal: str, detail: str
+) -> GrantState:
+    """The row of someone the port cannot open a table to. It names no table: no
+    pass may read, or report the grants of, one that can be another domain's."""
+    if detail == NO_REPOSITORY:
+        result = "waiting_for_table"
+    else:
+        # The reason is the contract's, the same in every environment.
+        result, env = "error", ""
+    return GrantState(product_id, port_name, env, "", principal, result, detail)
 
 
 def _change(action: str, grant: Grant) -> dict[str, str]:
@@ -159,10 +168,11 @@ class ReconcileAccess:
         if full and not dry_run:
             await self._requests.expire_due(summary.started_at)
 
-        needs, managed, products = await self._desired()
+        needs, withheld, managed, products = await self._desired()
         managed |= set(retired)
         covers = scope.covers if scope else (lambda _product, _port: True)
         in_scope = [n for n in needs if covers(n.product_id, n.port_name)]
+        withheld = [w for w in withheld if covers(w.product_id, w.port_name)]
         product_ids = [p.id for p in products if not scope or p.id == scope.product_id]
         # What earlier passes granted: a table the port no longer has is read too,
         # so its grants go.
@@ -171,9 +181,7 @@ class ReconcileAccess:
             for s in await self._requests.states_for_products(product_ids)
             if covers(s.product_id, s.port_name)
         ]
-        ports = {(n.product_id, n.port_name) for n in in_scope} | {
-            (s.product_id, s.port_name) for s in previous
-        }
+        ports = {(r.product_id, r.port_name) for r in [*in_scope, *withheld, *previous]}
         if scope:
             ports |= {
                 (p.id, port.name)
@@ -223,7 +231,8 @@ class ReconcileAccess:
         elif not summary.stopped:
             await self._apply(changes, outcome, summary)
 
-        rows = self._states(in_scope, outcome)
+        rows = self._states(in_scope, outcome) + withheld
+        rows += self._unfinished(previous, rows, outcome)
         summary.waiting = sum(r.result == "waiting_for_table" for r in rows)
         if not dry_run and not summary.stopped:
             await self._requests.record_states(rows, ports=sorted(ports))
@@ -234,15 +243,19 @@ class ReconcileAccess:
 
     # --- desired state -----------------------------------------------------------
 
-    async def _desired(self) -> tuple[list[_Need], set[str], list[DataProduct]]:
-        """Every product's needs: the full desired state costs a handful of
-        queries, and a scoped pass needs it too, since a schema can be shared
-        by several ports."""
+    async def _desired(
+        self,
+    ) -> tuple[list[_Need], list[GrantState], set[str], list[DataProduct]]:
+        """Every product's needs, and the rows of what its ports may not open: the
+        full desired state costs a handful of queries, and a scoped pass needs it
+        too, since a schema can be shared by several ports."""
         products = await self._products.list()
         users = {u.id: u for u in await self._users.list()}
         domains = {d.id: d for d in await self._domains.list()}
         approved = await self._requests.approved()
-        snapshots = await self._snapshots(products)
+        snapshots = await output_snapshots(products, self._contracts)
+        published = await self._contracts.published_versions(list(snapshots))
+        trust = TableTrust(products, published)
         managed = {databricks_principal(u) for u in users.values()} | {
             principal
             for d in domains.values()
@@ -252,36 +265,30 @@ class ReconcileAccess:
         by_port: dict[Port, list[AccessRequest]] = defaultdict(list)
         for request in approved:
             by_port[(request.product_id, request.port_name)].append(request)
-        needs: dict[tuple, _Need] = {}
+        needs: dict[_Need, None] = {}
+        withheld: dict[tuple, GrantState] = {}
         for product in products:
-            for need in self._needs_of(product, snapshots, by_port, users, domains):
-                key = (need.port_name, need.environment, need.table)
-                needs.setdefault((product.id, *key, need.principal, need.label), need)
-        return list(needs.values()), managed, products
-
-    async def _snapshots(self, products: Iterable[DataProduct]):
-        refs = list(
-            dict.fromkeys(
-                (port.contract_id, port.version)
-                for product in products
-                for port in product.output_ports
-                if port.contract_id is not None and port.version
-            )
-        )
-        yamls = await self._contracts.get_version_yamls(refs)
-        return {ref: yaml.safe_load(text) or {} for ref, text in yamls.items()}
+            for found in self._needs_of(
+                product, snapshots, trust, by_port, users, domains
+            ):
+                if isinstance(found, _Need):
+                    needs.setdefault(found)
+                else:
+                    withheld.setdefault(found[:5], found)
+        return list(needs), list(withheld.values()), managed, products
 
     @staticmethod
     def _needs_of(
         product: DataProduct,
         snapshots,
+        trust: TableTrust,
         by_port: dict[Port, list[AccessRequest]],
         users: dict[uuid.UUID, User],
         domains: dict[uuid.UUID, Domain],
-    ) -> Iterable[_Need]:
+    ) -> Iterable[_Need | GrantState]:
         producing = domains.get(product.domain_id)
         members = [users[m.user_id] for m in (producing.members if producing else [])]
-        tables = output_tables(product, snapshots, _repo(product))
+        tables = port_tables(product, snapshots)
         for port in product.output_ports:
             if port.contract_id is None:
                 continue
@@ -299,20 +306,21 @@ class ReconcileAccess:
                     location = table.locations.get(env)
                     if not location:
                         continue
-                    for person in people:
-                        principal = databricks_principal(person)
-                        yield _Need(
-                            product.id, port.name, env, location, principal, principal
-                        )
-                    for domain in grantee_domains:
-                        yield _Need(
-                            product.id,
-                            port.name,
-                            env,
-                            location,
-                            domain_principal(domain, env),
-                            domain.name,
-                        )
+                    detail = trust.withheld(
+                        product, port, snapshot(port, snapshots), env, location
+                    )
+                    readers = [(p, p) for p in map(databricks_principal, people)] + [
+                        (domain_principal(d, env), d.name) for d in grantee_domains
+                    ]
+                    for principal, label in readers:
+                        if detail is None:
+                            yield _Need(
+                                product.id, port.name, env, location, principal, label
+                            )
+                        else:
+                            yield _withheld(
+                                product.id, port.name, env, principal or label, detail
+                            )
 
     @staticmethod
     def _desired_on(needs: list[_Need], actual: dict) -> set[Grant]:
@@ -444,11 +452,33 @@ class ReconcileAccess:
         ]
 
     @staticmethod
+    def _unfinished(
+        previous: Iterable[GrantState], rows: Iterable[GrantState], outcome: dict
+    ) -> list[GrantState]:
+        """The earlier rows of tables no longer opened to someone, where Unity
+        Catalog answered with an error: kept, since without its row no pass would
+        read the table again and the grant would stay."""
+        current = {row[:5] for row in rows}
+        kept = []
+        for state in previous:
+            table = Securable("table", state.securable)
+            schema = Securable("schema", schema_of(state.securable))
+            for result in (outcome.get(table), outcome.get(schema)):
+                if isinstance(result, _Failed) and state[:5] not in current:
+                    kept.append(
+                        state._replace(
+                            result="error", detail=result.detail, updated_at=None
+                        )
+                    )
+                    break
+        return kept
+
+    @staticmethod
     def _unmanaged(
         changes: Changes, tables_of: dict[uuid.UUID, set[str]]
     ) -> dict[str, list[dict[str, Any]]]:
-        """Per product, the grants on its tables, their schemas and catalogs whose
-        principal the platform does not manage."""
+        """Per product, the grants on its tables, their schemas and catalogs that
+        the platform did not make."""
         found: dict[str, list[dict[str, Any]]] = {}
         for product_id, tables in tables_of.items():
             names = (

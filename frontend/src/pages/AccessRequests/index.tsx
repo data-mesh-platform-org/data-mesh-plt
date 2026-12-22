@@ -6,7 +6,7 @@ import Spinner from '../../components/ui/Spinner'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
 import { useAllDomains } from '../../hooks/useDomains'
-import { decides, stateLine } from '../../lib/access'
+import { decides, stateLines } from '../../lib/access'
 import { expiresIn, inRenewalWindow } from '../DataProducts/accessDates'
 import RelinquishDialog from '../DataProducts/RelinquishDialog'
 import RequestAccessModal from '../DataProducts/RequestAccessModal'
@@ -136,8 +136,8 @@ function MineRow({
       {request.decision_note && <p className="text-tx">{request.decision_note}</p>}
       {request.states.length > 0 && (
         <ul className="font-mono text-[11.5px] text-tx2">
-          {request.states.map((s) => (
-            <li key={`${s.environment}-${s.securable}-${s.principal}`}>{stateLine(s)}</li>
+          {stateLines(request.states).map((line) => (
+            <li key={line}>{line}</li>
           ))}
         </ul>
       )}
@@ -167,7 +167,7 @@ export default function AccessRequestsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Access requests" subtitle="Read access to output ports, asked for and decided" />
+      <PageHeader title="Access requests" subtitle="Read access to output ports in Databricks, asked for and decided" />
       {decider && (
         <div role="tablist" className="flex gap-1 border-b border-line">
           {(['inbox', 'mine'] as Tab[]).map((t) => (

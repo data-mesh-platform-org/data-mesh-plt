@@ -69,7 +69,7 @@ function DryRun({ run }: { run: RunSummary }) {
 }
 
 /**
- * The hourly reconcile, for admins: what the last pass did, a dry run of the
+ * The daily reconcile, for admins: what the last pass did, a dry run of the
  * next one, and Force when the removal limit stopped the last pass.
  */
 export default function AccessReconcile() {
@@ -94,7 +94,7 @@ export default function AccessReconcile() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Access reconciliation"
-        subtitle="Keeps Unity Catalog in step with approved access, every hour"
+        subtitle="Keeps Unity Catalog in step with approved access, once a day"
         actions={
           <div className="flex gap-2">
             <Button variant="secondary" disabled={reconcile.isPending} onClick={() => run({ dry_run: true })}>

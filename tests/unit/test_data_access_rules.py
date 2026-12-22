@@ -37,13 +37,16 @@ def _actor(role=UserRole.DATA_CONSUMER, member_of=()):
     return Actor(uuid.uuid4(), role, frozenset(member_of))
 
 
-def _port(status="active", roles=(READ,), with_terms=False, version="1.2.0"):
+def _port(
+    status="active", roles=(READ,), with_terms=False, version="1.2.0", published=True
+):
     return PortContext(
         producing_domain_id=PRODUCER,
         product_status=status,
         roles=list(roles),
         terms=Terms("credit risk only", "") if with_terms else None,
         contract_version=version,
+        contract_published=published,
     )
 
 
@@ -106,6 +109,13 @@ def test_every_status_and_action(status, action):
 
 def test_anyone_requests_for_themselves():
     assert _warnings() == []
+
+
+def test_a_port_whose_contract_no_one_approved_cannot_be_requested():
+    assert _refusal(port=_port(published=False)) == (
+        409,
+        "This port's contract is not approved yet",
+    )
 
 
 def test_a_member_of_the_producing_domain_already_reads_the_port():

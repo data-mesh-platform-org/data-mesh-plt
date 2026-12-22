@@ -246,6 +246,8 @@ export interface InputPort {
   custom_properties: CustomProperty[]
   contract?: ContractSummary | null
   produced_by?: ProductRef[]
+  /** Where the data is, by server type; only on a product read by itself. */
+  platforms?: string[]
   /** The consuming product's domain's access to the port that produces this contract. */
   access?: PortAccessState
   /** That producer's output port, to request access to. */
@@ -269,6 +271,8 @@ export interface OutputPort {
   sbom: Sbom[]
   contract?: ContractSummary | null
   consumed_by?: ProductRef[]
+  /** Where the data is, by server type; only on a product read by itself. */
+  platforms?: string[]
   /** The caller's access to this port. */
   access?: PortAccessState
 }
@@ -438,6 +442,8 @@ export interface RoleOption {
 export interface AccessTerms {
   roles: RoleOption[]
   terms: { usage: string; limitations: string; version: string } | null
+  /** `catalog.schema.table` of what an approved request reads, in every environment. */
+  tables: string[]
 }
 
 export interface AccessRequestInput {
@@ -448,7 +454,7 @@ export interface AccessRequestInput {
   renews: string | null
 }
 
-/** A grant the platform does not manage, found on a product's tables, schema or catalog. */
+/** A grant the platform did not make, found on a product's tables, schema or catalog. */
 export interface UnmanagedGrant {
   securable: string
   principal: string

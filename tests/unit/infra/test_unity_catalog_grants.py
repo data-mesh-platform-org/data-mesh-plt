@@ -47,6 +47,24 @@ async def test_current_reads_the_securables_permissions():
     assert current == {("ana@x.io", "SELECT"), ("app-1", "SELECT"), ("app-1", "MODIFY")}
 
 
+async def test_a_name_never_changes_the_request():
+    """Names come from contracts, written by hand."""
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.raw_path)
+        return httpx.Response(200, json={})
+
+    name = "dev.x.t/../../schema/y?a=1#b"
+    await _grants(handler).current(Securable("table", name))
+    await _grants(handler).apply(Securable("table", name), {"a": ["SELECT"]}, {})
+    path = (
+        b"/api/2.1/unity-catalog/permissions/table/"
+        b"dev.x.t%2F..%2F..%2Fschema%2Fy%3Fa%3D1%23b"
+    )
+    assert seen == [path, path]
+
+
 async def test_current_of_a_securable_without_grants_is_empty():
     grants = _grants(lambda request: httpx.Response(200, json={}))
     assert await grants.current(SCHEMA) == set()

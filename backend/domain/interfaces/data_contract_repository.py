@@ -30,7 +30,11 @@ class IDataContractRepository(ABC):
         version: str,
         yaml_content: str,
         created_by: uuid.UUID | None,
-    ) -> None: ...
+        *,
+        published: bool,
+    ) -> None:
+        """Record a version, replacing it while it is not published. Raises
+        ContractVersionConflictError once it is."""
 
     @abstractmethod
     async def add_baseline_versions(self, baselines: list[ContractBaseline]) -> None:
@@ -53,6 +57,13 @@ class IDataContractRepository(ABC):
         self, refs: list[tuple[uuid.UUID, str]]
     ) -> dict[tuple[uuid.UUID, str], str]:
         """The YAML snapshot of each (contract, version) that exists, in one query."""
+
+    @abstractmethod
+    async def published_versions(
+        self, refs: list[tuple[uuid.UUID, str]]
+    ) -> dict[tuple[uuid.UUID, str], uuid.UUID]:
+        """The (contract, version) pairs that were published, each with the domain
+        its contract is in, in one query."""
 
     @abstractmethod
     async def create(
