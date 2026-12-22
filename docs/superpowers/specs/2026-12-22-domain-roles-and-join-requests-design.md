@@ -1,7 +1,7 @@
 # Domain Roles and Join Requests Design
 
 **Date:** 2026-12-22
-**Status:** Waiting for the owner's approval
+**Status:** Approved on 2026-12-22. Part A is in review (#83)
 
 ## Why
 
@@ -58,8 +58,8 @@ Four things in the platform today stand in the way:
   submitted.
 - **Emails or other notifications.** The menu shows how many requests wait.
 - **Leaving a domain on one's own, or membership that expires.** Owners remove members.
-- **Stopping a Steward or an Owner from approving a contract that names another
-  domain's tables.** See Approaches, "Where to check the tables".
+- **Knowing whose a table is when no product writes it.** An approved contract that
+  names one opens it to its domain. See Approaches, "Where to check the tables".
 
 ## Anti-goals
 
@@ -240,9 +240,11 @@ A platform admin does everything. **Bold** is new compared with today's equivale
 | Edit the domain's name and description | | | **yes** (only the registered owner today) |
 
 The **bold** items of the Member and Steward columns arrive with Parts C and E. The
-Owner's arrive with Part B, except approving requests: a registered owner who is a Data Steward today becomes Owner, and
-must not lose the editing of contracts in between. Everything else in Part B is today's
-rule read from the new role, so it can be checked against it.
+Owner's arrive with Part B, except approving requests: a registered owner who is a Data
+Steward today becomes Owner, and must not lose the editing of contracts in between.
+Everything else in Part B is today's rule read from the new role, so it can be checked
+against it, with one exception: moving a contract to another domain needs the role in
+both.
 
 ### Owners
 
