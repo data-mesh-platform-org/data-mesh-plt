@@ -1,6 +1,6 @@
 # Domain Roles Implementation Plan
 
-**Status:** Waiting for the owner's review. #83, which it builds on, is merged.
+**Status:** Implemented on `feat/domain-roles`, not merged yet. What changed on the way is under [Changes during execution](#changes-during-execution).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -254,3 +254,24 @@ def test_any_owner_edits_the_domain(...)                      # PUT /domains/{id
 - [ ] **Step 3: Rehearse on a copy of the local database** (`pg_dump` into the throwaway one, never on the compose `db`). List each person's role before and after, and report who gains the Owner role and who starts reading a domain's tables.
 - [ ] **Step 4: Run the app against that copy** and sign in as an Owner, a Steward, a Member and an admin. For each: the buttons shown on Domains, a contract, a product and Access requests, and that none answers `403`.
 - [ ] **Step 5: Update the status** in the spec, this plan and `docs/superpowers/README.md`. Commit, then ask the owner before pushing.
+
+---
+
+## Changes during execution
+
+The tasks above are as first written. The code differs in these points:
+
+- **Moving a contract (Task 2):** into a domain where the caller cannot write, the answer is the create message. They are a Steward of the contract's own domain, so the edit message would be wrong.
+- **Two more messages (Task 3):** requesting for a domain now says `Only an Owner or Steward of that domain can request for it`, and `Not a member of this product's domain` is gone: every refused product change answers the product message.
+- **Tests of the API (Task 4):** they call the real routes on Postgres, in `tests/integration/test_domain_roles.py`, not mocked use cases.
+- **More buttons follow the role (Task 6):** Delete on the contract list, Revoke on a product's access panel, Renew and Relinquish of a domain's access, and "Request access for" on an input port. All of them answered `403` to some of the people who saw them.
+- **`?new=1` (Task 6):** the page waits for the caller's domains before it opens the product dialog. Creating now depends on that query, and a page loaded on that address dropped the parameter first.
+- **Profile (Task 6):** one line per domain says what the role in it does, in place of the lists per platform role.
+
+## Rehearsal (Task 7)
+
+- **From scratch:** the 19 migrations apply on an empty `data_mesh_plt`.
+- **On a copy of the local database:** the four memberships, two of them `maintainer`, became `member`. No one there was a Data Owner, a Data Steward or a registered owner, so nobody gained the Owner role or started to read a domain's tables, and **both domains were left with no Owner.**
+- **On the page,** signed in as an Owner, a Steward, a Member and an admin: each saw only what their role allows, and no call answered `403`.
+
+**After the release, an admin names the Owner of every domain that shows "No owner"** on the Domains page. Until then only an admin approves its contracts and changes its members.
