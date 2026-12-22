@@ -139,11 +139,25 @@ A port gives access to a table only when one of these holds:
 2. The contract **names the table's catalog and schema itself**, it **belongs to the
    product's domain**, and the pinned version **is published**.
 
+The second never opens **the own schema of another domain's product**, whoever approved
+the contract. An Owner approves their own domain's contracts, so the approval alone would
+let them open another domain's table to their own.
+
 Otherwise nobody gets it: neither the domain's members nor the grantees of approved
 requests. Members keep reading what their own product writes while its contract is
-still a draft.
+still a draft. The access panel shows them an error with the reason. The row names no
+table, so the pass neither reads it nor reports who else has grants on it.
 
-Grants that no longer pass the rule are removed by the next pass, as any other.
+Grants that no longer pass the rule are removed by the next pass, as any other. A removal
+that Databricks refuses is tried again by the following one.
+
+**What it does not cover:** a table that no product's repository writes, created outside
+the platform. The platform cannot tell whose it is, so an approved contract that names it
+still opens it to its domain.
+
+The same rule guards the admin's move of a repository to its domain's identity, which
+makes the domain the owner of the schemas its contracts name. Table names are escaped in
+Unity Catalog URLs, since they come from contracts.
 
 ### Published versions
 
@@ -156,8 +170,8 @@ Grants that no longer pass the rule are removed by the next pass, as any other.
   an Owner, or the GitHub sync) is born published.
 - Publishing a version whose number exists unpublished replaces that row.
 - A published row never changes. The trigger that rejects every `UPDATE` now rejects
-  it only when the old row is published. `app_user` gets `UPDATE` on `yaml_content`,
-  `published` and `created_by`.
+  it only when the old row is published. `admin` and `app_user` get `UPDATE` on
+  `yaml_content` and `published` only, so a version keeps its first author.
 - A draft version that was never approved stays unpublished, even after a later
   version of the contract is published.
 - **Migration:** every version of a contract that is `active`, `deprecated` or
@@ -472,8 +486,9 @@ ana wants to change Exposicao                           Risco · 2 hours ago
 ## Testing
 
 - **Part A:** the reconcile gives nothing for another domain's table, through a draft,
-  through another domain's published contract, and through an old unapproved version of an
-  approved contract. It still gives the product's own schema with a draft contract, and
+  through another domain's published contract, through an approved contract that names
+  another domain's product's schema, and through an old unapproved version of an approved
+  contract. It still gives the product's own schema with a draft contract, and
   everything it gives today for a published contract of the domain. The approved text is
   what the history holds. A published row refuses `UPDATE` on a real Postgres.
 - **Part B:** one table over platform role × member or not × registered owner or not ×
@@ -503,7 +518,8 @@ Six pull requests to `develop`, in this order. Each works without the next.
 6. **Part E for published contracts.**
 
 Before Part A goes live, list the ports whose contract is a draft or belongs to another
-domain, and the products with no repository: some of their readers may lose access. After the deploy, run a dry run on the Access
+domain, or names another product's schema, and the products with no repository: some of
+their readers may lose access. After the deploy, run a dry run on the Access
 reconciliation page before the next hourly pass. A pass that would remove too much stops
 by itself and waits for the admin.
 
