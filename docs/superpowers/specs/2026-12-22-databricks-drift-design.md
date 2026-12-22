@@ -1,7 +1,7 @@
 # Keeping the Platform and Databricks in Step Design
 
 **Date:** 2026-12-22
-**Status:** Draft for the owner's review. The owner chose approach A on 2026-12-22; the rest waits for approval.
+**Status:** Approved by the owner (2026-12-22). Delivery 1 is being implemented; deliveries 2 and 3 have no plan yet.
 
 ## Why
 
@@ -80,7 +80,7 @@ platform must say which one it is.
 | Column | |
 |---|---|
 | `id` | the domain's id, primary key |
-| `name`, `slug` | as they were |
+| `name` | as it was |
 | `removed_by`, `removed_at` | `removed_by` references `iam.users`, `ON DELETE SET NULL` |
 | `holds` | JSONB list: what the principal still owns, empty by default |
 | `cleared_at` | when the principal was removed; NULL until then |
@@ -96,8 +96,7 @@ yet cleared, with `removed: true`.
 
 1. **Check.** For each removed domain, a new script (`removable.py`) lists what its
    principal owns: schemas in every catalog, and jobs it created or runs. The
-   principal's client id comes from the stack's own state (`terraform output`), not
-   from the platform. A domain that owns nothing is **removable**. If the check itself
+   principal's client id comes from the stack's own state, not from the platform. A domain that owns nothing is **removable**. If the check itself
    fails, the run fails before planning.
 2. **Plan.** The stack keeps every domain listed except the removable ones, passed as
    the variable `removable_domains`. A removed domain that still owns something stays
