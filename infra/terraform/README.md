@@ -249,14 +249,15 @@ The claim setting has no Terraform resource: `terraform_data.dmplt_domain_claim`
 calls the REST endpoint with `gh`, so apply with `GITHUB_TOKEN="$(gh auth token)"`
 and `gh` on `PATH`, from a token with `admin:org`.
 
-Manual App permissions (no provider manages them): the App `dmplt` needs
-**Custom properties: write** (to set `dmplt_domain`) and **Actions: write** (to opt a
+Manual App permissions (no provider manages them): the App `dmplt` needs the
+**organization** permission **Custom properties: Read and write** (to set
+`dmplt_domain`) and the repository permission **Actions: write** (to opt a
 repository in to the template, and to dispatch `domain-identities.yml`), accepted on
 the installation, and the installation must include `data-mesh-plt`. The property is
-editable by organization actors only, so the App may need the organization-level
-Custom properties permission rather than the repository-level one: if Create
-repository answers "The GitHub App needs the Custom properties permission", grant the
-organization one.
+editable by organization actors only, so the repository-level Custom properties
+permission is not enough: GitHub answers `422 Actor doesn't have permissions to edit
+properties`. The platform sets the value through `PATCH /orgs/{org}/properties/values`,
+which only the organization permission covers.
 
 ## 6. Domain identities (`domain_identities`)
 

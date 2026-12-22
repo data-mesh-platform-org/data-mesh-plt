@@ -333,8 +333,9 @@ Platform" needs (`GET /ci/products/{id}`), built once here.
 
 - **Repository creation** (`POST /data-products/{id}/repository`) gains two GitHub
   calls after the repository exists: set `dmplt_domain`, then opt in to the
-  organization's OIDC template. The App needs the **Custom properties** repository
-  permission (write) and **Actions: write**. Both are manual App changes,
+  organization's OIDC template. The App needs the **Custom properties**
+  organization permission (write), because the property is editable by
+  organization actors only, and **Actions: write**. Both are manual App changes,
   documented in `infra/terraform/README.md`.
 - **A domain without a ready identity** cannot get repositories. The button is
   disabled with "Waiting for the domain's Databricks identity", and the endpoint
@@ -688,8 +689,8 @@ English, like the rest of the UI. Each new component ships with tests.
 3. **`github_org`:** the custom property, the claim setting and the subject
    template. Use the provider's resources where they exist, else `terraform_data`
    with `gh api`, still in the stack.
-4. **The GitHub App:** add **Custom properties: write** and **Actions: write**
-   (manual), then accept them on the installation.
+4. **The GitHub App:** add the organization permission **Custom properties:
+   write** and **Actions: write** (manual), then accept them on the installation.
 5. **Platform release (Part A):**
    - the domain identity columns;
    - `/internal` endpoints;
