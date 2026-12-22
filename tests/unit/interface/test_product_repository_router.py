@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from backend.domain.entities.data_product import DataProduct, Implementation, OutputPort
 from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.databricks_client import DatabricksError, DatabricksNotFound
@@ -163,38 +164,37 @@ def test_create_makes_the_repo_saves_the_url_commits_then_records(env):
     )
 
 
-def _be(role, member_of=()):
+def _be(roles):
+    """Someone with these domain roles."""
     db = AsyncMock()
-    db.fetch.return_value = [{"domain_id": d} for d in member_of]
+    db.fetch.return_value = [
+        {"domain_id": d, "role": r.value} for d, r in roles.items()
+    ]
     app.dependency_overrides[get_db_connection] = lambda: db
     app.dependency_overrides[get_current_user] = lambda: User(
-        id=uuid.uuid4(), name="Ana", email=Email("ana@example.com"), role=role
+        id=uuid.uuid4(), name="Ana", email=Email("ana@example.com")
     )
 
 
-@pytest.mark.parametrize("role", [UserRole.DATA_OWNER, UserRole.DATA_STEWARD])
+@pytest.mark.parametrize("role", [DomainRole.OWNER, DomainRole.STEWARD])
 def test_who_edits_the_product_creates_its_repository(env, role):
-    _be(role, [DOMAIN_ID])
+    _be({DOMAIN_ID: role})
     assert _create(env).status_code == 201
 
 
 @pytest.mark.parametrize(
-    ("role", "member_of", "detail"),
-    [
-        (UserRole.DATA_OWNER, [], "Not a member of this product's domain"),
-        (UserRole.DATA_STEWARD, [], "Not a member of this product's domain"),
-        (
-            UserRole.DATA_CONSUMER,
-            [DOMAIN_ID],
-            "Only Data Owners and Data Stewards of its domain can change a product",
-        ),
-    ],
+    "roles",
+    [{}, {DOMAIN_ID: DomainRole.MEMBER}, {uuid.uuid4(): DomainRole.OWNER}],
+    ids=["outside", "member", "another domain's owner"],
 )
-def test_no_one_else_creates_a_repository(env, role, member_of, detail):
+def test_no_one_else_creates_a_repository(env, roles):
     """It deploys as the domain's principal."""
-    _be(role, member_of)
+    _be(roles)
     resp = _create(env)
-    assert (resp.status_code, resp.json()["detail"]) == (403, detail)
+    assert (resp.status_code, resp.json()["detail"]) == (
+        403,
+        "Only Owners and Stewards of its domain can change a product",
+    )
     env.renderer.render.assert_not_awaited()
     env.github.create_product_repo.assert_not_awaited()
 
@@ -566,7 +566,6 @@ def test_move_requires_admin(move):
         id=uuid.uuid4(),
         name="Owner",
         email=Email("owner@example.com"),
-        role=UserRole.DATA_OWNER,
     )
     assert _move(move).status_code == 403
     assert move.order == []

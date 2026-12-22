@@ -3,7 +3,7 @@ from typing import Callable
 
 from fastapi import Depends, HTTPException
 
-from backend.domain.entities.domain import Domain
+from backend.domain.domain_access import can_change_products, can_delete_products
 from backend.domain.entities.user import User
 from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.user_role import UserRole
@@ -52,40 +52,22 @@ async def domain_role(
     return DomainRole(role) if role else None
 
 
-def may_manage_members(user: User, domain: Domain) -> bool:
-    """Admins, the domain's registered owner whatever their platform role, and
-    the Data Owners who are members of it."""
-    if user.role == UserRole.PLATFORM_ADMIN or domain.owner_id == user.id:
-        return True
-    return user.role == UserRole.DATA_OWNER and any(
-        m.user_id == user.id for m in domain.members
-    )
-
-
-# A product belongs to its domain: the domain's owners and stewards create and edit
-# it, and only its owners delete it, as for the domain's contracts. Consumers read.
-PRODUCT_EDITORS = frozenset({UserRole.DATA_OWNER, UserRole.DATA_STEWARD})
-PRODUCT_DELETERS = frozenset({UserRole.DATA_OWNER})
+# What each rule on a domain's products answers when it refuses.
 _PRODUCT_REFUSALS = {
-    PRODUCT_EDITORS: (
-        "Only Data Owners and Data Stewards of its domain can change a product"
-    ),
-    PRODUCT_DELETERS: (
-        "Only a Data Owner of the product's domain or an admin can delete it"
+    can_change_products: "Only Owners and Stewards of its domain can change a product",
+    can_delete_products: (
+        "Only an Owner of its domain or a platform admin can delete a product"
     ),
 }
 
 
 async def ensure_may_change_product(
-    user: User, db, domain_ids: set[uuid.UUID], roles=PRODUCT_EDITORS
+    user: User, db, domain_ids: set[uuid.UUID], rule=can_change_products
 ) -> None:
-    """403 unless the caller is an admin, or holds one of `roles` and is a member
-    of every domain in `domain_ids` (a moved product's old and new domains)."""
+    """403 unless `rule` holds in every domain of `domain_ids`: a product that
+    moves is changed in the domain it leaves and in the one it goes to."""
     if user.role == UserRole.PLATFORM_ADMIN:
         return
-    if user.role not in roles:
-        raise HTTPException(status_code=403, detail=_PRODUCT_REFUSALS[roles])
-    if not domain_ids <= await member_domain_ids(user.id, db):
-        raise HTTPException(
-            status_code=403, detail="Not a member of this product's domain"
-        )
+    roles = await domain_roles(user.id, db)
+    if not all(rule(False, roles.get(domain_id)) for domain_id in domain_ids):
+        raise HTTPException(status_code=403, detail=_PRODUCT_REFUSALS[rule])

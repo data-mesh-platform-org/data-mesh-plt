@@ -517,18 +517,25 @@ def test_a_failed_reconcile_does_not_block_a_membership_change(admin_client):
 # ── Who changes a domain's members ─────────────────────────────────────────
 
 
+def _ana() -> User:
+    return User(id=USER_ID, name="Ana", email=Email("ana@example.com"))
+
+
+def _domain_where_ana_is(role: DomainRole | None, **kw) -> Domain:
+    """With another person as its Owner, and Ana with `role`, if any."""
+    members = [DomainMember(uuid.uuid4(), "olga", DomainRole.OWNER)]
+    if role:
+        members.append(DomainMember(USER_ID, "ana", role))
+    return _domain(members=members, **kw)
+
+
 @pytest.fixture
 def change_member(admin_client, domain_repo):
-    """Adds, changes or removes a member as a data consumer: `(response, use_case)`."""
+    """Adds, changes or removes a member as USER_ID: `(response, use_case)`."""
     from tests.unit.interface.access_spies import AccessSpies
 
     AccessSpies().install()
-    app.dependency_overrides[get_current_user] = lambda: User(
-        id=USER_ID,
-        name="Ana",
-        email=Email("ana@example.com"),
-        role=UserRole.DATA_CONSUMER,
-    )
+    app.dependency_overrides[get_current_user] = _ana
     members = f"/api/v1/domains/{DOMAIN_ID}/members"
     one = f"{members}/{uuid.uuid4()}"
     role = {"role": "member"}
@@ -553,22 +560,22 @@ _CHANGES = [("add", 201), ("change", 200), ("remove", 204)]
 
 
 @pytest.mark.parametrize("change", [c for c, _ in _CHANGES])
-def test_only_managers_change_members(change_member, domain_repo, change):
-    domain_repo.get_by_id.return_value = _domain(owner_id=uuid.uuid4())
+@pytest.mark.parametrize("role", [None, DomainRole.MEMBER, DomainRole.STEWARD])
+def test_a_steward_does_not_manage_members(change_member, domain_repo, change, role):
+    """Nor does a Member, nor someone outside, even if still registered as the
+    domain's owner: only the memberships say who owns it."""
+    domain_repo.get_by_id.return_value = _domain_where_ana_is(role, owner_id=USER_ID)
     response, use_case = change_member(change)
     assert response.status_code == 403
     assert response.json()["detail"] == (
-        "Only the domain's owner, its Data Owner members or a platform admin"
-        " can change its members"
+        "Only the domain's Owners or a platform admin can change its members"
     )
     use_case.execute.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("change", "status"), _CHANGES)
-def test_the_registered_owner_changes_members(
-    change_member, domain_repo, change, status
-):
-    domain_repo.get_by_id.return_value = _domain(owner_id=USER_ID)
+def test_any_owner_changes_members(change_member, domain_repo, change, status):
+    domain_repo.get_by_id.return_value = _domain_where_ana_is(DomainRole.OWNER)
     response, use_case = change_member(change)
     assert response.status_code == status
     use_case.execute.assert_awaited_once()
@@ -582,4 +589,33 @@ def test_changing_members_of_an_unknown_domain_is_404(
     response, use_case = change_member(change)
     assert response.status_code == 404
     assert response.json()["detail"] == "Domain not found"
+    use_case.execute.assert_not_awaited()
+
+
+# ── Who edits the domain ───────────────────────────────────────────────────
+
+
+def _edit_as_ana(client, role, **kw):
+    use_case = AsyncMock()
+    use_case.repository.get_by_id.return_value = _domain_where_ana_is(role, **kw)
+    use_case.execute.return_value = _domain(description="Orders and carts")
+    app.dependency_overrides[get_update_domain_use_case] = lambda: use_case
+    app.dependency_overrides[get_current_user] = _ana
+    body = {"description": "Orders and carts"}
+    return client.put(f"/api/v1/domains/{DOMAIN_ID}", json=body), use_case
+
+
+def test_any_owner_edits_the_domain(admin_client):
+    response, _ = _edit_as_ana(admin_client, DomainRole.OWNER)
+    assert response.status_code == 200
+    assert response.json()["description"] == "Orders and carts"
+
+
+@pytest.mark.parametrize("role", [None, DomainRole.MEMBER, DomainRole.STEWARD])
+def test_no_one_else_edits_the_domain(admin_client, role):
+    response, use_case = _edit_as_ana(admin_client, role, owner_id=USER_ID)
+    assert (response.status_code, response.json()["detail"]) == (
+        403,
+        "Only the domain's Owners or a platform admin can edit it",
+    )
     use_case.execute.assert_not_awaited()

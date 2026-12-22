@@ -51,7 +51,7 @@ from backend.interface.dependencies import (
     get_reconcile_access,
     get_user_repository,
 )
-from backend.interface.permissions import member_domain_ids, require_roles
+from backend.interface.permissions import domain_roles, require_roles
 from backend.interface.schemas.access_request import (
     AccessRequestCreateModel,
     AccessRequestResponseModel,
@@ -97,7 +97,8 @@ def _refused(e: AccessRefused) -> HTTPException:
 
 
 async def _actor(user: User, db) -> Actor:
-    return Actor(user.id, user.role, frozenset(await member_domain_ids(user.id, db)))
+    is_admin = user.role == UserRole.PLATFORM_ADMIN
+    return Actor(user.id, is_admin, await domain_roles(user.id, db))
 
 
 async def _output_port(
@@ -331,11 +332,11 @@ async def list_access_requests(
         raise HTTPException(status_code=422, detail="Ask for inbox=true or mine=true")
     actor = await _actor(user, db)
     if inbox:
-        if user.role == UserRole.PLATFORM_ADMIN:
+        if actor.is_admin:
             domain_ids = [d.id for d in await domains.list()]
-        elif user.role == UserRole.DATA_OWNER:
-            domain_ids = list(actor.member_of)
         else:
+            domain_ids = [d for d in actor.member_of if can_decide(actor, d, None)]
+        if not domain_ids:
             return []
         views = await access_requests.list_pending_for_domains(domain_ids)
         return [
@@ -431,9 +432,7 @@ async def approve_access_request(
         raise HTTPException(status_code=403, detail="You cannot decide on this request")
     _check_move(view.status, "approve")
     try:
-        expires_at = expiry(
-            _now(), body.valid_days, user.role == UserRole.PLATFORM_ADMIN
-        )
+        expires_at = expiry(_now(), body.valid_days, actor.is_admin)
     except AccessRefused as e:
         raise _refused(e) from None
     await _moved(access_requests, view, "approved", user.id, expires_at=expires_at)
@@ -529,9 +528,7 @@ async def get_product_access(
     if product is None:
         raise HTTPException(status_code=404, detail="Data product not found")
     actor = await _actor(user, db)
-    producing = (
-        user.role == UserRole.PLATFORM_ADMIN or product.domain_id in actor.member_of
-    )
+    producing = actor.is_admin or product.domain_id in actor.member_of
     grants = [
         v
         for v in await access_requests.list_for_product(product_id)

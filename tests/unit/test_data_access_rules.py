@@ -24,17 +24,19 @@ from backend.domain.data_access import (
     role_options,
     terms,
 )
-from backend.domain.value_objects.user_role import UserRole
+from backend.domain.value_objects.domain_role import DomainRole
 
 PRODUCER = uuid.uuid4()
 CONSUMER = uuid.uuid4()
 NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
 READ = RoleOption("read", "read", True, "")
 WRITE = RoleOption("writer", "write", False, "")
+OWNER, STEWARD, MEMBER = DomainRole.OWNER, DomainRole.STEWARD, DomainRole.MEMBER
 
 
-def _actor(role=UserRole.DATA_CONSUMER, member_of=()):
-    return Actor(uuid.uuid4(), role, frozenset(member_of))
+def _actor(roles=None, admin=False):
+    """`roles`: the caller's role in each of their domains."""
+    return Actor(uuid.uuid4(), admin, roles or {})
 
 
 def _port(
@@ -119,12 +121,12 @@ def test_a_port_whose_contract_no_one_approved_cannot_be_requested():
 
 
 def test_a_member_of_the_producing_domain_already_reads_the_port():
-    actor = _actor(member_of=[PRODUCER])
+    actor = _actor({PRODUCER: MEMBER})
     assert _refusal(actor=actor) == (409, "Your domain already reads this port")
 
 
 def test_the_producing_domain_already_reads_its_own_port():
-    actor = _actor(UserRole.PLATFORM_ADMIN)
+    actor = _actor(admin=True)
     assert _refusal(actor=actor, grantee_domain_id=PRODUCER) == (
         409,
         "Your domain already reads this port",
@@ -147,28 +149,30 @@ def test_a_deprecated_product_accepts_with_a_warning():
 
 
 @pytest.mark.parametrize(
-    ("role", "member_of", "allowed"),
+    ("roles", "admin", "allowed"),
     [
-        (UserRole.DATA_OWNER, [CONSUMER], True),
-        (UserRole.DATA_STEWARD, [CONSUMER], True),
-        (UserRole.DATA_CONSUMER, [CONSUMER], False),
-        (UserRole.DATA_OWNER, [], False),
-        (UserRole.DATA_STEWARD, [PRODUCER], False),
-        (UserRole.PLATFORM_ADMIN, [], True),
+        ({CONSUMER: OWNER}, False, True),
+        ({CONSUMER: STEWARD}, False, True),
+        ({CONSUMER: MEMBER}, False, False),
+        ({}, False, False),
+        ({PRODUCER: OWNER, CONSUMER: MEMBER}, False, False),
+        ({}, True, True),
     ],
 )
-def test_who_requests_for_a_domain(role, member_of, allowed):
-    actor = _actor(role, member_of)
+def test_who_requests_for_a_domain(roles, admin, allowed):
+    actor = _actor(roles, admin)
     if allowed:
         assert _warnings(actor=actor, grantee_domain_id=CONSUMER) == []
     else:
-        status, _ = _refusal(actor=actor, grantee_domain_id=CONSUMER)
-        assert status == 403
+        assert _refusal(actor=actor, grantee_domain_id=CONSUMER) == (
+            403,
+            "Only an Owner or Steward of that domain can request for it",
+        )
 
 
 def test_a_steward_of_the_producer_and_the_consumer_requests_for_the_consumer():
     """Requesting for another domain is not reading through one's own."""
-    actor = _actor(UserRole.DATA_STEWARD, [PRODUCER, CONSUMER])
+    actor = _actor({PRODUCER: STEWARD, CONSUMER: STEWARD})
     assert _warnings(actor=actor, grantee_domain_id=CONSUMER) == []
 
 
@@ -211,9 +215,8 @@ def test_a_contract_without_terms_needs_no_acceptance():
 
 
 def test_permission_is_checked_before_anything_else():
-    actor = _actor(UserRole.DATA_CONSUMER)
     status, _ = _refusal(
-        actor=actor,
+        actor=_actor(),
         grantee_domain_id=CONSUMER,
         port=_port(status="retired"),
         has_live=True,
@@ -225,25 +228,25 @@ def test_permission_is_checked_before_anything_else():
 
 
 @pytest.mark.parametrize(
-    ("role", "member_of", "is_requester", "allowed"),
+    ("roles", "admin", "is_requester", "allowed"),
     [
-        (UserRole.PLATFORM_ADMIN, [], False, True),
-        (UserRole.DATA_OWNER, [PRODUCER], False, True),
-        (UserRole.DATA_OWNER, [CONSUMER], False, False),
-        (UserRole.DATA_STEWARD, [PRODUCER], False, False),
-        (UserRole.DATA_CONSUMER, [PRODUCER], False, False),
-        (UserRole.DATA_OWNER, [PRODUCER], True, False),
-        (UserRole.PLATFORM_ADMIN, [], True, True),
+        ({}, True, False, True),
+        ({PRODUCER: OWNER}, False, False, True),
+        ({CONSUMER: OWNER}, False, False, False),
+        ({CONSUMER: OWNER, PRODUCER: STEWARD}, False, False, False),
+        ({PRODUCER: MEMBER}, False, False, False),
+        ({PRODUCER: OWNER}, False, True, False),
+        ({}, True, True, True),
     ],
 )
-def test_who_decides(role, member_of, is_requester, allowed):
-    actor = _actor(role, member_of)
+def test_who_decides(roles, admin, is_requester, allowed):
+    actor = _actor(roles, admin)
     requested_by = actor.user_id if is_requester else uuid.uuid4()
     assert can_decide(actor, PRODUCER, requested_by) is allowed
 
 
 def test_a_request_with_no_requester_left_is_decided_by_the_owner():
-    actor = _actor(UserRole.DATA_OWNER, [PRODUCER])
+    actor = _actor({PRODUCER: OWNER})
     assert can_decide(actor, PRODUCER, None) is True
 
 
@@ -251,22 +254,22 @@ def test_the_requester_cancels():
     actor = _actor()
     assert can_cancel(actor, actor.user_id) is True
     assert can_cancel(actor, uuid.uuid4()) is False
-    assert can_cancel(_actor(UserRole.PLATFORM_ADMIN), uuid.uuid4()) is True
+    assert can_cancel(_actor(admin=True), uuid.uuid4()) is True
 
 
 @pytest.mark.parametrize(
-    ("role", "member_of", "grantee", "allowed"),
+    ("roles", "grantee", "allowed"),
     [
-        (UserRole.DATA_CONSUMER, [], "self", True),
-        (UserRole.DATA_CONSUMER, [], "other", False),
-        (UserRole.DATA_OWNER, [CONSUMER], "domain", True),
-        (UserRole.DATA_STEWARD, [CONSUMER], "domain", True),
-        (UserRole.DATA_CONSUMER, [CONSUMER], "domain", False),
-        (UserRole.DATA_OWNER, [], "domain", False),
+        ({}, "self", True),
+        ({}, "other", False),
+        ({CONSUMER: OWNER}, "domain", True),
+        ({CONSUMER: STEWARD}, "domain", True),
+        ({CONSUMER: MEMBER}, "domain", False),
+        ({PRODUCER: OWNER}, "domain", False),
     ],
 )
-def test_the_grantee_relinquishes(role, member_of, grantee, allowed):
-    actor = _actor(role, member_of)
+def test_the_grantee_relinquishes(roles, grantee, allowed):
+    actor = _actor(roles)
     user = {"self": actor.user_id, "other": uuid.uuid4(), "domain": None}[grantee]
     domain = CONSUMER if grantee == "domain" else None
     assert can_relinquish(actor, user, domain) is allowed

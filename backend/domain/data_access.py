@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
-from backend.domain.value_objects.user_role import UserRole
+from backend.domain.value_objects.domain_role import DomainRole
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Mapping
 
 VALIDITY_DAYS = (30, 90, 180)
 DEFAULT_VALIDITY_DAYS = 90
@@ -49,11 +50,16 @@ IMPLICIT_ROLE = "read"
 
 @dataclass(frozen=True)
 class Actor:
-    """The caller: their platform role and the domains they are a member of."""
+    """The caller: whether they run the platform, and their role in each domain
+    they are a member of."""
 
     user_id: uuid.UUID
-    role: UserRole
-    member_of: frozenset[uuid.UUID]
+    is_admin: bool
+    roles: Mapping[uuid.UUID, DomainRole]
+
+    @property
+    def member_of(self) -> frozenset[uuid.UUID]:
+        return frozenset(self.roles)
 
 
 @dataclass(frozen=True)
@@ -94,15 +100,11 @@ class AccessRefused(Exception):
         self.message = message
 
 
-def _is_admin(actor: Actor) -> bool:
-    return actor.role == UserRole.PLATFORM_ADMIN
-
-
 def _speaks_for(actor: Actor, domain_id: uuid.UUID) -> bool:
-    """A Data Owner or Data Steward member of the domain, or a Platform Admin."""
-    return _is_admin(actor) or (
-        domain_id in actor.member_of
-        and actor.role in (UserRole.DATA_OWNER, UserRole.DATA_STEWARD)
+    """An Owner or Steward of the domain, or a Platform Admin."""
+    return actor.is_admin or actor.roles.get(domain_id) in (
+        DomainRole.OWNER,
+        DomainRole.STEWARD,
     )
 
 
@@ -167,7 +169,7 @@ def check_request(
     """
     if grantee_domain_id is not None and not _speaks_for(actor, grantee_domain_id):
         raise AccessRefused(
-            403, "Only a Data Owner or Data Steward of that domain can request for it"
+            403, "Only an Owner or Steward of that domain can request for it"
         )
     if port.product_status == "retired":
         raise AccessRefused(409, RETIRED)
@@ -191,17 +193,17 @@ def check_request(
 def can_decide(
     actor: Actor, producing_domain_id: uuid.UUID, requested_by: uuid.UUID | None
 ) -> bool:
-    """Approve, reject or revoke: a Data Owner member of the producing domain, or
-    a Platform Admin; never the requester on their own request, unless admin."""
-    if _is_admin(actor):
+    """Approve, reject or revoke: an Owner of the producing domain, or a Platform
+    Admin; never the requester on their own request, unless admin."""
+    if actor.is_admin:
         return True
     if requested_by == actor.user_id:
         return False
-    return actor.role == UserRole.DATA_OWNER and producing_domain_id in actor.member_of
+    return actor.roles.get(producing_domain_id) is DomainRole.OWNER
 
 
 def can_cancel(actor: Actor, requested_by: uuid.UUID | None) -> bool:
-    return _is_admin(actor) or requested_by == actor.user_id
+    return actor.is_admin or requested_by == actor.user_id
 
 
 def can_relinquish(
@@ -209,8 +211,8 @@ def can_relinquish(
     grantee_user_id: uuid.UUID | None,
     grantee_domain_id: uuid.UUID | None,
 ) -> bool:
-    """The grantee gives up approved access: the person, or a Data Owner or
-    Data Steward of the grantee domain."""
+    """The grantee gives up approved access: the person, or an Owner or Steward
+    of the grantee domain."""
     if grantee_user_id is not None:
         return grantee_user_id == actor.user_id
     return grantee_domain_id is not None and _speaks_for(actor, grantee_domain_id)

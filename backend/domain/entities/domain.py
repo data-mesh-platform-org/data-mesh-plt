@@ -40,5 +40,9 @@ class Domain:
         self.databricks_identity = databricks_identity
         self.identity_requested_at = identity_requested_at
 
+    def role_of(self, user_id: uuid.UUID) -> DomainRole | None:
+        """The person's role here; None when they are not a member."""
+        return next((m.role for m in self.members if m.user_id == user_id), None)
+
     def __repr__(self):
         return f"Domain(id={self.id}, name={self.name})"

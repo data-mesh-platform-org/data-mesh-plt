@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from backend.domain.entities.domain import Domain, DomainMember
+from backend.domain.domain_access import can_delete_products
 from backend.domain.entities.user import User
 from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
@@ -12,7 +12,7 @@ from backend.domain.value_objects.user_role import UserRole
 from backend.interface.permissions import (
     domain_role,
     domain_roles,
-    may_manage_members,
+    ensure_may_change_product,
     require_roles,
 )
 
@@ -64,23 +64,36 @@ async def test_the_callers_role_in_one_domain(stored, role):
     assert await domain_role(uuid.uuid4(), uuid.uuid4(), db) is role
 
 
-@pytest.mark.parametrize(
-    ("role", "owns", "member", "allowed"),
-    [
-        (UserRole.PLATFORM_ADMIN, False, False, True),
-        (UserRole.DATA_CONSUMER, True, False, True),
-        (UserRole.DATA_OWNER, False, True, True),
-        (UserRole.DATA_OWNER, False, False, False),
-        (UserRole.DATA_STEWARD, False, True, False),
-        (UserRole.DATA_CONSUMER, False, True, False),
-    ],
-)
-def test_who_may_manage_a_domains_members(role, owns, member, allowed):
-    user = _make_user(role)
-    domain = Domain(
-        id=uuid.uuid4(),
-        name="Risco",
-        owner_id=user.id if owns else uuid.uuid4(),
-        members=[DomainMember(user.id, "alice", DomainRole.MEMBER)] if member else [],
+RISCO, VENDAS = uuid.uuid4(), uuid.uuid4()
+
+
+async def _change(domain_ids, *rule, admin=False):
+    """The caller is Risco's Owner and Vendas's Steward."""
+    db = AsyncMock()
+    db.fetch.return_value = [
+        {"domain_id": RISCO, "role": "owner"},
+        {"domain_id": VENDAS, "role": "steward"},
+    ]
+    user = _make_user(UserRole.PLATFORM_ADMIN if admin else UserRole.DATA_CONSUMER)
+    await ensure_may_change_product(user, db, domain_ids, *rule)
+
+
+async def test_a_product_rule_holds_in_every_domain_it_touches():
+    await _change({RISCO, VENDAS})
+    await _change({RISCO}, can_delete_products)
+    with pytest.raises(HTTPException) as exc:
+        await _change({RISCO, VENDAS}, can_delete_products)
+    assert (exc.value.status_code, exc.value.detail) == (
+        403,
+        "Only an Owner of its domain or a platform admin can delete a product",
     )
-    assert may_manage_members(user, domain) is allowed
+
+
+async def test_an_admin_changes_the_products_of_any_domain():
+    await _change({uuid.uuid4()}, admin=True)
+    with pytest.raises(HTTPException) as exc:
+        await _change({RISCO, uuid.uuid4()})
+    assert (exc.value.status_code, exc.value.detail) == (
+        403,
+        "Only Owners and Stewards of its domain can change a product",
+    )

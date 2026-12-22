@@ -5,6 +5,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from backend.domain.domain_access import can_edit_domain, can_manage_members
 from backend.domain.domain_identity import dev_client_id, identity_status
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
@@ -31,7 +32,7 @@ from backend.interface.dependencies import (
     get_update_domain_member_use_case,
     get_update_domain_use_case,
 )
-from backend.interface.permissions import may_manage_members, require_roles
+from backend.interface.permissions import require_roles
 from backend.interface.schemas.domain import (
     DomainAddMemberModel,
     DomainCreateModel,
@@ -67,11 +68,11 @@ async def _member_manager(
     domain = await repo.get_by_id(domain_id)
     if domain is None:
         raise HTTPException(status_code=404, detail="Domain not found")
-    if not may_manage_members(current_user, domain):
+    if not can_manage_members(False, domain.role_of(current_user.id)):
         raise HTTPException(
             status_code=403,
-            detail="Only the domain's owner, its Data Owner members or a platform"
-            " admin can change its members",
+            detail="Only the domain's Owners or a platform admin can change its"
+            " members",
         )
     return current_user
 
@@ -199,11 +200,12 @@ async def update_domain(
     if not existing:
         raise HTTPException(status_code=404, detail="Domain not found")
 
-    if (
-        current_user.role != UserRole.PLATFORM_ADMIN
-        and existing.owner_id != current_user.id
-    ):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    is_admin = current_user.role == UserRole.PLATFORM_ADMIN
+    if not can_edit_domain(is_admin, existing.role_of(current_user.id)):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the domain's Owners or a platform admin can edit it",
+        )
 
     old_name = existing.name
 

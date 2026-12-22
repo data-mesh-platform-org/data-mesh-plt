@@ -2,6 +2,7 @@
 rules give them after the migration converted their membership. Nobody loses
 anything; the only gains are the ones listed here."""
 
+import uuid
 from itertools import product
 
 import pytest
@@ -14,6 +15,20 @@ from backend.domain.contract_access import (
     can_manage_stakeholders,
     can_read,
     can_write,
+)
+from backend.domain.data_access import (
+    AccessRefused,
+    Actor,
+    PortContext,
+    RoleOption,
+    can_decide,
+    check_request,
+)
+from backend.domain.domain_access import (
+    can_change_products,
+    can_delete_products,
+    can_edit_domain,
+    can_manage_members,
 )
 from backend.domain.value_objects.domain_role import DomainRole
 
@@ -34,8 +49,32 @@ BEFORE = {
     },
     "DATA_CONSUMER": set(),
 }
+# The same for the products, their ports, and the domain itself.
+BEFORE_ELSEWHERE = {
+    "DATA_OWNER": {
+        "change_product",
+        "delete_product",
+        "create_repository",
+        "request_for_domain",
+        "decide_port_access",
+        "manage_members",
+        "read_tables",
+    },
+    "DATA_STEWARD": {
+        "change_product",
+        "create_repository",
+        "request_for_domain",
+        "read_tables",
+    },
+    "DATA_CONSUMER": {"read_tables"},
+}
+# What being the domain's registered owner gave, whatever the platform role.
+REGISTERED_OWNER_BEFORE = {"manage_members", "edit_domain"}
 # The only differences allowed.
 OWNERS_GAIN = {"edit_draft", "edit_published", "submit", "invite"}
+OWNERS_GAIN_ELSEWHERE = {"edit_domain"}
+
+DOMAIN = uuid.uuid4()
 
 
 def _converted(role: str, member: bool, registered: bool) -> DomainRole | None:
@@ -91,3 +130,55 @@ def test_contracts_after_the_conversion(role, member, registered):
 def test_an_owner_does_all_that_any_member_could(role):
     """A registered owner may have been any of them, and becomes an Owner."""
     assert BEFORE[role] <= _contract_actions(False, DomainRole.OWNER)
+
+
+def _requests_for_domain(actor: Actor) -> bool:
+    port = PortContext(
+        producing_domain_id=uuid.uuid4(),
+        product_status="active",
+        roles=[RoleOption("read", "read", True, "")],
+        terms=None,
+        contract_version="1.0.0",
+        contract_published=True,
+    )
+    try:
+        check_request(actor, DOMAIN, port, "read", None, has_live=False)
+    except AccessRefused:
+        return False
+    return True
+
+
+def _other_actions(is_admin: bool, role: DomainRole | None) -> set[str]:
+    actor = Actor(uuid.uuid4(), is_admin, {DOMAIN: role} if role else {})
+    allowed = {
+        "change_product": can_change_products(is_admin, role),
+        "delete_product": can_delete_products(is_admin, role),
+        # Its route asks what editing the product asks.
+        "create_repository": can_change_products(is_admin, role),
+        "request_for_domain": _requests_for_domain(actor),
+        "decide_port_access": can_decide(actor, DOMAIN, uuid.uuid4()),
+        "manage_members": can_manage_members(is_admin, role),
+        "edit_domain": can_edit_domain(is_admin, role),
+        # Members' principals read the tables their domain produces.
+        "read_tables": DOMAIN in actor.member_of,
+    }
+    return {action for action, may in allowed.items() if may}
+
+
+@pytest.mark.parametrize(
+    ("role", "member", "registered"),
+    product(PLATFORM_ROLES, (True, False), (True, False)),
+)
+def test_the_rest_of_the_domain_after_the_conversion(role, member, registered):
+    after = _other_actions(role == ADMIN, _converted(role, member, registered))
+    everything = BEFORE_ELSEWHERE["DATA_OWNER"] | REGISTERED_OWNER_BEFORE
+    if registered:
+        assert after == everything
+    elif role == ADMIN:
+        assert after | {"read_tables"} == everything
+        assert ("read_tables" in after) is member
+    elif not member:
+        assert after == set()
+    else:
+        gained = OWNERS_GAIN_ELSEWHERE if role == "DATA_OWNER" else set()
+        assert after == BEFORE_ELSEWHERE[role] | gained
