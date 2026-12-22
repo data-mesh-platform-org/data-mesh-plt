@@ -7,7 +7,8 @@
 
 The owner wants a person to ask to join a domain, and the domain's owner to let
 them in. Joining is for working in the domain: a member creates data products and
-data contracts there, and a Steward or Owner of that domain approves the contracts.
+data contracts there, and a Steward or Owner of that domain approves everything the
+member does before it takes effect.
 
 Four things in the platform today stand in the way:
 
@@ -26,7 +27,9 @@ Four things in the platform today stand in the way:
 ## Decisions Made With the Owner (2026-12-22)
 
 1. Every member of a domain creates and edits its products and contracts.
-2. A contract goes through the approval of a **Steward or an Owner** of its domain.
+2. **Nothing a Member does takes effect before a Steward or an Owner of that domain
+   approves it.** This covers new contracts, changes to published contracts, new
+   products and changes to products.
 3. A Steward of one domain is not a Steward of another: **the role is kept per
    domain.**
 4. Whoever joins through a request starts as Member. The domain's Owner changes the
@@ -35,24 +38,24 @@ Four things in the platform today stand in the way:
    remains. They also start reading the domain's tables.
 6. A Steward does not approve a contract they submitted. An Owner may, since they
    answer for the domain.
-7. Products are saved without approval, as today.
-8. Approval of changes to a **published** contract is the next project, not this one.
+7. Stewards and Owners change products and published contracts directly, as Stewards do
+   today. The approval is for what Members do.
 
 ## Goals
 
 - A person outside a domain asks to join it from the Domains page, and sees the answer.
 - The domain's Owners, or a platform admin, approve or reject in one place.
-- A new member creates a product and a contract, and submits the contract, with no
-  help from an admin.
+- A new member sends a contract and a product for approval, and changes to existing
+  ones, with no help from an admin.
+- Whoever approves sees what changes, and what it breaks, before deciding.
 - What a person may do in a domain depends only on their role in that domain.
 - A contract hands out access to tables only after someone who answers for the domain
   approved it.
 
 ## Non-goals
 
-- **Approval of changes to a published contract.** Until then a Member cannot edit a
-  published contract, and Stewards and Owners edit it directly, as Stewards do today.
-- **Approval of products.**
+- **Approval of what Stewards and Owners change**, apart from a contract a Steward
+  submitted.
 - **Emails or other notifications.** The menu shows how many requests wait.
 - **Leaving a domain on one's own, or membership that expires.** Owners remove members.
 - **Stopping a Steward or an Owner from approving a contract that names another
@@ -82,7 +85,18 @@ Four things in the platform today stand in the way:
 | One role per domain: Member, Steward, Owner | Every permission check changes once. Each domain decides for itself | **Chosen** |
 | Keep the platform role, and mark the domains where it applies | Less code, but nobody can be Steward in one domain and Owner in another | Rejected |
 
-**Where to keep the requests**
+**How a Member's change waits for approval**
+
+| Option | Trade-off | |
+|---|---|---|
+| A request that holds the proposed content, applied when approved | One mechanism for new products, product changes and changes to published contracts. Until approved nothing exists in the catalog, so nothing has to learn to ignore it | **Chosen** |
+| A "waiting" state on the product and a pending version on the contract | Two mechanisms, and every list, lineage and access rule has to skip what waits | Rejected |
+| Members only write new drafts | Simple, but a Member could never change what is published | Rejected |
+
+New contracts keep the draft and review they have today: a draft is already seen only by
+its domain and has no effect.
+
+**Where to keep the join requests**
 
 | Option | Trade-off | |
 |---|---|---|
@@ -160,7 +174,8 @@ Grants that no longer pass the rule are removed by the next pass, as any other.
 
 `POST /data-products/{id}/repository` accepts any signed-in user today, and the
 repository deploys as the domain's principal. It now takes the same people who edit
-the product. The page already shows the button only to them.
+the product: Data Owners and Data Stewards of its domain, and admins. The page shows the
+button to every member of the domain, and follows the same rule from now on.
 
 ## Part B: One Role per Domain
 
@@ -194,13 +209,15 @@ A platform admin does everything. **Bold** is new compared with today's equivale
 | | Member | Steward | Owner |
 |---|---|---|---|
 | Read the tables of the domain's products | yes | yes | yes |
-| Create and edit products, create their repository | **yes** | yes | yes |
+| Create and edit products | **by request** | yes | yes |
+| Create a product's repository | | yes | yes |
 | Delete products | | | yes |
 | Create contracts | **yes** | yes | yes |
 | Read and edit drafts, submit for review | **yes** | yes | **yes** (read them already) |
 | Withdraw or send back a contract in review | **their own** | yes | yes |
 | Approve a contract | | **if someone else submitted it** | yes |
-| Edit a published contract | | yes | **yes** |
+| Edit a published contract | **by request** | yes | **yes** |
+| Approve a Member's request | | **yes** | **yes** |
 | Invite people to read a draft | | yes | **yes** |
 | Deprecate, reactivate, retire, delete contracts | | | yes |
 | Ask for port access for the domain, or give it up | | yes | yes |
@@ -208,8 +225,8 @@ A platform admin does everything. **Bold** is new compared with today's equivale
 | Manage members and roles, decide on join requests | | | yes |
 | Edit the domain's name and description | | | **yes** (only the registered owner today) |
 
-The **bold** items of the Member and Steward columns arrive with Part C. The Owner's
-arrive with Part B: a registered owner who is a Data Steward today becomes Owner, and
+The **bold** items of the Member and Steward columns arrive with Parts C and E. The
+Owner's arrive with Part B, except approving requests: a registered owner who is a Data Steward today becomes Owner, and
 must not lose the editing of contracts in between. Everything else in Part B is today's
 rule read from the new role, so it can be checked against it.
 
@@ -259,10 +276,10 @@ contract already in review when this ships has none, so any Steward may approve 
 | Every other move | | Owners, as today |
 
 - A Member edits every draft of the domain, not only their own.
-- **Moving a contract to another domain** needs the right to edit it in both, as products
-  already do.
-- A Member who sends an edit to a published contract gets `403`: `Only a Steward or an
-  Owner of this domain can change a published contract`. The page shows no Edit button.
+- **Moving a contract to another domain** takes a Steward or an Owner of both.
+- A Member who saves an edit to a published contract directly gets `403`: `Only a Steward
+  or an Owner of this domain can change a published contract`. Until Part E the page shows
+  them no Edit button; from then on it opens the form that sends a request.
 - Someone in no domain, admins aside, sees no "New" action. The contract and product
   forms, opened by their address, say `You are not in any domain yet` and link to Domains.
 
@@ -368,6 +385,90 @@ To read data
   status and the note of a rejection.
 - Approve acts at once. Reject asks for the reason, as port requests do.
 
+## Part E: What a Member Changes Waits for Approval
+
+A Member uses the same forms as everyone. Where a Steward has "Save", a Member has "Send
+for approval", for a new product, a change to a product, and a change to a published
+contract.
+
+### Data
+
+```sql
+CREATE TABLE catalog.change_requests (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    domain_id     UUID NOT NULL REFERENCES catalog.domains(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('product', 'contract')),
+    -- Both NULL: a new product.
+    product_id    UUID REFERENCES catalog.data_products(id) ON DELETE CASCADE,
+    contract_id   UUID REFERENCES catalog.data_contracts(id) ON DELETE CASCADE,
+    -- What the form sends, and what the author saw when they opened it.
+    content       JSONB NOT NULL,
+    base          JSONB,
+    note          TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
+    decision_note TEXT NOT NULL DEFAULT '',
+    author_id     UUID NOT NULL REFERENCES iam.users(id) ON DELETE CASCADE,
+    decided_by    UUID REFERENCES iam.users(id) ON DELETE SET NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decided_at    TIMESTAMPTZ,
+    CHECK (kind = 'product' AND contract_id IS NULL
+        OR kind = 'contract' AND contract_id IS NOT NULL AND product_id IS NULL)
+);
+-- One pending request per author and target; new products are not limited.
+CREATE UNIQUE INDEX change_requests_pending
+    ON catalog.change_requests (author_id, COALESCE(product_id, contract_id))
+    WHERE status = 'pending';
+```
+
+### Rules
+
+- **Sending** checks the content with the rules of a normal save, including the version
+  bump a contract change needs, and saves nothing. The Member gets the same errors as in
+  the form today.
+- **Approving** saves the content through the same path as a Steward's own save: version
+  history, GitHub, ports and access. The Member stays recorded as the author of a new
+  contract version.
+- **If the product or contract changed after the request was sent**, approving answers
+  `409`: `This changed after the request was sent. Ask the author to send it again`.
+- Sending again for the same target replaces the pending request. After a rejection or a
+  withdrawal, the author reopens the form with what they had sent.
+- Whoever approves is a Steward or an Owner of the domain, or an admin. Someone who
+  became a Steward after sending does not approve their own request.
+- A request cannot move a product or a contract to another domain, nor delete anything.
+- `POST` and `PUT /data-products` refuse a Member with `403`.
+
+### API
+
+| Endpoint | Who |
+|---|---|
+| `POST /change-requests` | Members of the domain |
+| `GET /change-requests?inbox=true`, `?mine=true` | Everyone, for what they decide or sent |
+| `GET /change-requests/{id}` | The author, and whoever may approve it |
+| `POST /change-requests/{id}/approve`, `/reject` (note required) | Whoever may approve it |
+| `POST /change-requests/{id}/withdraw` | The author |
+
+### What whoever approves sees
+
+```
+ana wants to change Exposicao                           Risco · 2 hours ago
+"New port for the monthly closing"
+
+  Description    changed
+  + output port  fechamento · contract Fechamento 1.0.0
+  - output port  limites
+    3 people and 1 domain lose the access approved for it
+
+  [Approve] [Reject]                                       [See everything]
+```
+
+- For a contract, the list comes from the rules that already classify its changes, with
+  what breaks consumers first.
+- The page of a product or contract with a pending request says so to its author and to
+  whoever may approve it.
+- The Access requests entry of the menu becomes **Requests**. The inbox gains "Changes to
+  approve", with these requests and the contracts in review, and shows for Stewards too.
+
 ## Testing
 
 - **Part A:** the reconcile gives nothing for another domain's table, through a draft,
@@ -382,18 +483,24 @@ To read data
 - **Part C:** the transition table over domain role × submitted it or not × status.
 - **Part D:** approve while someone else adds the person or decides, two pending requests
   at once, and each `409`.
+- **Part E:** a Member changes nothing without an approval, through any endpoint. An
+  approved request leaves the same result as a Steward's save. A target changed meanwhile
+  is refused, and so is a second decision.
 - The new lists enter the N+1 tests.
 - **On the local app:** a new user asks to join, the Owner approves, and the new Member
-  creates a contract and submits it. The Steward approves it, and a product uses it.
+  submits a contract. The Steward approves it. The Member sends a product that uses it, and
+  then a change to both.
 
 ## Delivery
 
-Four pull requests to `develop`, in this order. Each works without the next.
+Six pull requests to `develop`, in this order. Each works without the next.
 
 1. **Part A.** It fixes something in production, so it is released first, by itself.
 2. **Part B.**
 3. **Part C.**
-4. **Part D.**
+4. **Part D.** Someone who joins can already work on contracts.
+5. **Part E for products.**
+6. **Part E for published contracts.**
 
 Before Part A goes live, list the ports whose contract is a draft or belongs to another
 domain, and the products with no repository: some of their readers may lose access. After the deploy, run a dry run on the Access
@@ -415,7 +522,9 @@ It is pushed only after Part A is released.
 - Names of modules, hooks and components, following the ones around them.
 - How the page keeps the caller's roles, as long as it is one query and refreshes after a
   membership change.
-- Whether the two inbox groups share a row component.
+- Whether the inbox groups share a row component.
+- How sending a request runs the rules of a save without saving. A transaction that is
+  rolled back is one way.
 - Checking published contracts whose stored version differs from their current text, from
   before Part A. A one-off script is enough, and raising the contract's patch version fixes
   each.
