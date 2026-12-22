@@ -161,6 +161,7 @@ def test_cli_fails_when_blocked(tmp_path):
     assert (result.returncode, result.stdout.strip()) == (1, "blocked")
     assert output == "verdict=blocked\n"
     assert f'{SP}["d1"]' in result.stderr
+    assert "infra/terraform/README.md, section 6" in result.stderr
 
 
 def test_cli_takes_the_removable_domains(tmp_path):

@@ -226,8 +226,9 @@ replace `dmplt-deploy-dev`, one per domain. They take every right from the group
 - `CAN_USE` on `dmplt-product-jobs`;
 - `USE_CATALOG` and `CREATE_SCHEMA` on `dev`.
 
-The stack `domain_identities` (§6) only manages each principal's place in the group and assigns
-it to the workspace (a group assignment is not enough for the OIDC token exchange).
+The stack `domain_identities` (§6) only manages each principal's membership of the
+group and its workspace assignment (a group assignment is not enough for the OIDC
+token exchange).
 The catalog grants and the policy permissions are authoritative resources of this
 stack, so no other stack writes them.
 
@@ -311,7 +312,14 @@ or take over those jobs, and the next run removes the principal.
 
 **A blocked run** means a domain left the list with no recorded deletion: deleted before
 the platform recorded deletions (v0.6.2 and earlier), or straight in the database. Find out
-why first. If the domain is really gone, remove its principal by hand:
+why first. If the domain is really gone, record its deletion in the platform's database
+and run the workflow again:
+
+```sql
+INSERT INTO catalog.removed_domains (id, name) VALUES ('<domain id>', '<name>');
+```
+
+Without access to the database, remove its principal by hand:
 
 1. Transfer the schemas the principal owns in `dev` to another owner, or drop them.
 2. `terraform state rm` its four resources (`databricks_service_principal.domain`,

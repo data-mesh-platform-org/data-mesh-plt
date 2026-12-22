@@ -1,5 +1,7 @@
 # Removed Domains Implementation Plan
 
+**Status:** In review. Not verified until the release: the run as `dmplt-admin`, and a domain created and deleted live.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Deleting a domain in the platform removes its Databricks service principal on its own, or keeps it and says why, and never blocks the other domains.

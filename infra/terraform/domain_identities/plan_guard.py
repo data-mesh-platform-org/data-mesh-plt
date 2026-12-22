@@ -74,6 +74,8 @@ def main(path: str, removable: str = "[]") -> int:
     result = word(verdict)
     for address in verdict.blocked:
         print(f"refused: the plan deletes or replaces {address}", file=sys.stderr)
+    if verdict.blocked:
+        print("what to do: infra/terraform/README.md, section 6", file=sys.stderr)
     for address in verdict.review:
         print(f"needs review: the plan changes {address}", file=sys.stderr)
     for address in verdict.removes:
