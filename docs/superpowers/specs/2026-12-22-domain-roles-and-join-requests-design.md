@@ -1,7 +1,7 @@
 # Domain Roles and Join Requests Design
 
 **Date:** 2026-12-22
-**Status:** Approved on 2026-12-22. Part A is in review (#83)
+**Status:** Approved on 2026-12-22. Part A is merged into `develop` (#83) and not released yet
 
 ## Why
 

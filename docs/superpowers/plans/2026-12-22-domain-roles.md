@@ -1,6 +1,6 @@
 # Domain Roles Implementation Plan
 
-**Status:** Waiting for the owner's review. Starts after #83 is merged.
+**Status:** Waiting for the owner's review. #83, which it builds on, is merged.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -32,7 +32,7 @@
 - Branch `feat/domain-roles` from `develop`. Stage files by name. No attribution trailers. `git commit` needs `.venv/Scripts` on `PATH`.
 - Backend tests: `uv run --all-extras python -m pytest <path> -q --no-cov`. The integration ones need `TEST_DATABASE_URL` on a throwaway `postgres:16.1`, or they are skipped, which is not a pass.
 - Five `test_scaffold_renderer` cases fail on a Windows checkout (CRLF) before this plan. Report them, do not fix them here.
-- #81 edits `RequestAccessModal`, `AccessPanel` and `access_requests.py`. Merge whatever is in `develop` before the last task.
+- Merge whatever is in `develop` before the last task.
 
 ## Review Focus
 
