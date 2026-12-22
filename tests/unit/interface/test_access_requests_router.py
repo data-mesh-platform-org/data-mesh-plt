@@ -521,7 +521,9 @@ def _access_world(ctx):
         started_at=NOW,
         unmanaged={
             str(PRODUCT_ID): [
-                {"securable": "dev", "principal": "x", "privilege": "USE_CATALOG"}
+                {"securable": "dev", "principal": "x", "privilege": "USE_CATALOG"},
+                {"securable": "dev", "principal": "x", "privilege": "SELECT"},
+                {"securable": "dev", "principal": "backend", "privilege": "MANAGE"},
             ]
         },
     )
@@ -533,8 +535,18 @@ def test_the_producing_domain_sees_every_grant(client, ctx):
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert len(body["grants"]) == 3
     assert len(body["states"]) == 3
+
+
+def test_outside_the_platform_is_who_else_reaches_the_data(client, ctx, monkeypatch):
+    """Not what opens a catalog without reading it, nor the platform itself."""
+    monkeypatch.setattr(
+        "backend.interface.routers.access_requests.AZURE_CLIENT_ID", "backend"
+    )
+    ctx.be(UserRole.DATA_CONSUMER, [PRODUCER], user_id=OLGA)
+    _access_world(ctx)
+    body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert body["outside_platform"] == [
-        {"securable": "dev", "principal": "x", "privilege": "USE_CATALOG"}
+        {"securable": "dev", "principal": "x", "privilege": "SELECT"}
     ]
 
 

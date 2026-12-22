@@ -447,8 +447,8 @@ class ReconcileAccess:
     def _unmanaged(
         changes: Changes, tables_of: dict[uuid.UUID, set[str]]
     ) -> dict[str, list[dict[str, Any]]]:
-        """Per product, the grants on its tables, their schemas and catalogs whose
-        principal the platform does not manage."""
+        """Per product, the grants on its tables, their schemas and catalogs that
+        the platform did not make."""
         found: dict[str, list[dict[str, Any]]] = {}
         for product_id, tables in tables_of.items():
             names = (

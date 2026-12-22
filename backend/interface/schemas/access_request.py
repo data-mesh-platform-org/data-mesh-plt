@@ -121,8 +121,8 @@ class AccessTermsModel(BaseModel):
 class ProductAccessModel(BaseModel):
     grants: list[AccessRequestResponseModel]
     states: list[GrantStateModel]
-    # Grants on the product's tables, schemas and catalogs whose principal the
-    # platform does not manage, as the last full pass found them.
+    # Grants on the product's tables, schemas and catalogs that reach its data and
+    # that the platform did not make, as the last full pass found them.
     outside_platform: list[dict[str, Any]]
 
 

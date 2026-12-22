@@ -575,11 +575,14 @@ It reads catalogs only to report access outside the platform.
   removals per table without applying them. The admin page shows the last
   summary: when, added, removed, waiting, errors, stopped or not.
 - **Access outside the platform.** Grants on a product's tables, schema or catalog
-  whose principal the platform does not manage are collected during the pass.
+  that the platform did not make are collected during the pass: another
+  principal's, or a privilege the platform never grants (a manual `MODIFY`),
+  whoever holds it.
   - Examples: a manual `GRANT`, the `dmplt-devops` grants, a group someone added by
     hand.
-  - The producing domain sees them in the Access panel, as "Outside the
-    platform". Admins see them in the summary.
+  - The producing domain sees, in the Access panel, those that reach the data, as
+    "Outside the platform": not `USE_CATALOG`, `USE_SCHEMA`, `CREATE_SCHEMA` or
+    `BROWSE`, nor the backend's own grants. The summary keeps them all.
   - The platform never removes them.
 
 **When it runs:**

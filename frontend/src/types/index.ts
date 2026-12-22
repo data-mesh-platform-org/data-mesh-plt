@@ -448,7 +448,7 @@ export interface AccessRequestInput {
   renews: string | null
 }
 
-/** A grant the platform does not manage, found on a product's tables, schema or catalog. */
+/** A grant the platform did not make, found on a product's tables, schema or catalog. */
 export interface UnmanagedGrant {
   securable: string
   principal: string
