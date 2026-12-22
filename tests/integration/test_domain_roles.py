@@ -2,15 +2,33 @@
 a domain's roles right, on a throwaway Postgres (TEST_DATABASE_URL). Unless it says
 otherwise, each test runs in a rolled-back transaction."""
 
-import asyncpg
-import pytest
+import asyncio
+import uuid
+from unittest.mock import AsyncMock
 
+import asyncpg
+import httpx
+import pytest
+from fastapi import HTTPException
+
+from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
+from backend.domain.value_objects.email import Email
+from backend.domain.value_objects.user_role import UserRole
+from backend.infra.postgres import get_db_connection
+from backend.infra.repositories.domain_repository import PostgresDomainRepository
+from backend.interface.dependencies import get_github_client, get_reconcile_access
+from backend.interface.security import get_current_user
+from backend.main import app
+from backend.use_cases.domain.remove_member import RemoveDomainMemberUseCase
 from tests.integration.odps_schema import (
     DATABASE_URL,
     DOMAIN_ROLES_SQL,
     before_domain_roles,
     requires_database,
     run_domain_roles,
+    with_access_requests,
+    with_people,
 )
 
 pytestmark = requires_database
@@ -139,3 +157,187 @@ async def test_the_rollback_finds_the_old_roles_only(conn):
     }
     with pytest.raises(asyncpg.CheckViolationError):
         await conn.execute("UPDATE catalog.domain_members SET role = 'owner'")
+
+
+# --- a domain keeps its last Owner, through the API ----------------------------------
+
+ONLY_OWNER = "This is the domain's only Owner. Name another one first."
+
+
+class Api:
+    """The real routes on this connection; the caller is an admin until `be`."""
+
+    def __init__(self, conn, client):
+        self.conn, self.client = conn, client
+        self.caller = User(
+            uuid.uuid4(), "root", Email("root@x.io"), role=UserRole.PLATFORM_ADMIN
+        )
+
+    def be(self, person):
+        self.caller = User(person, "someone", Email("someone@x.io"))
+
+    async def domain(self, **roles) -> str:
+        """A domain whose members, by name, have these roles."""
+        domain_id = (await self.post("/domains", {"name": "Risco"})).json()["id"]
+        for name, role in roles.items():
+            person = await _person(self.conn, name)
+            setattr(self, name, person)
+            await self.post(
+                f"/domains/{domain_id}/members", {"user_id": str(person), "role": role}
+            )
+        return domain_id
+
+    async def post(self, path, body):
+        return await self.client.post(path, json=body)
+
+    async def roles(self) -> dict[str, str]:
+        """Each member's role in the only domain, as the list shows them."""
+        [domain] = (await self.client.get("/domains")).json()
+        return {m["username"]: m["role"] for m in domain["members"]}
+
+
+@pytest.fixture
+async def api(conn):
+    await with_access_requests(conn)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test/api/v1"
+    ) as client:
+        api = Api(conn, client)
+        reconcile = AsyncMock()
+        app.dependency_overrides |= {
+            get_db_connection: lambda: conn,
+            get_current_user: lambda: api.caller,
+            get_github_client: lambda: None,
+            get_reconcile_access: lambda: reconcile,
+        }
+        yield api
+        app.dependency_overrides.clear()
+
+
+async def _step_down(api, domain_id, person, role):
+    member = f"/domains/{domain_id}/members/{person}"
+    if role is None:
+        return await api.client.delete(member)
+    return await api.client.patch(member, json={"role": role})
+
+
+@pytest.mark.parametrize("role", [None, "member", "steward"])
+@pytest.mark.parametrize("as_owner", [True, False])
+async def test_the_only_owner_stays(api, role, as_owner):
+    domain_id = await api.domain(olga="owner", ana="steward")
+    if as_owner:
+        api.be(api.olga)
+    response = await _step_down(api, domain_id, api.olga, role)
+    assert (response.status_code, response.json()["detail"]) == (409, ONLY_OWNER)
+    assert await api.roles() == {"olga": "owner", "ana": "steward"}
+
+
+@pytest.mark.parametrize(("role", "status"), [(None, 204), ("member", 200)])
+async def test_one_of_two_owners_leaves(api, role, status):
+    domain_id = await api.domain(olga="owner", ana="owner")
+    assert (await _step_down(api, domain_id, api.olga, role)).status_code == status
+    left = {"olga": role} if role else {}
+    assert await api.roles() == {"ana": "owner"} | left
+
+
+async def test_removing_someone_who_is_not_a_member(api):
+    domain_id = await api.domain(olga="owner")
+    response = await _step_down(api, domain_id, uuid.uuid4(), None)
+    assert response.status_code == 204
+    assert await api.roles() == {"olga": "owner"}
+
+
+async def test_the_owner_named_at_creation_is_a_member(api):
+    olga = await _person(api.conn, "olga")
+    response = await api.post("/domains", {"name": "Risco", "owner_id": str(olga)})
+    assert response.status_code == 201
+    assert await api.roles() == {"olga": "owner"}
+
+
+async def test_a_domain_is_not_created_for_an_unknown_owner(api):
+    response = await api.post(
+        "/domains", {"name": "Risco", "owner_id": str(uuid.uuid4())}
+    )
+    assert (response.status_code, response.json()["detail"]) == (404, "User not found")
+    assert (await api.client.get("/domains")).json() == []
+
+
+async def test_editing_a_domain_names_no_owner(api):
+    domain_id = await api.domain(olga="owner")
+    ana = await _person(api.conn, "ana")
+    response = await api.client.put(
+        f"/domains/{domain_id}", json={"description": "Credit", "owner_id": str(ana)}
+    )
+    assert (response.status_code, response.json()["description"]) == (200, "Credit")
+    assert await api.roles() == {"olga": "owner"}
+
+
+async def test_the_only_owners_account_can_be_deleted(api):
+    """The domain is left with no Owner; an admin still names one."""
+    domain_id = await api.domain(olga="owner", ana="steward")
+    assert (await api.client.delete(f"/users/{api.olga}")).status_code == 204
+    assert await api.roles() == {"ana": "steward"}
+    assert (await _step_down(api, domain_id, api.ana, "owner")).status_code == 200
+    assert await api.roles() == {"ana": "owner"}
+
+
+# --- two Owners at once ---------------------------------------------------------------
+
+
+@pytest.fixture
+async def connect():
+    """Connections to a database of its own: one transaction sees another's rows only
+    after a commit, and what is committed here is dropped with it."""
+    name = f"domain_roles_{uuid.uuid4().hex}"
+    server = await asyncpg.connect(DATABASE_URL)
+    await server.execute(f"CREATE DATABASE {name}")
+    opened = []
+
+    async def connect():
+        opened.append(await asyncpg.connect(DATABASE_URL, database=name))
+        return opened[-1]
+
+    try:
+        yield connect
+    finally:
+        for conn in opened:
+            await conn.close()
+        await server.execute(f"DROP DATABASE {name} WITH (FORCE)")
+        await server.close()
+
+
+async def _waits_for_a_lock(watcher, conn):
+    async with asyncio.timeout(10):
+        while not await watcher.fetchval(
+            "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = $1",
+            conn.get_server_pid(),
+        ):
+            await asyncio.sleep(0.01)
+
+
+async def test_two_owners_leaving_at_once_leave_one(connect):
+    first, second, watcher = [await connect() for _ in range(3)]
+    await with_people(watcher)
+    domain = await PostgresDomainRepository(watcher).create("Risco", "", None)
+    olga, ana = [await _person(watcher, name) for name in ("olga", "ana")]
+    for person in (olga, ana):
+        await PostgresDomainRepository(watcher).add_member(
+            domain.id, person, DomainRole.OWNER
+        )
+
+    def leave(conn, person):
+        use_case = RemoveDomainMemberUseCase(PostgresDomainRepository(conn))
+        return use_case.execute(domain.id, person)
+
+    held = first.transaction()
+    await held.start()
+    await leave(first, olga)
+    leaving = asyncio.create_task(leave(second, ana))
+    await _waits_for_a_lock(watcher, second)
+    await held.commit()
+    with pytest.raises(HTTPException) as refused:
+        await leaving
+    assert (refused.value.status_code, refused.value.detail) == (409, ONLY_OWNER)
+    left = await PostgresDomainRepository(watcher).get_by_id(domain.id)
+    assert [(m.user_id, m.role) for m in left.members] == [(ana, DomainRole.OWNER)]

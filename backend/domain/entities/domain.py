@@ -18,8 +18,6 @@ class Domain:
         id: uuid.UUID,
         name: str,
         description: str = "",
-        owner_id: uuid.UUID | None = None,
-        owner_username: str = "",
         members: list | None = None,
         contract_count: int = 0,
         created_at: datetime | None = None,
@@ -30,8 +28,6 @@ class Domain:
         self.id = id
         self.name = name
         self.description = description
-        self.owner_id = owner_id
-        self.owner_username = owner_username
         self.members: list[DomainMember] = members if members is not None else []
         self.contract_count = contract_count
         self.created_at = created_at

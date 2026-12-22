@@ -39,8 +39,6 @@ def _domain(**kw) -> Domain:
         id=kw.get("id", DOMAIN_ID),
         name=kw.get("name", "Commerce"),
         description=kw.get("description", ""),
-        owner_id=kw.get("owner_id", None),
-        owner_username=kw.get("owner_username", ""),
         members=kw.get("members", []),
         contract_count=kw.get("contract_count", 0),
         created_at=NOW,
@@ -102,13 +100,19 @@ def test_create_domain(admin_client):
 
 def test_create_domain_with_owner(admin_client):
     mock_uc = AsyncMock()
-    mock_uc.execute.return_value = _domain(name="Ops", owner_id=USER_ID)
+    owner = DomainMember(USER_ID, "alice", DomainRole.OWNER)
+    mock_uc.execute.return_value = _domain(name="Ops", members=[owner])
     app.dependency_overrides[get_create_domain_use_case] = lambda: mock_uc
     resp = admin_client.post(
         "/api/v1/domains",
         json={"name": "Ops", "description": "Operations", "owner_id": str(USER_ID)},
     )
     assert resp.status_code == 201
+    assert mock_uc.execute.await_args.kwargs["owner_id"] == USER_ID
+    assert resp.json()["members"] == [
+        {"user_id": str(USER_ID), "username": "alice", "role": "owner"}
+    ]
+    assert not {"owner_id", "owner_username"} & set(resp.json())
 
 
 @pytest.mark.parametrize(
@@ -521,12 +525,12 @@ def _ana() -> User:
     return User(id=USER_ID, name="Ana", email=Email("ana@example.com"))
 
 
-def _domain_where_ana_is(role: DomainRole | None, **kw) -> Domain:
+def _domain_where_ana_is(role: DomainRole | None) -> Domain:
     """With another person as its Owner, and Ana with `role`, if any."""
     members = [DomainMember(uuid.uuid4(), "olga", DomainRole.OWNER)]
     if role:
         members.append(DomainMember(USER_ID, "ana", role))
-    return _domain(members=members, **kw)
+    return _domain(members=members)
 
 
 @pytest.fixture
@@ -562,9 +566,8 @@ _CHANGES = [("add", 201), ("change", 200), ("remove", 204)]
 @pytest.mark.parametrize("change", [c for c, _ in _CHANGES])
 @pytest.mark.parametrize("role", [None, DomainRole.MEMBER, DomainRole.STEWARD])
 def test_a_steward_does_not_manage_members(change_member, domain_repo, change, role):
-    """Nor does a Member, nor someone outside, even if still registered as the
-    domain's owner: only the memberships say who owns it."""
-    domain_repo.get_by_id.return_value = _domain_where_ana_is(role, owner_id=USER_ID)
+    """Nor does a Member, nor someone outside."""
+    domain_repo.get_by_id.return_value = _domain_where_ana_is(role)
     response, use_case = change_member(change)
     assert response.status_code == 403
     assert response.json()["detail"] == (
@@ -595,9 +598,9 @@ def test_changing_members_of_an_unknown_domain_is_404(
 # ── Who edits the domain ───────────────────────────────────────────────────
 
 
-def _edit_as_ana(client, role, **kw):
+def _edit_as_ana(client, role):
     use_case = AsyncMock()
-    use_case.repository.get_by_id.return_value = _domain_where_ana_is(role, **kw)
+    use_case.repository.get_by_id.return_value = _domain_where_ana_is(role)
     use_case.execute.return_value = _domain(description="Orders and carts")
     app.dependency_overrides[get_update_domain_use_case] = lambda: use_case
     app.dependency_overrides[get_current_user] = _ana
@@ -613,7 +616,7 @@ def test_any_owner_edits_the_domain(admin_client):
 
 @pytest.mark.parametrize("role", [None, DomainRole.MEMBER, DomainRole.STEWARD])
 def test_no_one_else_edits_the_domain(admin_client, role):
-    response, use_case = _edit_as_ana(admin_client, role, owner_id=USER_ID)
+    response, use_case = _edit_as_ana(admin_client, role)
     assert (response.status_code, response.json()["detail"]) == (
         403,
         "Only the domain's Owners or a platform admin can edit it",

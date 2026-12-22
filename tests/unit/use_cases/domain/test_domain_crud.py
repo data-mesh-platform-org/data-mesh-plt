@@ -1,5 +1,6 @@
 import uuid
-from unittest.mock import AsyncMock
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -9,6 +10,7 @@ from backend.domain.value_objects.domain_role import DomainRole
 from backend.use_cases.domain.delete import DeleteDomainUseCase
 from backend.use_cases.domain.list import ListDomainsUseCase
 from backend.use_cases.domain.names import DomainNameTaken
+from backend.use_cases.domain.remove_member import RemoveDomainMemberUseCase
 from backend.use_cases.domain.update import UpdateDomainUseCase
 from backend.use_cases.domain.update_member import UpdateDomainMemberUseCase
 
@@ -63,7 +65,7 @@ async def test_update_domain_returns_updated():
         domain_id=domain.id, name="Updated"
     )
     repo.update.assert_called_once_with(
-        domain_id=domain.id, name="Updated", description=None, owner_id=None
+        domain_id=domain.id, name="Updated", description=None
     )
     assert result is domain
 
@@ -108,11 +110,22 @@ async def test_a_domain_that_already_shares_a_slug_stays_editable():
 
 # ── UpdateMember ─────────────────────────────────────────────────────────────
 
+OLGA, ANA = uuid.uuid4(), uuid.uuid4()
+
+
+def _with_roles(roles: dict | None) -> AsyncMock:
+    """The repository of a domain whose members have these roles; None when there is
+    no such domain."""
+    repo = AsyncMock()
+    repo.transaction = MagicMock(side_effect=nullcontext)
+    repo.lock_roles.return_value = roles
+    return repo
+
 
 @pytest.mark.parametrize("role", list(DomainRole))
 async def test_a_member_gets_the_new_role(role):
-    repo = AsyncMock()
     domain_id, user_id = uuid.uuid4(), uuid.uuid4()
+    repo = _with_roles({OLGA: DomainRole.OWNER, user_id: DomainRole.MEMBER})
     member = DomainMember(user_id=user_id, username="alice", role=role)
     repo.update_member_role.return_value = member
     result = await UpdateDomainMemberUseCase(repo).execute(
@@ -124,11 +137,57 @@ async def test_a_member_gets_the_new_role(role):
     )
 
 
-async def test_update_member_raises_404_when_member_not_found():
-    repo = AsyncMock()
+@pytest.mark.parametrize("roles", [{OLGA: DomainRole.OWNER}, None])
+async def test_update_member_raises_404_when_member_not_found(roles):
+    repo = _with_roles(roles)
     repo.update_member_role.return_value = None
     with pytest.raises(HTTPException) as exc:
         await UpdateDomainMemberUseCase(repo).execute(
             domain_id=uuid.uuid4(), user_id=uuid.uuid4(), role=DomainRole.MEMBER
         )
     assert exc.value.status_code == 404
+
+
+# ── The last Owner ───────────────────────────────────────────────────────────
+
+
+async def _step_down(repo, role: DomainRole | None):
+    """Olga gets `role`, or leaves the domain with None."""
+    if role is None:
+        return await RemoveDomainMemberUseCase(repo).execute(uuid.uuid4(), OLGA)
+    return await UpdateDomainMemberUseCase(repo).execute(uuid.uuid4(), OLGA, role)
+
+
+_STEPS_DOWN = [None, DomainRole.MEMBER, DomainRole.STEWARD]
+
+
+@pytest.mark.parametrize("role", _STEPS_DOWN)
+async def test_a_domain_keeps_its_only_owner(role):
+    repo = _with_roles({OLGA: DomainRole.OWNER, ANA: DomainRole.STEWARD})
+    with pytest.raises(HTTPException) as exc:
+        await _step_down(repo, role)
+    assert (exc.value.status_code, exc.value.detail) == (
+        409,
+        "This is the domain's only Owner. Name another one first.",
+    )
+    repo.update_member_role.assert_not_awaited()
+    repo.remove_member.assert_not_awaited()
+
+
+@pytest.mark.parametrize("role", _STEPS_DOWN)
+async def test_one_of_two_owners_steps_down(role):
+    repo = _with_roles({OLGA: DomainRole.OWNER, ANA: DomainRole.OWNER})
+    await _step_down(repo, role)
+    write = repo.update_member_role if role else repo.remove_member
+    write.assert_awaited_once()
+
+
+async def test_the_only_owner_may_be_named_owner_again():
+    repo = _with_roles({OLGA: DomainRole.OWNER})
+    await _step_down(repo, DomainRole.OWNER)
+    repo.update_member_role.assert_awaited_once()
+
+
+@pytest.mark.parametrize("roles", [{ANA: DomainRole.OWNER}, {}, None])
+async def test_removing_someone_who_is_not_a_member_changes_nothing(roles):
+    await _step_down(_with_roles(roles), None)

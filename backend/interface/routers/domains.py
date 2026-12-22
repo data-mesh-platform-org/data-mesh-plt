@@ -85,8 +85,6 @@ def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
         id=domain.id,
         name=domain.name,
         description=domain.description,
-        owner_id=domain.owner_id,
-        owner_username=domain.owner_username,
         members=[
             DomainMemberResponse(
                 user_id=m.user_id,
@@ -214,7 +212,6 @@ async def update_domain(
             domain_id=domain_id,
             name=body.name,
             description=body.description,
-            owner_id=body.owner_id,
         )
     except ValueError as e:
         raise _refused_name(e) from None

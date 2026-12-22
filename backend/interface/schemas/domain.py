@@ -15,7 +15,6 @@ class DomainCreateModel(BaseModel):
 class DomainUpdateModel(BaseModel):
     name: str | None = None
     description: str | None = None
-    owner_id: uuid.UUID | None = None
 
 
 class DomainMemberResponse(BaseModel):
@@ -28,8 +27,6 @@ class DomainWithMembersResponse(BaseModel):
     id: uuid.UUID
     name: str
     description: str
-    owner_id: uuid.UUID | None
-    owner_username: str
     members: list[DomainMemberResponse]
     contract_count: int
     created_at: datetime

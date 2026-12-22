@@ -1,5 +1,6 @@
 import uuid
-from unittest.mock import AsyncMock
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -37,6 +38,8 @@ async def test_add_member_raises_404_when_domain_not_found():
 
 async def test_remove_member_calls_repo():
     repo = AsyncMock()
+    repo.transaction = MagicMock(side_effect=nullcontext)
+    repo.lock_roles.return_value = {}
     use_case = RemoveDomainMemberUseCase(repo)
     await use_case.execute(domain_id=uuid.uuid4(), user_id=uuid.uuid4())
     repo.remove_member.assert_called_once()

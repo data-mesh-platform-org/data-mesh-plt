@@ -25,8 +25,6 @@ def _row(**overrides) -> dict:
         "id": DOMAIN,
         "name": "Risco",
         "description": "",
-        "owner_id": None,
-        "owner_username": "",
         "members": "[]",
         "contract_count": 0,
         "created_at": NOW,

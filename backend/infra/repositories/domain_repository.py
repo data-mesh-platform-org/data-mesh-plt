@@ -15,6 +15,7 @@ from backend.domain.interfaces.domain_repository import (
 from backend.domain.value_objects.domain_role import DomainRole
 
 if TYPE_CHECKING:
+    from contextlib import AbstractAsyncContextManager
     from datetime import datetime
 
 # Members and contracts are counted apart, never joined together: a join would
@@ -24,8 +25,6 @@ _RICH_SELECT = """
         d.id,
         d.name,
         d.description,
-        d.owner_id,
-        COALESCE(ou.name, '') AS owner_username,
         d.created_at,
         d.updated_at,
         d.databricks_identity,
@@ -52,7 +51,6 @@ _RICH_SELECT = """
             WHERE dm.domain_id = d.id
         ) AS members
     FROM catalog.domains d
-    LEFT JOIN iam.users ou ON ou.id = d.owner_id
 """
 
 
@@ -71,8 +69,6 @@ def _row_to_domain(row) -> Domain:
         id=row["id"],
         name=row["name"],
         description=row["description"],
-        owner_id=row["owner_id"],
-        owner_username=row["owner_username"] or "",
         members=members,
         contract_count=row["contract_count"],
         created_at=row["created_at"],
@@ -92,20 +88,42 @@ class PostgresDomainRepository(IDomainRepository):
     def __init__(self, db):
         self.db = db
 
+    def transaction(self) -> AbstractAsyncContextManager:
+        return self.db.transaction()
+
+    async def lock_roles(
+        self, domain_id: uuid.UUID
+    ) -> dict[uuid.UUID, DomainRole] | None:
+        # The domain's row stands for all its memberships. The roles are read by a
+        # second statement: the first one's snapshot is from before it waited.
+        # NO KEY: adding a contract or a product to the domain does not wait.
+        locked = await self.db.fetchval(
+            "SELECT id FROM catalog.domains WHERE id = $1 FOR NO KEY UPDATE;",
+            domain_id,
+        )
+        if locked is None:
+            return None
+        rows = await self.db.fetch(
+            "SELECT user_id, role FROM catalog.domain_members WHERE domain_id = $1;",
+            domain_id,
+        )
+        return {row["user_id"]: DomainRole(row["role"]) for row in rows}
+
     async def create(
         self, name: str, description: str, owner_id: uuid.UUID | None
     ) -> Domain:
         async with self.db.transaction():
             row = await self.db.fetchrow(
                 """
-                INSERT INTO catalog.domains (name, description, owner_id)
-                VALUES ($1, $2, $3)
+                INSERT INTO catalog.domains (name, description)
+                VALUES ($1, $2)
                 RETURNING id;
                 """,
                 name,
                 description,
-                owner_id,
             )
+            if owner_id is not None:
+                await self.add_member(row["id"], owner_id, DomainRole.OWNER)
             return await self._get_rich(row["id"])
 
     async def get_by_id(self, domain_id: uuid.UUID) -> Domain | None:
@@ -129,7 +147,6 @@ class PostgresDomainRepository(IDomainRepository):
         domain_id: uuid.UUID,
         name: str | None,
         description: str | None,
-        owner_id: uuid.UUID | None,
     ) -> Domain | None:
         existing = await self.db.fetchrow(
             "SELECT id FROM catalog.domains WHERE id = $1;",
@@ -149,13 +166,6 @@ class PostgresDomainRepository(IDomainRepository):
                 "UPDATE catalog.domains"
                 " SET description = $1, updated_at = now() WHERE id = $2;",
                 description,
-                domain_id,
-            )
-        if owner_id is not None:
-            await self.db.execute(
-                "UPDATE catalog.domains"
-                " SET owner_id = $1, updated_at = now() WHERE id = $2;",
-                owner_id,
                 domain_id,
             )
         return await self._get_rich(domain_id)

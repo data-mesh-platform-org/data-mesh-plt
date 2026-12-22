@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from backend.domain.entities.domain import Domain
+from backend.domain.interfaces.domain_repository import UnknownUser
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.names import DomainNameTaken
 
@@ -63,3 +64,11 @@ async def test_create_domain_refuses_a_name_without_letters_or_digits():
     with pytest.raises(ValueError, match="letter or digit"):
         await CreateDomainUseCase(repo).execute(name="???")
     repo.create.assert_not_awaited()
+
+
+async def test_create_domain_says_when_its_owner_is_unknown():
+    repo = AsyncMock()
+    repo.create.side_effect = UnknownUser()
+    with pytest.raises(HTTPException) as exc:
+        await CreateDomainUseCase(repo).execute(name="Sales", owner_id=uuid.uuid4())
+    assert (exc.value.status_code, exc.value.detail) == (404, "User not found")
