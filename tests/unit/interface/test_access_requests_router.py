@@ -488,21 +488,25 @@ def _decide(client, action, body=None):
     return client.post(f"/api/v1/access-requests/{REQUEST_ID}/{action}", json=body or {})
 
 
+def _in_ninety_days(at):
+    """Counted from now: NOW is when the module was read, long before in a slow run."""
+    return abs(at - datetime.now(UTC) - timedelta(days=90)) < timedelta(minutes=1)
+
+
 def test_an_owner_approves_for_ninety_days(client, ctx):
     ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
     response = _decide(client, "approve", {"valid_days": 90})
     assert response.status_code == 200
     args, kwargs = ctx.requests.transition.await_args
     assert args == (REQUEST_ID, "pending", "approved", OLGA)
-    assert abs(kwargs["expires_at"] - (NOW + timedelta(days=90))) < timedelta(minutes=1)
+    assert _in_ninety_days(kwargs["expires_at"])
     ctx.reconcile.run.assert_awaited_once_with(Scope(PRODUCT_ID, "exposicao"))
 
 
 def test_approval_defaults_to_ninety_days(client, ctx):
     ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
     assert _decide(client, "approve").status_code == 200
-    expires_at = ctx.requests.transition.await_args.kwargs["expires_at"]
-    assert abs(expires_at - (NOW + timedelta(days=90))) < timedelta(minutes=1)
+    assert _in_ninety_days(ctx.requests.transition.await_args.kwargs["expires_at"])
 
 
 def test_no_expiry_is_for_admins(client, ctx):
