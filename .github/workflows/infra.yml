@@ -10,10 +10,10 @@ on:
     paths:
       - 'infra/terraform/**'
   workflow_dispatch:
-  # Daily drift check: plans the default branch against live Azure and fails when
+  # Weekly drift check: plans the default branch against live Azure and fails when
   # they differ. Never applies.
   schedule:
-    - cron: "0 8 * * *" # 05:00 in Brasília (UTC-3)
+    - cron: "0 8 * * 1" # Mondays, 05:00 in Brasília (UTC-3)
 
 permissions:
   contents: read

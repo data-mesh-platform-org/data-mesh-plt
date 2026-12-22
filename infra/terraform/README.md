@@ -110,7 +110,7 @@ and the Static Web Apps deploy action records the repository and branch. Those a
 listed in `lifecycle.ignore_changes`. Change everything else here, not in the portal
 or with `az`, or the next apply reverts it.
 
-`infra.yml` also runs every day on `main` with `terraform plan
+`infra.yml` also runs every Monday on `main` with `terraform plan
 -detailed-exitcode`: the run fails, and GitHub emails you, when live Azure no longer
 matches the code. Reconcile by codifying the live value or by reverting the manual
 change, until `plan` reports no changes.
