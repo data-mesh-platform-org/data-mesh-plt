@@ -589,7 +589,7 @@ It reads catalogs only to report access outside the platform.
 - **Expiry:** each full pass first moves approved requests past their
   `expires_at` to `expired`, then reconciles.
 - **On domain membership changes:** for that domain's ports.
-- **A full pass on schedule:** `.github/workflows/access-reconcile.yml`, hourly,
+- **A full pass on schedule:** `.github/workflows/access-reconcile.yml`, daily,
   calls `POST /internal/access/reconcile` with an OIDC token (A4). The Container
   App scales to zero, so the schedule lives in GitHub.
 
@@ -673,7 +673,7 @@ English, like the rest of the UI. Each new component ships with tests.
 | The plan would destroy a principal | The guard fails the job; nothing applied; the run log names the resource |
 | A product repository's token is refused (property missing, not opted in) | Visible in its Actions run; "Move to domain identity" repairs it; the README troubleshooting names the claim to check |
 | Grant fails: the person has no Databricks account | State `no_databricks_principal`; the request stays approved; the UI says what is missing |
-| Grant fails: the table does not exist yet | State `waiting_for_table`; the hourly pass applies it once it exists |
+| Grant fails: the table does not exist yet | State `waiting_for_table`; the daily pass applies it once it exists |
 | Databricks API error | State `error`; retried by the next pass; logged with the securable and principal |
 | `/internal` called with a wrong token | `401`; logged without the token |
 
@@ -762,7 +762,7 @@ English, like the rest of the UI. Each new component ships with tests.
    requester never approves their own request, unless they are a Platform Admin.
 8. Approval covers every environment where the port's tables exist.
 9. `deprecated` products accept requests with a warning; `retired` ones refuse.
-10. The hourly full pass runs from GitHub Actions, because the Container App scales
+10. The daily full pass runs from GitHub Actions, because the Container App scales
     to zero.
 11. `dmplt-gh-workflows` ships as v2.1 with a fallback, not v3: the callers need no
     change.

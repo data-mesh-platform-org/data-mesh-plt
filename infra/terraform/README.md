@@ -110,7 +110,7 @@ and the Static Web Apps deploy action records the repository and branch. Those a
 listed in `lifecycle.ignore_changes`. Change everything else here, not in the portal
 or with `az`, or the next apply reverts it.
 
-`infra.yml` also runs every Monday on `main` with `terraform plan
+`infra.yml` also runs every day on `main` with `terraform plan
 -detailed-exitcode`: the run fails, and GitHub emails you, when live Azure no longer
 matches the code. Reconcile by codifying the live value or by reverting the manual
 change, until `plan` reports no changes.
@@ -320,7 +320,7 @@ managed identity, which has `MANAGE` on every catalog (`backend_principal` in
 `data_plane`). It grants only `USE_SCHEMA` on schemas and `SELECT` on tables, so
 nothing it writes is owned by the authoritative catalog grants above.
 
-- **Hourly pass:** `.github/workflows/access-reconcile.yml` calls
+- **Daily pass:** `.github/workflows/access-reconcile.yml` calls
   `POST /api/v1/internal/access/reconcile` with a GitHub OIDC token for
   `vars.PLATFORM_OIDC_AUDIENCE` (the same variable `domain-identities.yml` uses). It
   expires due requests, then adds and removes grants. A run fails when the pass

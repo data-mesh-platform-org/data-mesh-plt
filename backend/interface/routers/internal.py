@@ -55,6 +55,6 @@ async def reconcile_access(
     _claims: dict = Depends(access_reconcile_caller),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
 ):
-    """The hourly full pass: expire what is due, then keep Unity Catalog in step.
+    """The daily full pass: expire what is due, then keep Unity Catalog in step.
     The Container App scales to zero, so the schedule lives in GitHub Actions."""
     return await reconcile.run(None, dry_run=dry_run, force=False)
