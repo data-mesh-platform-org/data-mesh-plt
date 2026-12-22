@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from backend.domain.entities.domain import Domain
 from backend.use_cases.domain.delete import DeleteDomainUseCase
 from backend.use_cases.domain.list import ListDomainsUseCase
+from backend.use_cases.domain.names import DomainNameTaken
 from backend.use_cases.domain.update import UpdateDomainUseCase
 from backend.use_cases.domain.update_member import UpdateDomainMemberUseCase
 
@@ -71,6 +72,37 @@ async def test_update_domain_returns_none_when_not_found():
     repo.update.return_value = None
     result = await UpdateDomainUseCase(repo).execute(domain_id=uuid.uuid4())
     assert result is None
+
+
+async def test_rename_domain_refuses_the_slug_of_another():
+    repo = AsyncMock()
+    domain = _domain()
+    repo.get_by_id.return_value = domain
+    repo.list.return_value = [domain, Domain(id=uuid.uuid4(), name="Coração")]
+    with pytest.raises(DomainNameTaken):
+        await UpdateDomainUseCase(repo).execute(domain_id=domain.id, name="Coracao")
+    repo.update.assert_not_awaited()
+
+
+async def test_rename_domain_may_only_change_its_own_accents():
+    repo = AsyncMock()
+    domain = Domain(id=uuid.uuid4(), name="Coracao")
+    repo.get_by_id.return_value = domain
+    repo.list.return_value = [domain]
+    await UpdateDomainUseCase(repo).execute(domain_id=domain.id, name="Coração")
+    repo.update.assert_awaited_once()
+
+
+async def test_a_domain_that_already_shares_a_slug_stays_editable():
+    # The form sends the name along with every edit.
+    repo = AsyncMock()
+    domain = Domain(id=uuid.uuid4(), name="Coracao")
+    repo.get_by_id.return_value = domain
+    repo.list.return_value = [domain, Domain(id=uuid.uuid4(), name="Coração")]
+    await UpdateDomainUseCase(repo).execute(
+        domain_id=domain.id, name="Coracao", description="new"
+    )
+    repo.update.assert_awaited_once()
 
 
 # ── UpdateMember ─────────────────────────────────────────────────────────────

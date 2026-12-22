@@ -48,6 +48,7 @@ from backend.domain.contract_evolution import (
 )
 from backend.main import app
 from backend.use_cases.data_contract.sync_from_github import SyncFromGitHubUseCase
+from backend.use_cases.data_contract.titles import ContractTitleTaken
 from backend.use_cases.data_contract.update import UpdatedContract
 from tests.quality_rule_builders import library_rule
 
@@ -509,6 +510,20 @@ def test_update_empty_list_clears_only_that_section(admin_client):
 def test_update_replaces_description_whole(admin_client):
     _, changes = _put(admin_client, {"description": {"purpose": "new"}})
     assert changes["description"] == {"purpose": "new", "usage": "", "limitations": ""}
+
+
+def test_a_taken_contract_title_is_a_409_and_reaches_no_file(admin_client):
+    mock_uc, github = AsyncMock(), AsyncMock()
+    mock_uc.execute.side_effect = ContractTitleTaken("taken")
+    app.dependency_overrides[get_create_data_contract_use_case] = lambda: mock_uc
+    app.dependency_overrides[get_update_data_contract_use_case] = lambda: mock_uc
+    app.dependency_overrides[get_github_client] = lambda: github
+    body = {"title": "S", "owner": "o", "domain_id": str(DOMAIN_ID), "tier": 3}
+    created = admin_client.post("/api/v1/data-contracts", json=body)
+    renamed = admin_client.put(f"/api/v1/data-contracts/{CONTRACT_ID}", json={"title": "S"})
+    for resp in (created, renamed):
+        assert (resp.status_code, resp.json()["detail"]) == (409, "taken")
+    github.push.assert_not_awaited()
 
 
 def _post(admin_client, extra):

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from backend.domain.entities.domain import Domain
 from backend.use_cases.domain.create import CreateDomainUseCase
+from backend.use_cases.domain.names import DomainNameTaken
 
 
 async def test_create_domain_returns_domain():
@@ -39,3 +40,26 @@ async def test_create_domain_strips_surrounding_whitespace():
     use_case = CreateDomainUseCase(repo)
     await use_case.execute(name="  Finance  ")
     repo.create.assert_called_once_with("Finance", "", None)
+
+
+async def test_create_domain_keeps_the_accents_of_the_name():
+    repo = AsyncMock()
+    repo.list.return_value = [Domain(id=uuid.uuid4(), name="Sales")]
+    await CreateDomainUseCase(repo).execute(name="Coração")
+    repo.create.assert_called_once_with("Coração", "", None)
+
+
+@pytest.mark.parametrize("name", ["Coração", "coracao", "CORAÇÃO!"])
+async def test_create_domain_refuses_a_name_with_the_slug_of_another(name):
+    repo = AsyncMock()
+    repo.list.return_value = [Domain(id=uuid.uuid4(), name="Coração")]
+    with pytest.raises(DomainNameTaken, match="'Coração'.*'coracao'"):
+        await CreateDomainUseCase(repo).execute(name=name)
+    repo.create.assert_not_awaited()
+
+
+async def test_create_domain_refuses_a_name_without_letters_or_digits():
+    repo = AsyncMock()
+    with pytest.raises(ValueError, match="letter or digit"):
+        await CreateDomainUseCase(repo).execute(name="???")
+    repo.create.assert_not_awaited()

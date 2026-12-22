@@ -47,6 +47,7 @@ from backend.use_cases.domain.add_member import AddDomainMemberUseCase
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.delete import DeleteDomainUseCase
 from backend.use_cases.domain.list import ListDomainsUseCase
+from backend.use_cases.domain.names import DomainNameTaken
 from backend.use_cases.domain.remove_member import RemoveDomainMemberUseCase
 from backend.use_cases.domain.update import UpdateDomainUseCase
 from backend.use_cases.domain.update_member import UpdateDomainMemberUseCase
@@ -101,6 +102,11 @@ async def list_domains(
     return [_domain_to_response(d) for d in domains]
 
 
+def _refused_name(error: ValueError) -> HTTPException:
+    status = 409 if isinstance(error, DomainNameTaken) else 400
+    return HTTPException(status_code=status, detail=str(error))
+
+
 async def _request_identity(
     repo: IDomainRepository, github: GitHubClient, domain: Domain
 ) -> None:
@@ -119,11 +125,14 @@ async def create_domain(
     github: GitHubClient | None = Depends(get_github_client),
     _: User = Depends(_admin_only),
 ):
-    domain = await use_case.execute(
-        name=body.name,
-        description=body.description,
-        owner_id=body.owner_id,
-    )
+    try:
+        domain = await use_case.execute(
+            name=body.name,
+            description=body.description,
+            owner_id=body.owner_id,
+        )
+    except ValueError as e:
+        raise _refused_name(e) from None
     if github is not None:
         # The domain exists either way; its identity state shows what happened.
         try:
@@ -181,12 +190,15 @@ async def update_domain(
 
     old_name = existing.name
 
-    domain = await use_case.execute(
-        domain_id=domain_id,
-        name=body.name,
-        description=body.description,
-        owner_id=body.owner_id,
-    )
+    try:
+        domain = await use_case.execute(
+            domain_id=domain_id,
+            name=body.name,
+            description=body.description,
+            owner_id=body.owner_id,
+        )
+    except ValueError as e:
+        raise _refused_name(e) from None
     if not domain:
         raise HTTPException(status_code=404, detail="Domain not found")
 

@@ -39,6 +39,13 @@ def _async_client_ctx(mock_client):
     return ctx
 
 
+def test_contract_path_keeps_the_letters_under_the_accents(client):
+    assert (
+        client.contract_path("Meu coração", "Exposição de Crédito")
+        == "contracts/meu-coracao/exposicao-de-credito.yaml"
+    )
+
+
 async def test_create_product_repo_user_owner_posts_to_user_repos(client):
     mock_http = AsyncMock()
     mock_http.get = AsyncMock(

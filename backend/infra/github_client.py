@@ -1,12 +1,12 @@
 import asyncio
 import base64
 import logging
-import re
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 import httpx
 
+from backend.domain.naming import slugify
 from backend.infra.github_auth import API_HEADERS, BearerTokenAuth
 
 logger = logging.getLogger(__name__)
@@ -43,10 +43,6 @@ class ContractFile(NamedTuple):
     sha: str
 
 
-def _slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-
-
 class GitHubClient:
     def __init__(
         self,
@@ -78,7 +74,7 @@ class GitHubClient:
         return self._repo
 
     def contract_path(self, domain: str, title: str) -> str:
-        return f"contracts/{_slugify(domain)}/{_slugify(title)}.yaml"
+        return f"contracts/{slugify(domain)}/{slugify(title)}.yaml"
 
     async def _get_sha(self, client: httpx.AsyncClient, path: str) -> str | None:
         r = await client.get(

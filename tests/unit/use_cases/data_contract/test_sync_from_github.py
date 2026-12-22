@@ -173,6 +173,30 @@ async def test_resolve_domain_creates_when_not_found(use_case, github, repo, dom
     assert result["created"] == 1
 
 
+async def test_a_file_never_creates_a_domain_with_the_slug_of_another(
+    use_case, github, repo, domain_repo
+):
+    domain_repo.find_by_name.return_value = None
+    domain_repo.list.return_value = [_domain("Coração")]
+    github.list_all_yaml_contents.return_value = [("c/o.yaml", _yaml(domain="Coracao"))]
+    result = await use_case.execute()
+    domain_repo.create.assert_not_awaited()
+    repo.upsert.assert_not_awaited()
+    assert [e["path"] for e in result["errors"]] == ["c/o.yaml"]
+    assert "'Coração'" in result["errors"][0]["error"]
+
+
+async def test_a_new_file_never_takes_the_title_of_another_contract(use_case, github, repo):
+    repo.list_by_domain_id.return_value = [_contract()]
+    github.list_all_yaml_contents.return_value = [
+        ("c/copy.yaml", _yaml(contract_id=uuid.uuid4(), title="orders"))
+    ]
+    result = await use_case.execute()
+    repo.upsert.assert_not_awaited()
+    assert [e["path"] for e in result["errors"]] == ["c/copy.yaml"]
+    assert "'Orders'" in result["errors"][0]["error"]
+
+
 async def test_upsert_called_with_correct_fields(use_case, github, repo):
     github.list_all_yaml_contents.return_value = [
         ("c/o.yaml", _yaml(title="Invoices", owner="bob", tier=3, version="2.0.0"))

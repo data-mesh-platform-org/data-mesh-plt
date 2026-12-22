@@ -35,10 +35,25 @@ def _broken(**kw) -> list[str]:
     return e.value.messages
 
 
-def test_port_name_from_title():
-    assert slugify("Exposição de Crédito") == "exposicao-de-credito"
-    assert slugify("  Orders / EU  ") == "orders-eu"
-    assert slugify("???") == ""
+# The same table as the frontend's slugify test: both must name things alike.
+@pytest.mark.parametrize(
+    ("text", "slug"),
+    [
+        ("Exposição de Crédito", "exposicao-de-credito"),
+        ("Meu coração", "meu-coracao"),
+        ("Gestão às avessas", "gestao-as-avessas"),
+        ("ÁÉÍÓÚ ÂÊÔ ÃÕ À Ü Ç", "aeiou-aeo-ao-a-u-c"),
+        # The same word typed with combining accents.
+        ("coração", "coracao"),
+        ("Nº 1ª", "no-1a"),
+        ("Copo d’água", "copo-d-agua"),
+        ("Preço–Custo", "preco-custo"),
+        ("  Orders / EU  ", "orders-eu"),
+        ("???", ""),
+    ],
+)
+def test_slugify(text, slug):
+    assert slugify(text) == slug
 
 
 def test_the_five_odps_statuses():
