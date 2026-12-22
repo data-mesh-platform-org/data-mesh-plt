@@ -72,7 +72,11 @@ from backend.use_cases.data_access.principals import (
 )
 from backend.use_cases.data_access.reconcile import ReconcileAccess, Scope
 from backend.use_cases.data_access.reconcile_core import reaches_data
-from backend.use_cases.data_product.locations import TARGETS
+from backend.use_cases.data_product.locations import (
+    TARGETS,
+    declared_platforms,
+    only_elsewhere,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +238,12 @@ async def request_access(
 ):
     product, port = await _output_port(product_id, port_name, products)
     snapshot = await _snapshot(contracts, port)
+    if only_elsewhere(declared_platforms(snapshot)):
+        raise HTTPException(
+            status_code=422,
+            detail="This port's data is not in Databricks, where the platform grants"
+            " access",
+        )
     context = PortContext(
         producing_domain_id=product.domain_id,
         product_status=product.status,

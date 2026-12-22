@@ -206,6 +206,21 @@ def test_terms_not_accepted(client, ctx):
     ctx.requests.create.assert_not_awaited()
 
 
+def test_a_port_whose_data_is_not_in_databricks(client, ctx):
+    ctx.snapshot = {"servers": [{"server": "app", "type": "postgres"}]}
+    response = _request_access(client)
+    assert (response.status_code, response.json()["detail"]) == (
+        422,
+        "This port's data is not in Databricks, where the platform grants access",
+    )
+    ctx.requests.create.assert_not_awaited()
+
+
+def test_a_port_also_in_databricks_can_be_requested(client, ctx):
+    ctx.snapshot = {"servers": [{"type": "postgres"}, {"type": "databricks"}]}
+    assert _request_access(client).status_code == 201
+
+
 def test_a_contract_without_a_read_role(client, ctx):
     ctx.snapshot = {"roles": [{"role": "loader", "access": "write"}]}
     response = _request_access(client, role="loader")

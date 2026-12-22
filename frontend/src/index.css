@@ -29,6 +29,7 @@
     --mute: 106 109 117;
     --bad: 201 60 60;
     --databricks-fg: 189 43 38;
+    --postgres: 51 103 145;
 
     --shadow: 0 1px 2px rgb(20 20 20 / 0.05), 0 12px 32px rgb(20 20 20 / 0.08);
     color-scheme: light;
@@ -54,6 +55,7 @@
     --mute: 127 131 140;
     --bad: 239 107 107;
     --databricks-fg: 255 95 70;
+    --postgres: 122 170 240;
 
     --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px rgb(0 0 0 / 0.4);
     color-scheme: dark;

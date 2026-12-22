@@ -59,18 +59,35 @@ describe('ProductLineage', () => {
     expect(within(outputs).getByText('No contract — not consumable')).toBeInTheDocument()
   })
 
-  it('says beside the name which ports are in Databricks', () => {
-    renderLineage(product)
-    const [cadastro, core] = within(screen.getByRole('list', { name: 'Inputs' })).getAllByRole('listitem')
-    const [exposicao, alerta] = within(screen.getByRole('list', { name: 'Outputs' })).getAllByRole('listitem')
-    for (const [row, name] of [[cadastro, 'cadastro'], [exposicao, 'exposicao']] as const) {
-      const badge = within(row).getByText('Databricks')
-      expect(badge.previousElementSibling).toHaveTextContent(name)
+  it.each([
+    ['databricks', 'Databricks'],
+    ['postgres', 'Postgres'],
+    ['azure', 'Azure'],
+    ['local', 'Local files'],
+  ] as const)('says beside the name that a port is in %s', (platform, name) => {
+    renderLineage(
+      makeProduct({
+        input_ports: [makeInput({ name: 'cadastro', platforms: [platform] })],
+        output_ports: [makeOutput({ name: 'exposicao', platforms: [platform] })],
+      }),
+    )
+    for (const port of ['cadastro', 'exposicao']) {
+      const badge = screen.getByText(port).nextElementSibling as HTMLElement
+      expect(badge).toHaveTextContent(name)
       expect(badge.querySelector('svg')).toBeInTheDocument()
     }
-    expect(core).not.toHaveTextContent('Databricks')
-    // Without a contract the platform places no table.
-    expect(alerta).not.toHaveTextContent('Databricks')
+  })
+
+  it('names every platform of a port that is in more than one', () => {
+    renderLineage(makeProduct({ output_ports: [makeOutput({ platforms: ['postgres', 'databricks'] })] }))
+    const [port] = within(screen.getByRole('list', { name: 'Outputs' })).getAllByRole('listitem')
+    expect(within(port).getByText('Postgres')).toBeInTheDocument()
+    expect(within(port).getByText('Databricks')).toBeInTheDocument()
+  })
+
+  it('names no platform when nothing says where a port is', () => {
+    renderLineage(makeProduct({ input_ports: [makeInput({ platforms: [] })], output_ports: [makeOutput({ platforms: undefined })] }))
+    expect(screen.queryByText('Databricks')).not.toBeInTheDocument()
   })
 
   it('never turns an unsafe source link into a clickable link', () => {
@@ -105,8 +122,6 @@ describe('ProductLineage', () => {
   it('says when an input has no producer on the platform', () => {
     renderLineage(makeProduct({ input_ports: [makeInput({ contract: cadastro, version: '2.1.0' })] }))
     expect(screen.getByText('No producer on the platform')).toBeInTheDocument()
-    // Nothing on the platform writes it, so nothing says where it is.
-    expect(screen.getByRole('list', { name: 'Inputs' })).not.toHaveTextContent('Databricks')
   })
 
   it('flags an input whose contract is deprecated or retired', () => {

@@ -123,6 +123,12 @@ describe('PortAccess on an output port', () => {
     setup(makeOutput({ name: 'exposicao', contract_id: null, access: 'not_requestable' }))
     expect(screen.getByText('No contract: cannot be requested')).toBeInTheDocument()
   })
+
+  it('says a port outside Databricks has its access managed elsewhere', () => {
+    setup(makeOutput({ name: 'exposicao', platforms: ['postgres'], access: 'not_requestable' }))
+    expect(screen.getByText('Access is not managed here')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
 })
 
 describe('PortAccess on an input port', () => {

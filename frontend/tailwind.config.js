@@ -46,6 +46,8 @@ export default {
           DEFAULT: '#FF3621',
           fg: token('databricks-fg'),
         },
+        // Postgres' blue, lighter in the dark theme, where its own does not stand out
+        postgres: token('postgres'),
         // Legacy scales re-tuned so untouched screens share the new neutrals.
         // Light mode reads `gray`, dark mode reads `slate`.
         gray: {

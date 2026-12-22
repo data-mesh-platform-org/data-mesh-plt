@@ -16,7 +16,11 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import Iterable
 
-    from backend.domain.entities.data_product import DataProduct
+    from backend.domain.entities.data_product import (
+        DataProduct,
+        InputPort,
+        OutputPort,
+    )
     from backend.domain.interfaces.data_contract_repository import (
         IDataContractRepository,
     )
@@ -25,21 +29,28 @@ if TYPE_CHECKING:
 Snapshots = dict[tuple["uuid.UUID", str], dict[str, Any]]
 
 
-async def output_snapshots(
-    products: Iterable[DataProduct], contracts: IDataContractRepository
+async def port_snapshots(
+    ports: Iterable[InputPort | OutputPort], contracts: IDataContractRepository
 ) -> Snapshots:
-    """The ODCS document of every output port's contract at its pinned version, in
-    one query."""
+    """The ODCS document of every port's contract at its pinned version, in one
+    query."""
     refs = list(
         dict.fromkeys(
             (port.contract_id, port.version)
-            for product in products
-            for port in product.output_ports
+            for port in ports
             if port.contract_id is not None and port.version
         )
     )
     yamls = await contracts.get_version_yamls(refs)
     return {ref: yaml.safe_load(text) or {} for ref, text in yamls.items()}
+
+
+async def output_snapshots(
+    products: Iterable[DataProduct], contracts: IDataContractRepository
+) -> Snapshots:
+    return await port_snapshots(
+        (p for d in products for p in d.output_ports), contracts
+    )
 
 
 def port_tables(

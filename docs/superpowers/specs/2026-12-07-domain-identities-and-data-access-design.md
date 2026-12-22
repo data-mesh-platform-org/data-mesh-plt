@@ -615,9 +615,12 @@ alerta-limite       v1.0.0  ○ No access                [Request access]
 limites-diarios     —       No contract: cannot be requested
 ```
 
-Members of the producing domain see "Your domain" and no button. A Databricks badge
-beside the port's name says where the access is: a contract can also declare Postgres
-or Azure servers, where an approval grants nothing.
+Members of the producing domain see "Your domain" and no button. A badge beside the
+port's name says where its data is: the servers its contract declares at the pinned
+version, or Databricks when it declares none, where the convention places the tables.
+The platform grants in Databricks only. A port whose contract declares only other
+servers (Postgres, Azure) says "Access is not managed here", and the API refuses a
+request to it.
 
 **Request access modal:**
 

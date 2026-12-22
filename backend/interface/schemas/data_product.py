@@ -202,7 +202,8 @@ class ProductRefModel(BaseModel):
 
 
 # The caller's read access to a port: their domain produces it, a request is
-# approved or pending, none, or the port has no contract and cannot be requested.
+# approved or pending, none, or it cannot be requested, because the port has no
+# contract or its data is not in Databricks.
 PortAccess = Literal["own_domain", "approved", "pending", "none", "not_requestable"]
 
 
@@ -217,6 +218,8 @@ class InputPortResponseModel(InputPortModel):
     id: uuid.UUID
     contract: ContractSummaryModel | None = None
     produced_by: list[ProductRefModel] = []
+    # Where the data is, by server type. Filled when one product is read.
+    platforms: list[str] = []
     # For the consuming product's domain, not the caller.
     access: PortAccess = "none"
     access_target: AccessTargetModel | None = None
@@ -226,6 +229,8 @@ class OutputPortResponseModel(OutputPortModel):
     id: uuid.UUID
     contract: ContractSummaryModel | None = None
     consumed_by: list[ProductRefModel] = []
+    # Where the data is, by server type. Filled when one product is read.
+    platforms: list[str] = []
     access: PortAccess = "none"
 
 

@@ -2,7 +2,7 @@ import { ReactNode } from 'react'
 
 interface BadgeProps {
   children: ReactNode
-  variant?: 'blue' | 'green' | 'yellow' | 'red' | 'gray' | 'purple' | 'orange'
+  variant?: 'blue' | 'green' | 'yellow' | 'red' | 'gray' | 'purple' | 'databricks' | 'postgres'
   className?: string
 }
 
@@ -15,7 +15,8 @@ const variantClasses: Record<string, string> = {
   red: 'bg-bad/10 text-bad border-bad/25',
   gray: 'bg-raised text-tx2 border-line',
   purple: 'bg-tx/5 text-tx border-tx/20',
-  orange: 'bg-databricks/10 text-databricks-fg border-databricks/25',
+  databricks: 'bg-databricks/10 text-databricks-fg border-databricks/25',
+  postgres: 'bg-postgres/10 text-postgres border-postgres/25',
 }
 
 export default function Badge({

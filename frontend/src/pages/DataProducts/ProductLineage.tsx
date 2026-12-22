@@ -4,7 +4,15 @@ import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import { DomainChip, StatusGlyph } from '../../components/ui/Glyphs'
-import { ArrowRightIcon, ArrowUpRightIcon, DatabricksIcon, GlobeIcon, ProductIcon } from '../../components/icons'
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  DatabricksIcon,
+  GlobeIcon,
+  PostgresIcon,
+  ProductIcon,
+  ServerIcon,
+} from '../../components/icons'
 import { safeUrl } from '../DataContracts/contractMetadata'
 import {
   isMajorMove,
@@ -30,11 +38,34 @@ function PortList({ label, empty, children }: { label: string; empty: string; ch
   )
 }
 
-/**
- * Where a port's data is. An input without a contract comes from outside. The
- * platform places the tables of its products in Databricks; it says nothing of an
- * output without a contract, or of an input no product writes.
- */
+const PLATFORMS: Record<string, ReactNode> = {
+  databricks: (
+    <Badge variant="databricks" className="gap-1">
+      <DatabricksIcon size={12} />
+      Databricks
+    </Badge>
+  ),
+  postgres: (
+    <Badge variant="postgres" className="gap-1">
+      <PostgresIcon size={12} />
+      Postgres
+    </Badge>
+  ),
+}
+const OTHER_PLATFORMS: Record<string, string> = { azure: 'Azure', local: 'Local files' }
+
+function Platform({ type }: { type: string }) {
+  return (
+    PLATFORMS[type] ?? (
+      <Badge className="gap-1">
+        <ServerIcon size={12} />
+        {OTHER_PLATFORMS[type] ?? type}
+      </Badge>
+    )
+  )
+}
+
+/** Where a port's data is: its platforms, or outside for an input without a contract. */
 function Place({ port, kind }: { port: InputPort | OutputPort; kind: 'input' | 'output' }) {
   if (kind === 'input' && !port.contract_id) {
     return (
@@ -44,14 +75,7 @@ function Place({ port, kind }: { port: InputPort | OutputPort; kind: 'input' | '
       </Badge>
     )
   }
-  const placed = kind === 'output' ? port.contract_id : (port as InputPort).produced_by?.length
-  if (!placed) return null
-  return (
-    <Badge variant="orange" className="gap-1">
-      <DatabricksIcon size={12} />
-      Databricks
-    </Badge>
-  )
+  return port.platforms?.map((type) => <Platform key={type} type={type} />)
 }
 
 function Row({

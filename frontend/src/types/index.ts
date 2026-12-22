@@ -246,6 +246,8 @@ export interface InputPort {
   custom_properties: CustomProperty[]
   contract?: ContractSummary | null
   produced_by?: ProductRef[]
+  /** Where the data is, by server type; only on a product read by itself. */
+  platforms?: string[]
   /** The consuming product's domain's access to the port that produces this contract. */
   access?: PortAccessState
   /** That producer's output port, to request access to. */
@@ -269,6 +271,8 @@ export interface OutputPort {
   sbom: Sbom[]
   contract?: ContractSummary | null
   consumed_by?: ProductRef[]
+  /** Where the data is, by server type; only on a product read by itself. */
+  platforms?: string[]
   /** The caller's access to this port. */
   access?: PortAccessState
 }
