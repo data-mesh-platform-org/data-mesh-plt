@@ -10,7 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from backend.domain.naming import slugify
 from backend.infra.github_oidc import require_workflow
-from backend.interface.dependencies import get_domain_repository, get_reconcile_access
+from backend.interface.access_hooks import after_identity_change
+from backend.interface.dependencies import (
+    get_access_request_repository,
+    get_domain_repository,
+    get_reconcile_access,
+)
 from backend.interface.schemas.access_request import RunSummaryModel
 from backend.interface.schemas.domain import (
     DomainIdentityModel,
@@ -48,10 +53,17 @@ async def report_domain_identity(
     body: DomainIdentityModel,
     _claims: dict = Depends(domain_identities_caller),
     repo=Depends(get_domain_repository),
+    requests=Depends(get_access_request_repository),
+    reconcile: ReconcileAccess = Depends(get_reconcile_access),
 ):
-    """The identity workflow reports the client id of a domain's principal."""
-    if not await repo.set_identity(domain_id, body.model_dump()):
+    """The identity workflow reports the client id of a domain's principal. It
+    reports every domain on every run, so only a change reconciles access."""
+    identity = body.model_dump()
+    before = await repo.get_by_id(domain_id)
+    if not await repo.set_identity(domain_id, identity):
         raise HTTPException(status_code=404, detail="Domain not found")
+    if before is None or before.databricks_identity != identity:
+        await after_identity_change(domain_id, requests, reconcile)
 
 
 @router.put("/internal/domains/{domain_id}/removal", status_code=204)
