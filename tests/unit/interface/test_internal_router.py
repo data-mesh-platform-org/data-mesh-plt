@@ -7,16 +7,20 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.domain.entities.access_request import AccessRequest
 from backend.domain.entities.domain import Domain, RemovedDomain
 from backend.infra.github_oidc import InvalidOidcToken, get_oidc_verifier
 from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import get_domain_repository
 from backend.main import app
+from backend.use_cases.data_access.reconcile import Scope
+from tests.unit.interface.access_spies import AccessSpies
 
 NOW = datetime.now(tz=UTC)
 RISCO = uuid.uuid4()
 COBRANCA = uuid.uuid4()
 GONE = uuid.uuid4()
+PRODUCT = uuid.uuid4()
 BEARER = {"Authorization": "Bearer a-github-actions-token"}
 
 
@@ -41,6 +45,7 @@ def repo():
     repo = AsyncMock()
     repo.list.return_value = [_domain(RISCO, "Risco"), _domain(COBRANCA, "Cobrança")]
     repo.list_removed.return_value = []
+    repo.get_by_id.return_value = _domain(RISCO, "Risco")
     repo.set_identity.return_value = True
     repo.record_removal.return_value = True
     return repo
@@ -52,7 +57,15 @@ def verifier():
 
 
 @pytest.fixture
-def client(repo, verifier):
+def spies():
+    spies = AccessSpies()
+    spies.requests.approved.return_value = []
+    return spies
+
+
+@pytest.fixture
+def client(repo, verifier, spies):
+    spies.install()
     app.dependency_overrides[get_db_connection] = lambda: AsyncMock()
     app.dependency_overrides[get_domain_repository] = lambda: repo
     app.dependency_overrides[get_oidc_verifier] = lambda: verifier
@@ -82,7 +95,8 @@ def test_put_identity_stores_it(client, repo):
     )
 
 
-def test_put_identity_unknown_domain_404(client, repo):
+def test_put_identity_unknown_domain_404(client, repo, spies):
+    repo.get_by_id.return_value = None
     repo.set_identity.return_value = False
     response = client.put(
         f"/api/v1/internal/domains/{uuid.uuid4()}/identity",
@@ -91,6 +105,65 @@ def test_put_identity_unknown_domain_404(client, repo):
     )
     assert response.status_code == 404
     repo.set_identity.assert_awaited_once()
+    assert spies.calls == []
+
+
+def _approved(port, **grantee) -> AccessRequest:
+    return AccessRequest(
+        id=uuid.uuid4(),
+        product_id=PRODUCT,
+        port_name=port,
+        contract_id=uuid.uuid4(),
+        status="approved",
+        **grantee,
+    )
+
+
+def _report_identity(client, client_id="risco-app"):
+    return client.put(
+        f"/api/v1/internal/domains/{RISCO}/identity",
+        headers=BEARER,
+        json={"dev": {"client_id": client_id}},
+    )
+
+
+@pytest.mark.parametrize("before", [None, {"dev": {"client_id": "old-app"}}])
+def test_a_new_identity_applies_what_the_domain_was_approved_for(
+    client, repo, spies, before
+):
+    """The approvals came first: without this they wait for the daily pass."""
+    repo.get_by_id.return_value.databricks_identity = before
+    repo.set_identity.side_effect = spies.record("identity", True)
+    spies.requests.approved.return_value = [
+        _approved("exposicao", grantee_domain_id=RISCO),
+        _approved("limites", grantee_domain_id=COBRANCA),
+        _approved("perdas", grantee_user_id=uuid.uuid4()),
+    ]
+    assert _report_identity(client).status_code == 204
+    # Stored first, since the pass reads the principal from the domain.
+    assert spies.names() == ["identity", "reconcile"]
+    assert spies.calls[-1] == ("reconcile", Scope(PRODUCT, "exposicao"))
+
+
+def test_an_identity_reported_again_reconciles_nothing(client, repo, spies):
+    """The workflow reports every domain on every run."""
+    repo.get_by_id.return_value.databricks_identity = {"dev": {"client_id": "risco-app"}}
+    spies.requests.approved.return_value = [
+        _approved("exposicao", grantee_domain_id=RISCO)
+    ]
+    assert _report_identity(client).status_code == 204
+    repo.set_identity.assert_awaited_once()
+    assert spies.calls == []
+
+
+def test_an_identity_is_stored_even_if_the_reconcile_fails(client, repo, spies):
+    spies.reconcile.run.side_effect = RuntimeError("down")
+    spies.requests.approved.return_value = [
+        _approved("exposicao", grantee_domain_id=RISCO)
+    ]
+    assert _report_identity(client).status_code == 204
+    repo.set_identity.assert_awaited_once()
+    spies.reconcile.run.assert_awaited_once()
 
 
 def test_put_identity_empty_client_id_422(client, repo):

@@ -6,8 +6,9 @@ and the reason recorded) and Unity Catalog is reconciled. For deletes this
 happens before the row goes: once a person or a domain is gone, the platform no
 longer manages their principal and would never remove its grants. A membership
 change reconciles the domain's products, since members read their own domain's
-ports. A person's new email moves their grants: the old one is named to the pass,
-since the platform no longer manages it and would otherwise leave its grants.
+ports. A domain's principal becoming known applies what the domain was already
+approved for. A person's new email moves their grants: the old one is named to the
+pass, since the platform no longer manages it and would otherwise leave its grants.
 
 A reconcile failure never blocks the change itself: it is logged, and the next
 full pass applies it.
@@ -99,6 +100,20 @@ async def after_membership_change(
     domain_id: uuid.UUID, products, reconcile: ReconcileAccess
 ) -> None:
     await reconcile_quietly(reconcile, await _products_of(products, {domain_id}))
+
+
+async def after_identity_change(
+    domain_id: uuid.UUID, requests, reconcile: ReconcileAccess
+) -> None:
+    """After a domain's principal is reported: the ports the domain was approved
+    for are reconciled, since a request may be approved before the principal
+    exists."""
+    pairs = [
+        (r.product_id, r.port_name)
+        for r in await requests.approved()
+        if r.grantee_domain_id == domain_id
+    ]
+    await reconcile_quietly(reconcile, _scopes(pairs))
 
 
 def _shape(product: DataProduct) -> tuple:
