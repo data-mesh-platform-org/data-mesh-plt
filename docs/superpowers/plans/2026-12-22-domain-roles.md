@@ -1,6 +1,6 @@
 # Domain Roles Implementation Plan
 
-**Status:** Implemented on `feat/domain-roles`, not merged yet. What changed on the way is under [Changes during execution](#changes-during-execution).
+**Status:** In review, PR #87. What changed on the way is under [Changes during execution](#changes-during-execution).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -273,6 +273,7 @@ The tasks above are as first written. The code differs in these points:
 ## Rehearsal (Task 7)
 
 - **From scratch:** the 19 migrations apply on an empty `data_mesh_plt`.
+- **After merging `v0.6.3`:** the 20 migrations apply, and the roles migration alone on a `v0.6.3` database with people of every platform role. Each got the role the table expects, and deleting a domain still records it.
 - **On a copy of the local database:** the four memberships, two of them `maintainer`, became `member`. No one there was a Data Owner, a Data Steward or a registered owner, so nobody gained the Owner role or started to read a domain's tables, and **both domains were left with no Owner.**
 - **On the page,** signed in as an Owner, a Steward, a Member and an admin: each saw only what their role allows, and no call answered `403`.
 

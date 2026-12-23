@@ -1,7 +1,7 @@
 # Domain Roles and Join Requests Design
 
 **Date:** 2026-12-22
-**Status:** Approved on 2026-12-22. Part A shipped in `v0.6.2` (#83). Part B is implemented on `feat/domain-roles`, not merged yet. Parts C, D and E wait for their plans
+**Status:** Approved on 2026-12-22. Part A shipped in `v0.6.2` (#83). Part B is in review (#87). Parts C, D and E wait for their plans
 
 ## Why
 
@@ -20,9 +20,8 @@ Four things in the platform today stand in the way:
    kept per domain (`maintainer`, `member`) changes no permission.
 3. **There are two owners.** The domain's registered owner (`domains.owner_id`) and
    the Data Owners who are members have different powers.
-4. **Membership can read another domain's tables.** See Part A. This exists today,
-   for Stewards and Owners. It must be closed before any member can create contracts
-   and products.
+4. **Membership could read another domain's tables.** See Part A, which closed it in
+   `v0.6.2`. It had to come before any member can create contracts and products.
 
 ## Decisions Made With the Owner (2026-12-22)
 
@@ -532,8 +531,7 @@ is reloaded.
 
 The backend migrates before the frontend deploys, as in every release.
 
-The repository is public, and this document describes a gap that is open in production.
-It is pushed only after Part A is released.
+The repository is public, so this document was held back until Part A was released.
 
 ## Left to the Builder
 
