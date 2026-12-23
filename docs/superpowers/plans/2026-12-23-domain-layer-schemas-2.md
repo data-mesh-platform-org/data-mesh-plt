@@ -1,6 +1,6 @@
 # Domain Layer Schemas, Delivery 2: Implementation Plan
 
-**Status:** Implemented on `feat/products-write-by-layer`, in review; the templates are in `dmplt-tech-scaffolds#5`. Not verified yet: everything that needs Databricks (see Rollout).
+**Status:** Implemented on `feat/products-write-by-layer`, in review as #94; the templates are in `dmplt-tech-scaffolds#5`, and the products in `dp-riscos-scr-credito#3` and `dp-cartoes-exposicao-cartoes#2`. Not verified yet: everything that needs Databricks (see Rollout).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -111,9 +111,9 @@ The same interface in `Working.scala`, with the same tests in `WorkingSpec.scala
 
 One PR in each repository; none is merged, and no job runs, before the owner says so.
 
-- [ ] `dp-riscos-scr-credito`: output to `g_riscos`, the volume `arquivos_bcb` to `b_riscos`, no schema created in `dev`.
-- [ ] `dp-cartoes-exposicao-cartoes`: input from `g_riscos`, output to `g_cartoes`.
-- [ ] `dp-riscos-previsao-credito`: output to its layer.
+- [x] `dp-riscos-scr-credito`: output to `g_riscos`, the volume `arquivos_bcb` to `b_riscos`, no schema created in `dev`.
+- [x] `dp-cartoes-exposicao-cartoes`: input from `g_riscos`, output to `g_cartoes`.
+- `dp-riscos-previsao-credito` stays as it is: the product is deprecated on the platform, and its code is still the empty skeleton.
 
 ### Task 9: Documentation
 
@@ -128,7 +128,7 @@ Each step waits for the one before.
 1. Merge the templates' PR and note its commit.
 2. Merge and release the platform. From here to step 4, access to the old tables of the existing products is removed by the next reconciliation.
 3. Set `scaffolds_ref` to that commit in the `github_org` stack, apply it, and deploy the backend again (the backend reads it at deploy).
-4. Merge `scr-credito`, run its job **(owner's authorization)**, then a dry run of the access reconciliation and the real one. Merge `exposicao-cartoes`, run it **(owner's authorization)**. Then `previsao-credito`.
+4. Merge `scr-credito`, run its job **(owner's authorization)**, then a dry run of the access reconciliation and the real one. Merge `exposicao-cartoes`, run it **(owner's authorization)**. The first run of `scr-credito` loads only the newest month unless `dat_ref_carga` asks for a range.
 5. **Live checks:** the tables are where the names table says; `dmplt.product` is on them after a second run; a reader of another domain opens gold and not silver.
 
 **Rolling back the platform:** the old release looks for tables in the products' schemas, which still hold the data until Delivery 3 drops them.
