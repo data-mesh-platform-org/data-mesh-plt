@@ -70,8 +70,8 @@ def test_no_changes_is_noop():
     verdict = classify(
         _plan(_change(f'{SP}["d1"]', "no-op"), _change("data.x", "read"))
     )
-    assert verdict == ([], [], [], [])
-    assert classify({"format_version": "1.2"}) == ([], [], [], [])
+    assert verdict == ([], [], [], [], [])
+    assert classify({"format_version": "1.2"}) == ([], [], [], [], [])
     assert word(verdict) == "noop"
 
 
@@ -131,6 +131,24 @@ def test_a_domain_deleted_and_created_again_is_auto():
 def test_a_removal_with_a_change_to_another_domain_waits_for_review():
     plan = _plan(*_removal("d1"), _change(f'{SP}["d2"]', "update"))
     assert word(classify(plan, ["d1"])) == "review"
+
+
+def test_a_plan_that_only_updates_the_outputs_is_applied():
+    """What `terraform state rm` leaves: the resources are gone, the output is not, and
+    the report would send the platform a domain it no longer has."""
+    plan = _plan(_change(f'{SP}["d2"]', "no-op"))
+    plan["output_changes"] = {"identities": {"actions": ["no-op"]}}
+    assert word(classify(plan)) == "noop"
+    plan["output_changes"] = {"identities": {"actions": ["update"]}}
+    assert word(classify(plan)) == "auto"
+
+
+def test_an_output_change_does_not_hide_a_refused_delete_or_a_review():
+    outputs = {"identities": {"actions": ["update"]}}
+    deleted = _plan(_change(f'{SP}["d1"]', "delete")) | {"output_changes": outputs}
+    assert word(classify(deleted)) == "blocked"
+    renamed = _plan(_change(f'{SP}["d1"]', "update")) | {"output_changes": outputs}
+    assert word(classify(renamed)) == "review"
 
 
 def _cli(

@@ -282,8 +282,8 @@ admin's retry); a daily run and every push to `main` touching the stack reconcil
 3. plans, and `plan_guard.py` classifies the plan: **blocked** when anything else
    would be deleted, or anything replaced (the job fails), **review** when an
    existing principal, policy or membership would change (a renamed domain renames
-   its principal), **auto** when it only creates or removes those domains, **noop**
-   otherwise;
+   its principal), **auto** when it only creates, removes those domains or updates
+   the stack's outputs, **noop** otherwise;
 4. applies an `auto` plan at once; a `review` plan waits in the environment
    `domain-identities-review` for its reviewer (`github_org` variable
    `identity_reviewer`), then is planned, guarded and applied again;
@@ -328,6 +328,8 @@ Without access to the database, remove its principal by hand:
    each `["<domain id>"]`), from `domain_identities/` with `az login` as an account
    admin.
 3. Delete the principal in the Databricks account console.
+4. Run the workflow. Its apply takes the domain out of the stack's `identities` output,
+   which `terraform state rm` leaves as it was.
 
 **Apply order for a new environment:** `platform` (federated credentials, the
 `backend_url` output), `grant-ci-permissions.sh` (grant 2b), `data_plane` (the

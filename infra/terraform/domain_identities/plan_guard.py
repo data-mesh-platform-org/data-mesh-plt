@@ -4,8 +4,8 @@ A principal owns its products' schemas, and an empty or wrong domain list from t
 platform must never take them away. So every replace is refused, and every delete
 except those of a removable domain: one deleted in the platform, whose principal owns
 nothing (removable.py). A plan that changes something that already exists (a renamed
-domain renames its principal) waits for a reviewer. A plan that only creates, or
-removes those domains, applies on its own.
+domain renames its principal) waits for a reviewer. A plan that only creates, removes
+those domains or updates the stack's outputs applies on its own.
 
     python plan_guard.py plan.json '["<domain id>"]'
 
@@ -36,6 +36,7 @@ class Verdict(NamedTuple):
     review: list[str]
     creates: list[str]
     removes: list[str]
+    outputs: list[str]
 
 
 def classify(plan: dict, removable: Collection[str] = ()) -> Verdict:
@@ -55,7 +56,14 @@ def classify(plan: dict, removable: Collection[str] = ()) -> Verdict:
             review.append(address)
         elif "create" in actions:
             creates.append(address)
-    return Verdict(blocked, review, creates, removes)
+    # A principal taken out of the state by hand leaves its client id in the output,
+    # which only an apply corrects.
+    outputs = [
+        name
+        for name, change in plan.get("output_changes", {}).items()
+        if change.get("actions", ["no-op"]) != ["no-op"]
+    ]
+    return Verdict(blocked, review, creates, removes, outputs)
 
 
 def word(verdict: Verdict) -> str:
@@ -63,7 +71,7 @@ def word(verdict: Verdict) -> str:
         return "blocked"
     if verdict.review:
         return "review"
-    if verdict.creates or verdict.removes:
+    if verdict.creates or verdict.removes or verdict.outputs:
         return "auto"
     return "noop"
 
