@@ -93,6 +93,22 @@ describe("the admin's domains", () => {
     await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Risk', description: 'Credit risk', owner_id: 'u7' }))
   })
 
+  it('shows the schemas a new domain gets, and that their names stay', () => {
+    openDomains()
+    fireEvent.click(screen.getByRole('button', { name: /New Domain/ }))
+    const dialog = within(screen.getByRole('dialog'))
+    const type = (value: string) => fireEvent.change(dialog.getByLabelText('Name'), { target: { value } })
+    expect(dialog.queryByRole('list', { name: 'Databricks schemas' })).not.toBeInTheDocument()
+    type('???')
+    expect(dialog.queryByRole('list', { name: 'Databricks schemas' })).not.toBeInTheDocument()
+    type('Exposição de Crédito')
+    const schemas = within(dialog.getByRole('list', { name: 'Databricks schemas' }))
+    for (const layer of ['b', 's', 'g']) {
+      expect(schemas.getByText(`${layer}_exposicao_de_credito`)).toBeInTheDocument()
+    }
+    expect(dialog.getByText(/These names do not change later/)).toBeInTheDocument()
+  })
+
   it('changes only the name and description of a domain that exists', async () => {
     domains = [makeDomain({ members: [] })]
     openDomains()
@@ -100,6 +116,8 @@ describe("the admin's domains", () => {
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.queryByLabelText('Owner')).not.toBeInTheDocument()
     fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Retail' } })
+    // Its schemas keep the names they have.
+    expect(dialog.queryByRole('list', { name: 'Databricks schemas' })).not.toBeInTheDocument()
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith({ id: 'd1', name: 'Retail', description: 'Sales domain' }))
   })
