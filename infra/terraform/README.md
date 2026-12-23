@@ -235,9 +235,8 @@ stack, so no other stack writes them.
 **The backend principal.** `dmplt-backend` is the Container App's managed identity
 (`platform` output `backend_identity_client_id`) as a Databricks principal, a
 workspace user with `USE_CATALOG`, `USE_SCHEMA` and `MANAGE` on every catalog. It
-grants and revokes approved access through the Unity Catalog REST API and transfers
-schema ownership when a product moves to its domain identity. It holds no account
-right.
+grants and revokes approved access through the Unity Catalog REST API. It holds no
+account right.
 
 **The domain in the OIDC token** (`github_org/oidc.tf`). The organization custom
 property `dmplt_domain` (the domain's id, editable by organization actors only) is
@@ -269,7 +268,8 @@ OIDC token of its domain's product repositories in the `dev` environment
 §5), is a member of `dmplt-domain-principals-dev` and is assigned to the workspace.
 
 Each domain also has three schemas in every catalog (`dev`, `pre` and `pro`), empty until
-a product writes to them:
+a product writes to them. The domain's products share them, and each table records its
+product in the property `dmplt.product` (a volume, in its comment):
 
 | Schema | Holds |
 |---|---|
@@ -369,7 +369,8 @@ producing domain's Data Owner approves it for 30, 90 or 180 days. The backend
 applies the decision in Unity Catalog through the permissions REST API, as its
 managed identity, which has `MANAGE` on every catalog (`backend_principal` in
 `data_plane`). It grants only `USE_SCHEMA` on schemas and `SELECT` on tables, so
-nothing it writes is owned by the authoritative catalog grants above.
+nothing it writes is owned by the authoritative catalog grants above. A domain's bronze
+and silver schemas open to nobody this way, and its gold only to its own contracts.
 
 - **Daily pass:** `.github/workflows/access-reconcile.yml` calls
   `POST /api/v1/internal/access/reconcile` with a GitHub OIDC token for

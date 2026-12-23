@@ -1,6 +1,6 @@
 # Domain Layer Schemas, Delivery 2: Implementation Plan
 
-**Status:** In progress on `feat/products-write-by-layer` (platform) and `feat/write-by-layer` (`dmplt-tech-scaffolds`).
+**Status:** Implemented on `feat/products-write-by-layer`, in review; the templates are in `dmplt-tech-scaffolds#5`. Not verified yet: everything that needs Databricks (see Rollout).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -52,8 +52,8 @@
 - `DataProduct.domain_schema: str`, `ProductRef.domain_schema: str`, `ContractSummary.domain_id: uuid.UUID | None`
 - `output_tables(product, snapshots) -> dict[str, list[TableLocation]]`: no `repo` argument, since the repository no longer names the schema
 
-- [ ] **Step 1: Failing tests:** one per row of the names table; a contract's server wins for its environment only; an input lives in its producer's gold; two outputs with one table name get two tables; a domain whose `domain_schema` is not its name.
-- [ ] **Step 2:** run them, expect failures; implement; run the unit and integration suites. Commit.
+- [x] **Step 1: Failing tests:** one per row of the names table; a contract's server wins for its environment only; an input lives in its producer's gold; two outputs with one table name get two tables; a domain whose `domain_schema` is not its name.
+- [x] **Step 2:** run them, expect failures; implement; run the unit and integration suites. Commit.
 
 ### Task 2: Access to a Shared Schema
 
@@ -61,8 +61,8 @@
 
 **Interfaces (produces):** `TableTrust(products, published, domains)`, where `domains` are the live and the removed ones, each with `id` and `schema_name`
 
-- [ ] **Step 1: Failing tests:** one per row of the spec's access table, for a live and for a removed domain; the location written as `` DEV.`G_Riscos`.x ``; a product without a repository; a draft contract in its own domain's gold.
-- [ ] **Step 2:** run, implement, run. Commit.
+- [x] **Step 1: Failing tests:** one per row of the spec's access table, for a live and for a removed domain; the location written as `` DEV.`G_Riscos`.x ``; a product without a repository; a draft contract in its own domain's gold.
+- [x] **Step 2:** run, implement, run. Commit.
 
 ### Task 3: One Product per Table
 
@@ -70,8 +70,8 @@
 
 **Interfaces (produces):** `written_by_another(product, others, snapshots) -> tuple[str, str] | None`: the location and the other product's name
 
-- [ ] **Step 1: Failing tests:** `409` `dev.g_riscos.x is already written by scr-credito`, before anything is rendered or created; another product without a repository does not count; neither does the product itself.
-- [ ] **Step 2:** run, implement, run. Commit.
+- [x] **Step 1: Failing tests:** `409` `dev.g_riscos.x is already written by scr-credito`, before anything is rendered or created; another product without a repository does not count; neither does the product itself.
+- [x] **Step 2:** run, implement, run. Commit.
 
 ### Task 4: What the Repository Receives
 
@@ -79,8 +79,8 @@
 
 **Interfaces (produces):** in `ports`: `"product_id": "<uuid>"` and `"schemas": {"bronze": {"dev": "dev.b_riscos", "pre": …, "pro": …}, "silver": {…}}`
 
-- [ ] **Step 1: Failing test** for the two keys; the template pinned today still renders with them.
-- [ ] **Step 2:** implement, run both suites. Commit.
+- [x] **Step 1: Failing test** for the two keys; the template pinned today still renders with them.
+- [x] **Step 2:** implement, run both suites. Commit.
 
 ### Task 5: The New Contract's Servers
 
@@ -88,8 +88,8 @@
 
 **Interfaces (produces):** `goldServers(domainSchema: string): ContractServer[]`: `dev`, `pre` and `pro`, type `databricks`
 
-- [ ] **Step 1: Failing tests:** choosing a domain fills three servers with `g_<schema_name>`; another domain refills them; edited or removed ones stay as the person left them; an existing contract is never filled.
-- [ ] **Step 2:** run, implement, `npm test`, lint and build. Commit.
+- [x] **Step 1: Failing tests:** choosing a domain fills three servers with `g_<schema_name>`; another domain refills them; edited or removed ones stay as the person left them; an existing contract is never filled.
+- [x] **Step 2:** run, implement, `npm test`, lint and build. Commit.
 
 ### Task 6: The Python Template
 
@@ -100,8 +100,8 @@
 - `ready(spark, schema, target)`: creates a sandbox schema, refuses a missing shared one
 - `record(spark, table, description)`: property and comment
 
-- [ ] **Step 1: Failing tests** on local Spark: a new table records the product and the description; the product's own is replaced, with new columns too; another product's, and one that records none, are refused and keep their rows; an empty description is refused; a missing shared schema fails and names the domain's identity; the sandbox creates its own; the volume's statements.
-- [ ] **Step 2:** implement; render every variant of the CI matrix and run its lint and tests. Check on Delta 4.0 that the property survives an overwrite or is written again. Commit.
+- [x] **Step 1: Failing tests** on local Spark: a new table records the product and the description; the product's own is replaced, with new columns too; another product's, and one that records none, are refused and keep their rows; an empty description is refused; a missing shared schema fails and names the domain's identity; the sandbox creates its own; the volume's statements.
+- [x] **Step 2:** implement; render every variant of the CI matrix and run its lint and tests. Check on Delta 4.0 that the property survives an overwrite or is written again. Commit.
 
 ### Task 7: The Scala Template
 
