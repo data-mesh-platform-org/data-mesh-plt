@@ -1,15 +1,36 @@
 #!/usr/bin/env bash
-# Reports each domain principal's client id to the platform, from the stack's
-# output: PUT $PLATFORM_API_URL/api/v1/internal/domains/<id>/identity. Idempotent,
-# so every run reports every domain and a lost report heals on the next one.
-# Needs PLATFORM_API_URL and PLATFORM_TOKEN; run in the stack's directory after init.
+# Reports to the platform what the applied stack holds: each domain principal's
+# client id (PUT .../internal/domains/<id>/identity), then, for each deleted domain,
+# that its principal is gone or what keeps it (PUT .../internal/domains/<id>/removal,
+# from check_removed.sh's removals.json). Idempotent, so every run reports every
+# domain and a lost report heals on the next one. Needs PLATFORM_API_URL and
+# PLATFORM_TOKEN; run in the stack's directory after the apply.
 set -euo pipefail
-terraform output -json identities | jq -c 'to_entries[]' | while read -r entry; do
-  id=$(jq -r .key <<<"$entry")
+
+put() { # <domain id> <what> <body>
   curl -fsS -X PUT \
     -H "Authorization: Bearer $PLATFORM_TOKEN" \
     -H "Content-Type: application/json" \
-    -d "$(jq -c .value <<<"$entry")" \
-    "$PLATFORM_API_URL/api/v1/internal/domains/$id/identity"
-  echo "reported $id"
+    -d "$3" \
+    "$PLATFORM_API_URL/api/v1/internal/domains/$1/$2"
+}
+
+# A deleted domain has no identity to report, even while its principal is kept.
+terraform output -json identities |
+  jq -c --slurpfile removals removals.json \
+    'to_entries[] | select(.key | in($removals[0]) | not)' |
+  while read -r entry; do
+    id=$(jq -r .key <<<"$entry")
+    put "$id" identity "$(jq -c .value <<<"$entry")"
+    echo "reported $id"
+  done
+
+jq -c 'to_entries[]' removals.json | while read -r entry; do
+  id=$(jq -r .key <<<"$entry")
+  put "$id" removal "$(jq -c .value <<<"$entry")"
+  if [ "$(jq -r .value.cleared <<<"$entry")" = "true" ]; then
+    echo "removed $id"
+  else
+    echo "::warning::Deleted domain $id keeps its principal, which still owns: $(jq -r '.value.holds | join(", ")' <<<"$entry")"
+  fi
 done

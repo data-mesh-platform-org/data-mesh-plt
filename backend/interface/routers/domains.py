@@ -255,7 +255,8 @@ async def update_domain(
 async def delete_domain(
     domain_id: uuid.UUID,
     use_case: DeleteDomainUseCase = Depends(get_delete_domain_use_case),
-    _: User = Depends(_admin_only),
+    user: User = Depends(_admin_only),
+    github: GitHubClient | None = Depends(get_github_client),
     domains: IDomainRepository = Depends(get_domain_repository),
     requests=Depends(get_access_request_repository),
     reconcile: ReconcileAccess = Depends(get_reconcile_access),
@@ -263,11 +264,23 @@ async def delete_domain(
 ):
     await end_access_of_domain(domain_id, domains, products, requests, reconcile)
     try:
-        deleted = await use_case.execute(domain_id)
+        deleted = await use_case.execute(domain_id, user.id)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     if not deleted:
         raise HTTPException(status_code=404, detail="Domain not found")
+    if github is not None:
+        # The deletion is recorded, so the workflow's daily run retries this.
+        try:
+            await github.dispatch_workflow(
+                IDENTITY_WORKFLOW_REPO, IDENTITY_WORKFLOW_FILE
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not start the identity workflow for deleted domain %s: %s",
+                domain_id,
+                exc,
+            )
 
 
 @router.post(

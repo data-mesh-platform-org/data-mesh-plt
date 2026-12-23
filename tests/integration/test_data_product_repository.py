@@ -29,7 +29,13 @@ from backend.infra.repositories.data_product_repository import (
     PostgresDataProductRepository,
 )
 from backend.infra.repositories.domain_repository import PostgresDomainRepository
-from tests.integration.odps_schema import DATABASE_URL, migrated, requires_database
+from tests.integration.odps_schema import (
+    DATABASE_URL,
+    PEOPLE_DDL,
+    migrated,
+    requires_database,
+    run_removed_domains,
+)
 
 pytestmark = requires_database
 
@@ -336,10 +342,12 @@ async def test_list_by_ids_reads_only_the_asked_contracts(db):
 
 
 async def test_domain_delete_mentions_products(db, repo):
+    await db.execute(PEOPLE_DDL)
+    await run_removed_domains(db)
     domain_id = await _domain(db, "Lonely")
     await repo.add(_product(domain_id))
     with pytest.raises(ValueError, match="data contracts or data products"):
-        await PostgresDomainRepository(db).delete(domain_id)
+        await PostgresDomainRepository(db).delete(domain_id, uuid.uuid4())
 
 
 # ── ODPS sections, port extras and management ports ──────────────────────────
