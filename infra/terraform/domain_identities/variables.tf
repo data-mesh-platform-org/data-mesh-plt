@@ -9,6 +9,12 @@ variable "platform_token" {
   description = "A GitHub Actions OIDC token of domain-identities.yml for the platform's audience; the platform answers the domain list only to that workflow."
 }
 
+variable "removable_domains" {
+  type        = list(string)
+  default     = []
+  description = "Ids of the domains deleted in the platform whose principal owns nothing (removable.py). An id the platform does not list as deleted is ignored."
+}
+
 variable "databricks_account_id" {
   type        = string
   sensitive   = true

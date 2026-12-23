@@ -23,6 +23,9 @@ permissions:
 
 env:
   TF_VERSION: "1.9.5"
+  # Plans lock the state too. Without a wait, two pushes in a row fail the second
+  # plan, and a pull request's plan fails an apply on main.
+  LOCK_TIMEOUT: 5m
   # CI covers the platform stack only. The data_plane stack requires a one-time
   # manual Databricks account-admin grant, so it is applied manually (see README).
   WORKDIR: infra/terraform/platform
@@ -71,7 +74,7 @@ jobs:
         # On the schedule, -detailed-exitcode exits 2 when live Azure no longer
         # matches the code, failing the run (GitHub emails the failure). PR and
         # push plans keep exit 0 on changes, which are expected there.
-        run: terraform plan -input=false -no-color ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}
+        run: terraform plan -input=false -no-color -lock-timeout="$LOCK_TIMEOUT" ${{ github.event_name == 'schedule' && '-detailed-exitcode' || '' }}
 
   apply:
     name: Apply
@@ -100,4 +103,4 @@ jobs:
 
       - name: Apply
         working-directory: ${{ env.WORKDIR }}
-        run: terraform apply -input=false -auto-approve
+        run: terraform apply -input=false -auto-approve -lock-timeout="$LOCK_TIMEOUT"

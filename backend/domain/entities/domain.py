@@ -10,6 +10,14 @@ class DomainMember:
     role: str  # 'maintainer' | 'member'
 
 
+@dataclass(frozen=True)
+class RemovedDomain:
+    """A deleted domain whose Databricks principal is still to be removed."""
+
+    id: uuid.UUID
+    name: str
+
+
 class Domain:
     def __init__(
         self,
