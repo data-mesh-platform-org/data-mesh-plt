@@ -6,6 +6,11 @@ export type GlyphStatus = ContractStatus | ProductStatus
 
 export const STATUS_ORDER: ContractStatus[] = ['active', 'in_review', 'draft', 'deprecated', 'retired']
 
+/** Approved at some point, so everyone reads it. */
+export function isPublished(status: ContractStatus): boolean {
+  return status !== 'draft' && status !== 'in_review'
+}
+
 export const STATUS_LABELS: Record<GlyphStatus, string> = {
   proposed: 'Proposed',
   active: 'Active',

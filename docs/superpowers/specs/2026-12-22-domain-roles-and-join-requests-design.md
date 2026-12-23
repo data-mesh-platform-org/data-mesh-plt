@@ -243,7 +243,8 @@ Owner's arrive with Part B, except approving requests: a registered owner who is
 Steward today becomes Owner, and must not lose the editing of contracts in between.
 Everything else in Part B is today's rule read from the new role, so it can be checked
 against it, with one exception: moving a contract to another domain needs the role in
-both.
+both, and a published one needs an Owner of the domain it goes to, since it arrives
+approved.
 
 ### Owners
 
@@ -291,7 +292,8 @@ contract already in review when this ships has none, so any Steward may approve 
 | Every other move | | Owners, as today |
 
 - A Member edits every draft of the domain, not only their own.
-- **Moving a contract to another domain** takes a Steward or an Owner of both.
+- **Moving a contract to another domain** takes a Steward or an Owner of both, and an
+  Owner of the domain it goes to when it is published.
 - A Member who saves an edit to a published contract directly gets `403`: `Only a Steward
   or an Owner of this domain can change a published contract`. Until Part E the page shows
   them no Edit button; from then on it opens the form that sends a request.

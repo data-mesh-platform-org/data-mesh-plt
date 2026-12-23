@@ -205,6 +205,26 @@ describe('DataContractForm domains', () => {
     role = 'PLATFORM_ADMIN'
   })
 
+  const optionsFor = (status: DataContract['status']) => {
+    role = 'USER'
+    domains = [
+      makeDomain({ id: 'd1', name: 'commerce', members: [makeMember('steward')] }),
+      makeDomain({ id: 'd2', name: 'risk', members: [makeMember('steward')] }),
+      makeDomain({ id: 'd3', name: 'people', members: [makeMember('owner')] }),
+    ]
+    renderForm({ ...contract, status })
+    const select = screen.getByDisplayValue('commerce')
+    return [...select.querySelectorAll('option')].map((o) => o.textContent)
+  }
+
+  it.each(['active', 'deprecated'] as const)('moves an %s contract only to a domain the user owns', (status) => {
+    expect(optionsFor(status)).toEqual(['Select a domain', 'commerce', 'people'])
+  })
+
+  it('moves a draft to any domain the user writes in', () => {
+    expect(optionsFor('draft')).toEqual(['Select a domain', 'commerce', 'people', 'risk'])
+  })
+
   it('offers only the domains where the user is Owner or Steward', () => {
     role = 'USER'
     domains = [

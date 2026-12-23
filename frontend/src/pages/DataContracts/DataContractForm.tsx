@@ -4,7 +4,11 @@ function useWritableDomains(contract?: DataContract) {
   const currentId = contract?.domain_id
   const { user } = useAuth()
   const { data: allDomains = [], isLoading } = useAllDomains()
-  const domains = useMemo(() => selectableDomains(allDomains, user, currentId), [allDomains, user, currentId])
+  const allows = contract && isPublished(contract.status) ? governs : writesIn
+  const domains = useMemo(
+    () => selectableDomains(allDomains, user, currentId, allows),
+    [allDomains, user, currentId, allows],
+  )
   return { domains, isLoading }
 }
 import { useForm, Controller } from 'react-hook-form'
@@ -25,7 +29,8 @@ import { SLA_KEYS, UNITS, readSlaInputs, slaInputProblem, toServiceLevels } from
 import type { SlaInput, SlaKey } from '../../lib/serviceLevels'
 import { useAllDomains } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { selectableDomains } from '../../lib/domains'
+import { isPublished } from '../../lib/contracts'
+import { governs, selectableDomains, writesIn } from '../../lib/domains'
 import type {
   ContractServer,
   DataContract,

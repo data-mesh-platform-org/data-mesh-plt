@@ -17,6 +17,7 @@ from backend.domain.contract_access import (
     can_edit,
     can_manage_stakeholders,
     can_read,
+    can_receive,
     can_write,
     check_transition,
 )
@@ -84,6 +85,10 @@ _admin_only = require_roles(UserRole.PLATFORM_ADMIN)
 
 _CANNOT_CREATE = "Only Owners and Stewards of the domain can create contracts"
 _CANNOT_EDIT = "Only Owners and Stewards of its domain can change this contract"
+_CANNOT_BRING_IN = (
+    "Only an Owner of that domain or a platform admin can bring a published"
+    " contract into it"
+)
 _CANNOT_DELETE = (
     "Only an Owner of its domain or a platform admin can delete this contract"
 )
@@ -349,17 +354,24 @@ async def _ensure_may_update(
     user: User,
     get_use_case: GetDataContractUseCase,
     db,
-) -> None:
+) -> str:
     """The role in the contract's domain and, when the change moves it, in the
-    domain it goes to: a contract arriving there is as good as created there."""
+    domain it goes to: a contract arriving there is as good as created there, or as
+    approved there when it is published. Returns the status this was decided from."""
     contract = await get_use_case.execute(contract_id)
     if not contract:
         raise HTTPException(status_code=404, detail="Data contract not found")
     if not can_write(await _actor_in(contract.domain_id, user, db)):
         raise HTTPException(status_code=403, detail=_CANNOT_EDIT)
     moves = body.domain_id not in (None, contract.domain_id)
-    if moves and not can_write(await _actor_in(body.domain_id, user, db)):
-        raise HTTPException(status_code=403, detail=_CANNOT_CREATE)
+    if moves and not can_receive(
+        contract.status, await _actor_in(body.domain_id, user, db)
+    ):
+        published = contract.status in PUBLISHED_STATUSES
+        raise HTTPException(
+            status_code=403, detail=_CANNOT_BRING_IN if published else _CANNOT_CREATE
+        )
+    return contract.status
 
 
 @router.put("/data-contracts/{contract_id}", response_model=DataContractResponseModel)
@@ -372,8 +384,11 @@ async def update_data_contract(
     github: GitHubClient | None = Depends(get_github_client),
     db=Depends(get_db_connection),
 ):
+    decided_from = None
     if current_user.role != UserRole.PLATFORM_ADMIN:
-        await _ensure_may_update(contract_id, body, current_user, get_use_case, db)
+        decided_from = await _ensure_may_update(
+            contract_id, body, current_user, get_use_case, db
+        )
     try:
         # Only the sent values: the use case merges them into the row it locks,
         # so a concurrent update is never overwritten with stale values.
@@ -381,6 +396,7 @@ async def update_data_contract(
             contract_id=contract_id,
             changes=_content(body),
             created_by=current_user.id,
+            expected_status=decided_from,
         )
     except (ContractEvolutionError, ContractTitleTaken) as e:
         # A rejected change never reaches GitHub: the push below is skipped.

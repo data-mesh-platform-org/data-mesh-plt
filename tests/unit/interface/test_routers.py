@@ -601,11 +601,11 @@ VIOLATION = (
 )
 
 
-def _put_contract(admin_client, body, *, side_effect=None, result=None):
+def _put_contract(admin_client, body, *, side_effect=None, result=None, stored=None):
     mock_get, mock_update, github = AsyncMock(), AsyncMock(), AsyncMock()
     github.contract_path = MagicMock(
         side_effect=lambda domain, title: f"contracts/{domain}/{title.lower()}.yaml")
-    mock_get.execute.return_value = _contract()
+    mock_get.execute.return_value = stored or _contract()
     mock_update.execute.return_value = result or UpdatedContract(_contract(), _contract())
     if side_effect is not None:
         mock_update.execute.side_effect = side_effect
@@ -676,6 +676,50 @@ def test_moving_a_contract_needs_the_role_in_both_domains(consumer_client, there
     assert mock_update.execute.called is (status == 200)
     if status == 403:
         assert resp.json()["detail"] == CANNOT_CREATE
+
+
+CANNOT_BRING_IN = (
+    "Only an Owner of that domain or a platform admin can bring a published"
+    " contract into it"
+)
+
+
+@pytest.mark.parametrize("contract_status", ["active", "deprecated"])
+@pytest.mark.parametrize("there, status", [
+    (OWNER, 200), (STEWARD, 403), (MEMBER, 403), (None, 403),
+])
+def test_a_published_contract_moves_only_into_a_domain_one_owns(
+    consumer_client, contract_status, there, status
+):
+    """It arrives approved: only who approves there may bring it."""
+    _as({DOMAIN_ID: OWNER} | ({OTHER_DOMAIN_ID: there} if there else {}))
+    resp, mock_update, _ = _put_contract(
+        consumer_client,
+        {"domain_id": str(OTHER_DOMAIN_ID)},
+        stored=_contract(status=contract_status),
+    )
+    assert resp.status_code == status
+    assert mock_update.execute.called is (status == 200)
+    if status == 403:
+        assert resp.json()["detail"] == CANNOT_BRING_IN
+
+
+def test_a_steward_still_edits_a_published_contract_of_the_domain(consumer_client):
+    _as({DOMAIN_ID: STEWARD})
+    resp, _, _ = _put_contract(
+        consumer_client,
+        {"domain_id": str(DOMAIN_ID), "title": "Orders"},
+        stored=_contract(status="active"),
+    )
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("sent", [{"domain_id": str(OTHER_DOMAIN_ID)}, {"tier": 1}])
+def test_a_change_lands_only_on_the_status_it_was_allowed_for(consumer_client, sent):
+    """A draft approved while its move waits would arrive as a published contract."""
+    _as({DOMAIN_ID: STEWARD, OTHER_DOMAIN_ID: STEWARD})
+    _, mock_update, _ = _put_contract(consumer_client, sent)
+    assert mock_update.execute.call_args.kwargs["expected_status"] == "draft"
 
 
 def test_an_edit_that_keeps_the_domain_needs_one_role(consumer_client):

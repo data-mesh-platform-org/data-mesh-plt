@@ -262,6 +262,7 @@ def test_any_owner_edits_the_domain(...)                      # PUT /domains/{id
 The tasks above are as first written. The code differs in these points:
 
 - **Moving a contract (Task 2):** into a domain where the caller cannot write, the answer is the create message. They are a Steward of the contract's own domain, so the edit message would be wrong.
+- **Moving a published contract (decided with the owner on 2026-12-22):** it takes an Owner of the domain it goes to, or an admin, since it arrives approved. Otherwise `403`: `Only an Owner of that domain or a platform admin can bring a published contract into it`. The form offers only those domains. A change now lands only if the contract still has the status it was allowed for, so a draft approved meanwhile answers `409`.
 - **Two more messages (Task 3):** requesting for a domain now says `Only an Owner or Steward of that domain can request for it`, and `Not a member of this product's domain` is gone: every refused product change answers the product message.
 - **Tests of the API (Task 4):** they call the real routes on Postgres, in `tests/integration/test_domain_roles.py`, not mocked use cases.
 - **More buttons follow the role (Task 6):** Delete on the contract list, Revoke on a product's access panel, Renew and Relinquish of a domain's access, and "Request access for" on an input port. All of them answered `403` to some of the people who saw them.

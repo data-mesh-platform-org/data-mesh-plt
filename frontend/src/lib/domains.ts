@@ -78,18 +78,20 @@ export function selectableContracts(
 }
 
 /**
- * The domains a user may give a data product: those they write in, or every
- * one for a platform admin, by name. `keepId` (the product's current domain) is
- * always kept, first.
+ * The domains a user may give a contract or a data product: those they write in, or
+ * every one for a platform admin, by name. `keepId` (its current domain) is always
+ * kept, first. `allows` narrows the choice: a published contract arrives approved,
+ * so it goes only where the user approves (`governs`).
  */
 export function selectableDomains(
   domains: DomainWithMembers[],
   user: Caller,
   keepId?: string,
+  allows: (access: DomainAccess) => boolean = writesIn,
 ): DomainWithMembers[] {
   if (!user) return []
   const rank = (d: DomainWithMembers) => (d.id === keepId ? 0 : 1)
   return domains
-    .filter((d) => d.id === keepId || writesIn(getDomainAccess(d, user)))
+    .filter((d) => d.id === keepId || allows(getDomainAccess(d, user)))
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))
 }

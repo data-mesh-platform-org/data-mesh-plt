@@ -292,6 +292,41 @@ async def test_the_only_owners_account_can_be_deleted(api):
     assert await api.roles() == {"ana": "owner"}
 
 
+async def test_a_contract_is_not_published_around_its_domains_owner(api):
+    """Steward here and Owner there: approving it there does not bring it back
+    published."""
+    here = await api.domain(rui="steward")
+    there = (await api.post("/domains", {"name": "Vendas"})).json()["id"]
+    await api.post(
+        f"/domains/{there}/members", {"user_id": str(api.rui), "role": "owner"}
+    )
+    api.be(api.rui)
+    created = await api.post(
+        "/data-contracts",
+        {"title": "Limites", "owner": "rui", "domain_id": here, "tier": 4}
+        | {"models": {"fields": []}, "servicelevels": {"properties": []}},
+    )
+    assert created.status_code == 201, created.text
+    contract = f"/data-contracts/{created.json()['id']}"
+
+    async def move(domain_id, version):
+        body = {"domain_id": domain_id, "version": version}
+        return (await api.client.put(contract, json=body)).status_code
+
+    async def become(status):
+        return (await api.post(f"{contract}/status", {"status": status})).status_code
+
+    assert await become("in_review") == 200
+    assert await become("active") == 403
+    assert await become("draft") == 200
+    assert await move(there, "1.0.0") == 200
+    assert await become("in_review") == 200
+    assert await become("active") == 200
+    # A published contract changes only under a new version.
+    assert await move(here, "2.0.0") == 403
+    assert (await api.client.get(contract)).json()["domain"] == "Vendas"
+
+
 async def test_a_persons_domains_carry_their_role_in_each(api):
     await api.domain(olga="owner", ana="steward")
     api.be(api.ana)

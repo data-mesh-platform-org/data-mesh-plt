@@ -61,6 +61,12 @@ def can_write(actor: ContractActor) -> bool:
     return _may(actor, _WRITERS)
 
 
+def can_receive(status: str, actor: ContractActor) -> bool:
+    """Bring a contract in from another domain, `actor` being the caller in the domain
+    it goes to. A published one arrives approved, so it takes who approves there."""
+    return _may(actor, _OWNERS if status in PUBLISHED_STATUSES else _WRITERS)
+
+
 def can_read(status: str, actor: ContractActor) -> bool:
     if status in PUBLISHED_STATUSES:
         return True

@@ -9,6 +9,7 @@ from backend.domain.contract_access import (
     can_edit,
     can_manage_stakeholders,
     can_read,
+    can_receive,
     can_write,
     check_transition,
 )
@@ -152,6 +153,25 @@ def test_can_write(actor, expected):
 )
 def test_can_delete(actor, expected):
     assert can_delete(actor) is expected
+
+
+@pytest.mark.parametrize(
+    "actor, draft, published",
+    [
+        (ADMIN, True, True),
+        (OWNER, True, True),
+        (STEWARD, True, False),
+        (MEMBER, False, False),
+        (OUTSIDER, False, False),
+        (INVITED, False, False),
+    ],
+)
+def test_a_published_contract_arrives_only_where_the_caller_approves(
+    actor, draft, published
+):
+    for status in ALL_STATUSES:
+        expected = published if status in PUBLISHED_STATUSES else draft
+        assert can_receive(status, actor) is expected
 
 
 @pytest.mark.parametrize(
