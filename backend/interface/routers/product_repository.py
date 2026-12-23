@@ -7,7 +7,6 @@ automatic GitHub paths (contract push, archive, platform-file refresh), this is
 an explicit action: its failures reach the user.
 """
 
-import dataclasses
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -27,8 +26,6 @@ from backend.domain.entities.user import User
 from backend.domain.interfaces.data_contract_repository import IDataContractRepository
 from backend.domain.interfaces.data_product_repository import IDataProductRepository
 from backend.domain.interfaces.domain_repository import IDomainRepository
-from backend.domain.value_objects.user_role import UserRole
-from backend.infra.databricks_client import DatabricksClient, DatabricksNotFound
 from backend.infra.github_client import (
     CustomPropertyUndefined,
     GitHubClient,
@@ -42,28 +39,21 @@ from backend.infra.scaffold_renderer import ScaffoldError, ScaffoldRenderer
 from backend.interface.dependencies import (
     get_data_contract_repository,
     get_data_product_repository,
-    get_databricks_client,
     get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
     get_scaffold_renderer,
     get_scaffold_settings,
 )
-from backend.interface.permissions import ensure_may_change_product, require_roles
+from backend.interface.permissions import ensure_may_change_product
 from backend.interface.schemas.data_product import (
     DataProductResponseModel,
     RepositoryPreviewModel,
     RepositoryRequestModel,
 )
 from backend.interface.security import get_current_user
-from backend.use_cases.data_access.reconcile_core import schema_of
-from backend.use_cases.data_access.table_trust import TableTrust
 from backend.use_cases.data_product.get import GetDataProductUseCase
-from backend.use_cases.data_product.locations import (
-    existing_repo,
-    output_tables,
-    snapshot,
-)
+from backend.use_cases.data_product.locations import existing_repo
 from backend.use_cases.data_product.scaffold import (
     ScaffoldPlan,
     ScaffoldSettings,
@@ -353,169 +343,3 @@ async def refresh_platform_files(
         logger.warning(
             "Platform file refresh failed for product %s", product.id, exc_info=True
         )
-
-
-# --- Move a repository from the organization-wide principal to its domain's ---
-
-_UC = "/api/2.1/unity-catalog"
-
-
-class _StepFailed(Exception):
-    pass
-
-
-class _Steps:
-    """Runs the move's steps in order; a failure names the step and what was
-    already done, so the admin knows where to pick up (every step repeats
-    safely)."""
-
-    def __init__(self) -> None:
-        self.done: list[str] = []
-
-    async def run(
-        self, failure: str, done: str, call, *args: Any, **kwargs: Any
-    ) -> Any:
-        try:
-            result = await call(*args, **kwargs)
-        except Exception as e:
-            already = ", ".join(self.done) or "nothing"
-            raise _StepFailed(f"Could not {failure}: {e}. Already done: {already}.")
-        self.done.append(done)
-        return result
-
-
-def _dev_schemas(
-    product: DataProduct, snapshots, trust: TableTrust
-) -> list[tuple[str, str]]:
-    """(catalog, schema) of each distinct dev location of the product's outputs.
-    409 for one its port may not open: it can be another domain's."""
-    tables = output_tables(product, snapshots, existing_repo(product))
-    found = {}
-    for port in product.output_ports:
-        for table in tables[port.name]:
-            location = table.locations["dev"]
-            if not location:
-                continue
-            contract = snapshot(port, snapshots)
-            reason = trust.withheld(product, port, contract, "dev", location)
-            if reason:
-                raise HTTPException(
-                    status_code=409, detail=f"{reason}: {schema_of(location)}"
-                )
-            found[tuple(location.split(".")[:2])] = None
-    return list(found)
-
-
-async def _transfer_schema(
-    databricks: DatabricksClient, catalog: str, schema: str, owner: str
-) -> list[str]:
-    """Give the schema and its tables to `owner`; the full names of the tables.
-    A schema the product never deployed does not exist: nothing to transfer."""
-    try:
-        await databricks.patch(f"{_UC}/schemas/{catalog}.{schema}", {"owner": owner})
-    except DatabricksNotFound:
-        return []
-    names, token = [], None
-    while True:
-        params = {"catalog_name": catalog, "schema_name": schema}
-        if token:
-            params["page_token"] = token
-        page = await databricks.get(f"{_UC}/tables", params)
-        names += [t["full_name"] for t in page.get("tables") or []]
-        token = page.get("next_page_token")
-        if not token:
-            return names
-
-
-@router.post(
-    "/data-products/{product_id}/repository/domain-identity",
-    response_model=DataProductResponseModel,
-)
-async def move_to_domain_identity(
-    product_id: uuid.UUID,
-    use_case: GetDataProductUseCase = Depends(get_get_data_product_use_case),
-    products: IDataProductRepository = Depends(get_data_product_repository),
-    contracts: IDataContractRepository = Depends(get_data_contract_repository),
-    domains: IDomainRepository = Depends(get_domain_repository),
-    github: GitHubClient | None = Depends(get_github_client),
-    databricks: DatabricksClient | None = Depends(get_databricks_client),
-    _: User = Depends(require_roles(UserRole.PLATFORM_ADMIN)),
-):
-    """Make a repository scaffolded before domain identities deploy as its
-    domain's principal: the domain in its OIDC subject, its dev schemas and
-    tables owned by the domain principal (the next deploy overwrites them), and
-    the client id in platform.yaml."""
-    product = await _found(product_id, use_case)
-    implementation = product.implementation
-    if implementation is None or not product.repo_url:
-        raise HTTPException(
-            status_code=409, detail="This product has no scaffolded repository"
-        )
-    if implementation.identity == "domain":
-        raise HTTPException(
-            status_code=409, detail="This repository already deploys as its domain"
-        )
-    domain = await domains.get_by_id(product.domain_id)
-    if not _identity_ready(domain):
-        raise HTTPException(status_code=409, detail=_WAITING)
-    if github is None or databricks is None:
-        raise HTTPException(
-            status_code=503, detail="The GitHub or Databricks integration is off"
-        )
-    client_id = dev_client_id(domain.databricks_identity)
-    full_name = repo_full_name(product.repo_url)
-    snapshots, tiers = await load_contract_state(product, contracts)
-    trust = TableTrust(
-        await products.list(), await contracts.published_versions(list(snapshots))
-    )
-    schemas = _dev_schemas(product, snapshots, trust)
-    steps = _Steps()
-    try:
-        await steps.run(
-            "set the repository's domain",
-            "set the repository's domain",
-            github.set_custom_property,
-            full_name,
-            DOMAIN_PROPERTY,
-            str(product.domain_id),
-        )
-        await steps.run(
-            "opt in to the domain's OIDC subject",
-            "opted in to the domain's OIDC subject",
-            github.opt_in_oidc_template,
-            full_name,
-        )
-        for catalog, schema in schemas:
-            tables = await steps.run(
-                f"transfer ownership of {catalog}.{schema}",
-                f"transferred {catalog}.{schema}",
-                _transfer_schema,
-                databricks,
-                catalog,
-                schema,
-                client_id,
-            )
-            for table in tables:
-                await steps.run(
-                    f"transfer ownership of {table}",
-                    f"transferred {table}",
-                    databricks.patch,
-                    f"{_UC}/tables/{table}",
-                    {"owner": client_id},
-                )
-        moved = dataclasses.replace(implementation, identity="domain")
-        product.implementation = moved
-        await steps.run(
-            "refresh the platform files",
-            "refreshed the platform files",
-            github.commit_files,
-            full_name,
-            platform_files(product, product_tier(product, tiers), client_id),
-            f"chore: deploy {full_name.split('/')[1]} as its domain's principal",
-            replace=False,
-        )
-    except _StepFailed as e:
-        logger.warning("Move to domain identity of %s: %s", product.id, e)
-        raise HTTPException(status_code=502, detail=str(e)) from None
-    await products.set_implementation(product.id, moved)
-    return DataProductResponseModel.model_validate(await _found(product_id, use_case))
