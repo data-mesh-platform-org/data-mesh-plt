@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
@@ -37,7 +37,10 @@ from backend.interface.dependencies import (
 )
 from backend.interface.security import get_current_user
 from backend.main import app
-from backend.use_cases.data_product.save import SavedProduct
+from backend.use_cases.data_product.save import (
+    SavedProduct,
+    UpdateDataProductUseCase,
+)
 
 NOW = datetime.now(tz=timezone.utc)
 PRODUCT_ID = uuid.uuid4()
@@ -1173,6 +1176,28 @@ def test_moving_a_product_needs_both_domains(clear_overrides):
     assert (resp.status_code, resp.json()["detail"]) == (403, _CANNOT_CHANGE)
     client = _caller({DOMAIN_ID: STEWARD, OTHER_DOMAIN_ID: OWNER})
     assert _update(client, moved).status_code == 200
+
+
+def test_not_even_an_admin_moves_a_product_with_a_repository(admin_client):
+    stored = _product(repo_url="https://github.com/acme/dp-marketing-orders")
+    products, contracts = AsyncMock(), AsyncMock()
+    products.transaction = MagicMock()
+    products.get_by_id.return_value = stored
+    contracts.list_by_ids.return_value = []
+    update = UpdateDataProductUseCase(products, contracts)
+    app.dependency_overrides[get_update_data_product_use_case] = lambda: update
+    github = _github()
+    resp = admin_client.put(
+        f"/api/v1/data-products/{PRODUCT_ID}",
+        json={**BODY, "domain_id": str(OTHER_DOMAIN_ID)},
+    )
+    assert resp.status_code == 422
+    (error,) = resp.json()["detail"]
+    assert error["msg"].startswith(
+        "The domain can't change once the product has a repository."
+    )
+    products.replace.assert_not_awaited()
+    github.commit_files.assert_not_awaited()
 
 
 def test_moving_a_product_into_a_domain_where_i_am_only_a_member(clear_overrides):
