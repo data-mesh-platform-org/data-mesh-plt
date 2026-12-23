@@ -2,6 +2,10 @@ import { useState } from 'react'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
+import { useAuth } from '../../contexts/AuthContext'
+import { useUserDomains } from '../../hooks/useProfile'
+import { holdsGrant } from '../../lib/access'
+import { domainAccessOf, writesIn } from '../../lib/domains'
 import { expiresIn, inRenewalWindow } from './accessDates'
 import RelinquishDialog from './RelinquishDialog'
 import RequestAccessModal from './RequestAccessModal'
@@ -110,13 +114,32 @@ function GranteeActions({ current, onRenew }: { current: AccessRequest; onRenew:
   )
 }
 
+/** The caller's approved access to an output port, and the one they may renew or give up. */
+function useApproved(product: DataProduct, port: OutputPort | InputPort, kind: Props['kind']) {
+  const { user } = useAuth()
+  const { data: domains = [] } = useUserDomains(user?.id)
+  const { data: mine = [] } = useAccessRequests('mine')
+  const approved =
+    kind === 'output'
+      ? mine.filter((r) => r.product_id === product.id && r.port_name === port.name && r.status === 'approved')
+      : []
+  // A Member also reads through their domain's access, which is not theirs to renew or give up.
+  const held = approved.find((r) => holdsGrant(r, user, domains))
+  return {
+    held,
+    role: (held ?? approved[0])?.role ?? 'read',
+    // What is asked for from an input port is for the product's domain.
+    mayRequest: kind === 'output' || writesIn(domainAccessOf(user, domains, product.domain_id)),
+  }
+}
+
 /**
  * Who reads a port, from the reader's side: an output port shows the caller's
  * access (Request, Renew, Relinquish), an input port its domain's access to the
  * port that produces it.
  */
 export default function PortAccess({ product, port, kind }: Props) {
-  const mine = useAccessRequests('mine')
+  const { held, role, mayRequest } = useApproved(product, port, kind)
   const [opened, setOpened] = useState<Opened | null>(null)
   const access = port.access ?? 'none'
 
@@ -126,20 +149,17 @@ export default function PortAccess({ product, port, kind }: Props) {
 
   const output = kind === 'output'
   const target = targetOf(product, port, kind)
-  const current = output
-    ? mine.data?.find((r) => r.product_id === product.id && r.port_name === port.name && r.status === 'approved')
-    : undefined
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Chip access={access} role={current?.role ?? 'read'} />
-      {current && (
+      <Chip access={access} role={role} />
+      {held && (
         <GranteeActions
-          current={current}
-          onRenew={() => setOpened({ renews: current, presetDomainId: current.grantee_domain_id ?? undefined })}
+          current={held}
+          onRenew={() => setOpened({ renews: held, presetDomainId: held.grantee_domain_id ?? undefined })}
         />
       )}
-      {offersRequest(access, target, product, kind) && (
+      {mayRequest && offersRequest(access, target, product, kind) && (
         <Button size="sm" variant="secondary" onClick={() => setOpened(output ? {} : { presetDomainId: product.domain_id })}>
           {output ? 'Request access' : `Request access for ${product.domain}`}
         </Button>

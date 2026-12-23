@@ -5,18 +5,13 @@ import { Input } from '../../components/ui/Input'
 import { useInviteStakeholders } from '../../hooks/useContractStakeholders'
 import { useUsers } from '../../hooks/useUsers'
 import { useAllDomains } from '../../hooks/useDomains'
+import { getDomainAccess, writesIn } from '../../lib/domains'
 import type { DataContract, Stakeholder, User } from '../../types'
 
 interface Candidate {
   user: User
   // Why they cannot be chosen; null when they can.
   reason: string | null
-}
-
-// Display only: the API decides who reads drafts. These users already do.
-function alreadyReads(user: User, isMember: boolean): boolean {
-  if (user.role === 'PLATFORM_ADMIN') return true
-  return isMember && (user.role === 'DATA_OWNER' || user.role === 'DATA_STEWARD')
 }
 
 function OptionRow({ c, selected, onToggle }: { c: Candidate; selected: boolean; onToggle: () => void }) {
@@ -80,7 +75,10 @@ export default function InviteStakeholdersModal({
   const invite = useInviteStakeholders(contract.id)
 
   const { members, others } = useMemo(() => {
-    const memberIds = new Set(domains.find((d) => d.id === contract.domain_id)?.members.map((m) => m.user_id) ?? [])
+    const domain = domains.find((d) => d.id === contract.domain_id)
+    const memberIds = new Set(domain?.members.map((m) => m.user_id) ?? [])
+    // Display only: the API decides who reads drafts. Whoever writes them already does.
+    const alreadyReads = (user: User) => (domain ? writesIn(getDomainAccess(domain, user)) : user.role === 'PLATFORM_ADMIN')
     const invited = new Set(stakeholders.map((s) => s.user_id))
     const needle = search.trim().toLowerCase()
     const candidates = users
@@ -90,7 +88,7 @@ export default function InviteStakeholdersModal({
         const member = memberIds.has(user.id)
         const reason = invited.has(user.id)
           ? 'Already invited'
-          : alreadyReads(user, member)
+          : alreadyReads(user)
             ? `Already reads drafts of ${contract.domain}`
             : null
         return { user, reason, member }

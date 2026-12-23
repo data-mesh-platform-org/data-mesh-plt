@@ -4,8 +4,11 @@ import RequestAccessModal from './RequestAccessModal'
 import { useAccessTerms, useRequestAccess } from '../../hooks/useAccess'
 import { useUserDomains } from '../../hooks/useProfile'
 import { useAuth } from '../../contexts/AuthContext'
-import { makeAccessRequest } from '../../test/fixtures'
-import type { AccessTerms } from '../../types'
+import { makeAccessRequest, makeDomain, makeMember, makeUser, makeUserDomain } from '../../test/fixtures'
+import type { AccessTerms, DomainWithMembers, User } from '../../types'
+
+let catalog: DomainWithMembers[] = []
+vi.mock('../../hooks/useDomains', () => ({ useAllDomains: () => ({ data: catalog }) }))
 
 vi.mock('../../hooks/useAccess', () => ({ useAccessTerms: vi.fn(), useRequestAccess: vi.fn() }))
 vi.mock('../../hooks/useProfile', () => ({ useUserDomains: vi.fn() }))
@@ -20,21 +23,24 @@ const TERMS: AccessTerms = {
   tables: ['dev.risco_exposicao.exposicao', 'pre.risco_exposicao.exposicao', 'pro.risco_exposicao.exposicao'],
 }
 const DOMAINS = [
-  { id: 'd2', name: 'Cobranca' },
-  { id: 'd3', name: 'Vendas' },
+  makeUserDomain('owner', { id: 'd2', name: 'Cobranca' }),
+  makeUserDomain('steward', { id: 'd3', name: 'Vendas' }),
+  makeUserDomain('member', { id: 'd4', name: 'Pessoas' }),
 ]
 
 let mutateAsync: ReturnType<typeof vi.fn>
 
 function setup({
   terms = TERMS,
-  role = 'DATA_OWNER',
+  role = 'USER',
+  domains = DOMAINS,
   presetDomainId,
   renews,
   error,
 }: {
   terms?: AccessTerms
-  role?: string
+  role?: User['role']
+  domains?: typeof DOMAINS
   presetDomainId?: string
   renews?: ReturnType<typeof makeAccessRequest>
   error?: Error
@@ -42,8 +48,8 @@ function setup({
   mutateAsync = error ? vi.fn().mockRejectedValue(error) : vi.fn().mockResolvedValue({})
   vi.mocked(useAccessTerms).mockReturnValue({ data: terms, isLoading: false } as never)
   vi.mocked(useRequestAccess).mockReturnValue({ mutateAsync, isPending: false } as never)
-  vi.mocked(useUserDomains).mockReturnValue({ data: DOMAINS } as never)
-  vi.mocked(useAuth).mockReturnValue({ user: { id: 'u1', username: 'ana', email: 'ana@x.io', role } } as never)
+  vi.mocked(useUserDomains).mockReturnValue({ data: domains } as never)
+  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ role }) } as never)
   const onClose = vi.fn()
   render(
     <RequestAccessModal
@@ -62,7 +68,10 @@ function setup({
 
 const request = () => screen.getByRole('button', { name: 'Request' })
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  catalog = [makeDomain({ name: 'Risco', members: [makeMember('owner', 'u5')] })]
+})
 
 describe('RequestAccessModal', () => {
   it('names the port and the product', () => {
@@ -100,6 +109,12 @@ describe('RequestAccessModal', () => {
     expect(screen.getByText('Approver: owner of Risco · contract lists "CRO"')).toBeInTheDocument()
   })
 
+  it('names a platform admin as the approver when the domain has no Owner', () => {
+    catalog = [makeDomain({ name: 'Risco', members: [] })]
+    setup()
+    expect(screen.getByText('Approver: a platform admin, since Risco has no owner · contract lists "CRO"')).toBeInTheDocument()
+  })
+
   it('needs the terms accepted before it requests', async () => {
     const onClose = setup()
     expect(screen.getByText('Terms of use (contract v1.2.0)')).toBeInTheDocument()
@@ -126,7 +141,7 @@ describe('RequestAccessModal', () => {
     expect(mutateAsync.mock.calls[0][0].body.accept_terms_version).toBeNull()
   })
 
-  it('requests for one of the domains the owner or steward speaks for', async () => {
+  it('requests for one of the domains the caller is Owner or Steward of', async () => {
     setup({ terms: { ...TERMS, terms: null } })
     fireEvent.click(screen.getByLabelText('My domain'))
     const select = screen.getByLabelText('Domain') as HTMLSelectElement
@@ -137,9 +152,17 @@ describe('RequestAccessModal', () => {
     expect(mutateAsync.mock.calls[0][0].body.grantee).toEqual({ domain_id: 'd3' })
   })
 
-  it('offers only "Me" to a consumer', () => {
-    setup({ role: 'DATA_CONSUMER' })
+  it('offers only "Me" to someone who is only a Member', () => {
+    setup({ domains: [DOMAINS[2]] })
+    expect(screen.getByLabelText('Me')).toBeChecked()
     expect(screen.queryByLabelText('My domain')).not.toBeInTheDocument()
+  })
+
+  it('offers a platform admin every domain they are in', () => {
+    setup({ role: 'PLATFORM_ADMIN' })
+    fireEvent.click(screen.getByLabelText('My domain'))
+    const select = screen.getByLabelText('Domain') as HTMLSelectElement
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Cobranca', 'Vendas', 'Pessoas'])
   })
 
   it('starts on the preset domain, for an input port', async () => {

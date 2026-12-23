@@ -6,12 +6,12 @@ import { DatabricksIcon } from '../../components/icons'
 import { ROW_INPUT_CLASS } from '../../components/rows/EditableRows'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccessTerms, useRequestAccess } from '../../hooks/useAccess'
+import { useHasOwner } from '../../hooks/useHasOwner'
 import { useUserDomains } from '../../hooks/useProfile'
 import { tablesByName } from '../../lib/access'
-import type { AccessRequest, AccessRequestInput, AccessTerms, Domain, RoleOption } from '../../types'
+import { domainAccessOf, writesIn } from '../../lib/domains'
+import type { AccessRequest, AccessRequestInput, AccessTerms, RoleOption, UserDomain } from '../../types'
 
-// Who may ask on behalf of a domain they are a member of.
-const SPEAKS_FOR_DOMAIN = ['PLATFORM_ADMIN', 'DATA_OWNER', 'DATA_STEWARD']
 const LABEL = 'flex flex-col gap-1 text-[12px] font-medium text-tx2'
 
 interface Props {
@@ -19,7 +19,7 @@ interface Props {
   onClose: () => void
   productId: string
   productName: string
-  /** The domain whose Data Owner decides. */
+  /** The domain whose Owners decide. */
   producingDomain: string
   port: string
   /** Request for this domain from the start (an input port's domain, or a renewal of a domain grant). */
@@ -39,7 +39,7 @@ function Grantee({
   forDomain: boolean
   onForDomain: (value: boolean) => void
   offerDomain: boolean
-  domains: Domain[]
+  domains: UserDomain[]
   domainId: string
   onDomain: (id: string) => void
 }) {
@@ -113,7 +113,10 @@ function Tables({ tables }: { tables: string[] }) {
 
 function Approver({ producingDomain, approvers }: { producingDomain: string; approvers: string }) {
   const listed = approvers ? ` · contract lists "${approvers}"` : ''
-  return <p className="text-tx2">{`Approver: owner of ${producingDomain}${listed}`}</p>
+  const approver = useHasOwner(producingDomain)
+    ? `owner of ${producingDomain}`
+    : `a platform admin, since ${producingDomain} has no owner`
+  return <p className="text-tx2">{`Approver: ${approver}${listed}`}</p>
 }
 
 function Terms({
@@ -149,14 +152,13 @@ function Terms({
   )
 }
 
-/** The domains the caller may request for: their memberships, if their role speaks for a domain. */
+/** The domains the caller may request for: those they are Owner or Steward of, or all of theirs for an admin. */
 function useGranteeDomains(presetDomainId?: string) {
   const { user } = useAuth()
-  const speaks = !!user && SPEAKS_FOR_DOMAIN.includes(user.role)
-  const domains = useUserDomains(speaks ? user?.id : undefined)
-  return { offerDomain: speaks || !!presetDomainId, domains: domains.data ?? [] }
+  const { data: mine = [] } = useUserDomains(user?.id)
+  const domains = mine.filter((d) => writesIn(domainAccessOf(user, mine, d.id)))
+  return { offerDomain: domains.length > 0 || !!presetDomainId, domains }
 }
-
 
 function requestableRoles(data: AccessTerms | undefined): RoleOption[] {
   return data ? data.roles.filter((r) => r.requestable) : []
@@ -172,7 +174,7 @@ function firstOf(...values: (string | undefined)[]): string {
 }
 
 /** The form's state, with the defaults it falls back to until the person picks. */
-function useAccessForm(data: AccessTerms | undefined, domains: Domain[], presetDomainId?: string, renews?: AccessRequest) {
+function useAccessForm(data: AccessTerms | undefined, domains: UserDomain[], presetDomainId?: string, renews?: AccessRequest) {
   const [forDomain, setForDomain] = useState(!!presetDomainId)
   const [domainId, setDomainId] = useState(presetDomainId ?? '')
   const [role, setRole] = useState('')
@@ -221,7 +223,7 @@ function Fields({
   data: AccessTerms
   form: Form
   offerDomain: boolean
-  domains: Domain[]
+  domains: UserDomain[]
   producingDomain: string
 }) {
   const approvers = data.roles.find((r) => r.name === form.selectedRole)?.first_level_approvers ?? ''

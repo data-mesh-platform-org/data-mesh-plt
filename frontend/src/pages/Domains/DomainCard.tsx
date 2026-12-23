@@ -1,4 +1,5 @@
 import { ContractIcon, UsersIcon } from '../../components/icons'
+import AccessBadge from '../../components/AccessBadge'
 import { DomainChip } from '../../components/ui/Glyphs'
 import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
@@ -7,25 +8,9 @@ import type { DomainWithMembers, DomainAccess, IdentityStatus } from '../../type
 const ACCESS_CARD_CLASSES: Record<DomainAccess, string> = {
   admin: 'border-line bg-panel hover:border-line2 hover:bg-raised',
   owner: 'border-line bg-panel hover:border-line2 hover:bg-raised',
-  maintainer: 'border-line bg-panel hover:border-line2 hover:bg-raised',
+  steward: 'border-line bg-panel hover:border-line2 hover:bg-raised',
   member: 'border-line bg-panel hover:border-line2 hover:bg-raised',
   none: 'border-dashed border-line bg-transparent opacity-75 hover:opacity-100',
-}
-
-const ACCESS_BADGE_VARIANT: Record<DomainAccess, 'blue' | 'purple' | 'yellow' | 'green' | 'gray'> = {
-  admin: 'blue',
-  owner: 'purple',
-  maintainer: 'yellow',
-  member: 'green',
-  none: 'gray',
-}
-
-const ACCESS_LABELS: Record<DomainAccess, string> = {
-  admin: 'Admin',
-  owner: 'Owner',
-  maintainer: 'Maintainer',
-  member: 'Member',
-  none: 'No Access',
 }
 
 // The domain's Databricks principal, which its products deploy as.
@@ -68,9 +53,7 @@ export default function DomainCard({
       >
         <div className="mb-2 flex items-start justify-between gap-2">
           <DomainChip name={domain.name} className="min-w-0 truncate !text-[13.5px] font-semibold !text-tx" />
-          <Badge variant={ACCESS_BADGE_VARIANT[access]} className="shrink-0 !text-[10.5px]">
-            {ACCESS_LABELS[access]}
-          </Badge>
+          <AccessBadge access={access} className="shrink-0 !text-[10.5px]" />
         </div>
         <p className="mb-3 line-clamp-2 text-xs text-tx2">{domain.description}</p>
         <div className="flex gap-3.5 text-[11.5px] text-tx3">

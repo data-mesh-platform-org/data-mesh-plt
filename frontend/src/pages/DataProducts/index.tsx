@@ -389,12 +389,13 @@ export default function DataProductsList() {
 
   // "New → Data product" in the sidebar lands here with ?new=1.
   useEffect(() => {
-    if (searchParams.get('new') !== '1') return
+    // Until the caller's domains load no one may create: wait, or the dialog never opens.
+    if (searchParams.get('new') !== '1' || rights.isLoading) return
     setCreateOpen(rights.creates)
     const next = new URLSearchParams(searchParams)
     next.delete('new')
     setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams, rights.creates])
+  }, [searchParams, setSearchParams, rights.creates, rights.isLoading])
 
   function setQuery(value: string) {
     const next = new URLSearchParams(searchParams)

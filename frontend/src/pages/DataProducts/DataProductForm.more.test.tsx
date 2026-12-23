@@ -18,8 +18,8 @@ vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
 const query = (data: unknown) => ({ data, isLoading: false, error: null }) as never
 
 beforeEach(() => {
-  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ id: 'u1', role: 'DATA_OWNER' }) } as never)
-  vi.mocked(useAllDomains).mockReturnValue(query([makeDomain({ id: 'd1', owner_id: 'u1', members: [] })]))
+  vi.mocked(useAuth).mockReturnValue({ user: makeUser() } as never)
+  vi.mocked(useAllDomains).mockReturnValue(query([makeDomain({ id: 'd1' })]))
   vi.mocked(useSelectableContracts).mockReturnValue({ contracts: [], isLoading: false, error: null })
   vi.mocked(useDataContracts).mockReturnValue(query([]))
   vi.mocked(useDataProducts).mockReturnValue(query([]))

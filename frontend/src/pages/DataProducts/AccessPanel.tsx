@@ -6,7 +6,7 @@ import Spinner from '../../components/ui/Spinner'
 import { useAuth } from '../../contexts/AuthContext'
 import { useDecideAccessRequest, useProductAccess } from '../../hooks/useAccess'
 import { useUserDomains } from '../../hooks/useProfile'
-import { accessSummary, outsideByPrincipal, stateLines } from '../../lib/access'
+import { accessSummary, outsideByPrincipal, revokesGrant, stateLines } from '../../lib/access'
 import { expiresIn, inRenewalWindow } from './accessDates'
 import type { AccessRequest, DataProduct, UnmanagedGrant } from '../../types'
 
@@ -95,7 +95,7 @@ function Disclosure({
   )
 }
 
-function Grant({ grant, busy, onRevoke }: { grant: AccessRequest; busy: boolean; onRevoke: () => void }) {
+function Grant({ grant, busy, onRevoke }: { grant: AccessRequest; busy: boolean; onRevoke?: () => void }) {
   const since = grant.decided_at ? `since ${grant.decided_at.slice(0, 10)} · ` : ''
   const failed = has(grant, 'error')
   return (
@@ -118,16 +118,28 @@ function Grant({ grant, busy, onRevoke }: { grant: AccessRequest; busy: boolean;
             <li key={line}>{line}</li>
           ))}
         </ul>
-        <Button size="sm" variant="ghost" className="self-start" disabled={busy} onClick={onRevoke}>
-          Revoke
-        </Button>
+        {onRevoke && (
+          <Button size="sm" variant="ghost" className="self-start" disabled={busy} onClick={onRevoke}>
+            Revoke
+          </Button>
+        )}
       </Disclosure>
     </li>
   )
 }
 
 /** The readers of one port; a long list scrolls and can be searched by name. */
-function Readers({ grants, busy, onRevoke }: { grants: AccessRequest[]; busy: boolean; onRevoke: (g: AccessRequest) => void }) {
+function Readers({
+  grants,
+  busy,
+  revokes,
+  onRevoke,
+}: {
+  grants: AccessRequest[]
+  busy: boolean
+  revokes: (g: AccessRequest) => boolean
+  onRevoke: (g: AccessRequest) => void
+}) {
   const [search, setSearch] = useState('')
   const long = grants.length > LONG_LIST
   // Without the field, a search left in it would hide readers with no way back.
@@ -149,7 +161,7 @@ function Readers({ grants, busy, onRevoke }: { grants: AccessRequest[]; busy: bo
       {found.length === 0 && <p className="py-1.5 text-tx3">No one by that name</p>}
       <ul className={long ? 'max-h-[260px] overflow-y-auto pr-1.5' : ''}>
         {found.map((g) => (
-          <Grant key={g.id} grant={g} busy={busy} onRevoke={() => onRevoke(g)} />
+          <Grant key={g.id} grant={g} busy={busy} onRevoke={revokes(g) ? () => onRevoke(g) : undefined} />
         ))}
       </ul>
     </div>
@@ -196,9 +208,11 @@ export function useProducing(product: DataProduct) {
 /**
  * Who reads the product, for its producing domain: one row per port, with how
  * many read it and what needs attention, which opens to its readers; each opens to
- * its per-table state and Revoke. Then who else reaches the data.
+ * its per-table state and, for who may end it, Revoke. Then who else reaches the data.
  */
 export default function AccessPanel({ product }: { product: DataProduct }) {
+  const { user } = useAuth()
+  const { data: mine = [] } = useUserDomains(user?.id)
   const producing = useProducing(product)
   const access = useProductAccess(product.id, producing)
   const decide = useDecideAccessRequest()
@@ -245,7 +259,12 @@ export default function AccessPanel({ product }: { product: DataProduct }) {
                 </span>
               }
             >
-              <Readers grants={own} busy={decide.isPending} onRevoke={setRevoking} />
+              <Readers
+                grants={own}
+                busy={decide.isPending}
+                revokes={(g) => revokesGrant(g, user, mine)}
+                onRevoke={setRevoking}
+              />
             </Disclosure>
           </section>
         )

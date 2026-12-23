@@ -5,11 +5,13 @@ import AccessRequestsPage from './index'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
 import { useAllDomains } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { makeAccessRequest } from '../../test/fixtures'
-import type { AccessRequest, GrantState } from '../../types'
+import { useUserDomains } from '../../hooks/useProfile'
+import { makeAccessRequest, makeUser, makeUserDomain } from '../../test/fixtures'
+import type { AccessRequest, GrantState, User, UserDomain } from '../../types'
 
 vi.mock('../../hooks/useAccess', () => ({ useAccessRequests: vi.fn(), useDecideAccessRequest: vi.fn() }))
 vi.mock('../../hooks/useDomains', () => ({ useAllDomains: vi.fn() }))
+vi.mock('../../hooks/useProfile', () => ({ useUserDomains: vi.fn() }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
 // Both have their own tests.
 vi.mock('./DecideButtons', () => ({ default: ({ request }: { request: AccessRequest }) => <span>{`decide ${request.id}`}</span> }))
@@ -35,7 +37,18 @@ function state(over: Partial<GrantState>): GrantState {
   }
 }
 
-function setup({ inbox = [] as AccessRequest[], mine = [] as AccessRequest[], role = 'DATA_OWNER' } = {}) {
+const page = () => (
+  <MemoryRouter>
+    <AccessRequestsPage />
+  </MemoryRouter>
+)
+
+function setup({
+  inbox = [] as AccessRequest[],
+  mine = [] as AccessRequest[],
+  role = 'USER' as User['role'],
+  domains = [makeUserDomain('owner')] as UserDomain[] | undefined,
+} = {}) {
   mutateAsync = vi.fn().mockResolvedValue({})
   vi.mocked(useAccessRequests).mockImplementation(((kind: 'inbox' | 'mine') => ({
     data: kind === 'inbox' ? inbox : mine,
@@ -43,12 +56,9 @@ function setup({ inbox = [] as AccessRequest[], mine = [] as AccessRequest[], ro
   })) as never)
   vi.mocked(useDecideAccessRequest).mockReturnValue({ mutateAsync, isPending: false } as never)
   vi.mocked(useAllDomains).mockReturnValue({ data: [{ id: 'd1', name: 'Risco' }] } as never)
-  vi.mocked(useAuth).mockReturnValue({ user: { id: 'u1', username: 'ana', email: 'ana@x.io', role } } as never)
-  render(
-    <MemoryRouter>
-      <AccessRequestsPage />
-    </MemoryRouter>,
-  )
+  vi.mocked(useUserDomains).mockReturnValue({ data: domains, isLoading: false } as never)
+  vi.mocked(useAuth).mockReturnValue({ user: makeUser({ role }) } as never)
+  return render(page())
 }
 
 beforeEach(() => vi.clearAllMocks())
@@ -85,15 +95,40 @@ describe('Access requests — inbox', () => {
   })
 
   it('opens on Mine for someone who decides nothing', () => {
-    setup({ role: 'DATA_CONSUMER', mine: [makeAccessRequest({ product_name: 'Exposicao' })] })
+    setup({ domains: [makeUserDomain('steward')], mine: [makeAccessRequest({ product_name: 'Exposicao' })] })
     expect(screen.queryByRole('tab', { name: /Inbox/ })).not.toBeInTheDocument()
     expect(screen.getByText('Exposicao · exposicao')).toBeInTheDocument()
+  })
+
+  it('leaves the inbox when the caller stops deciding', () => {
+    const { rerender } = setup({ inbox: [makeAccessRequest({ id: 'r1' })] })
+    fireEvent.click(screen.getByRole('tab', { name: /Inbox/ }))
+    vi.mocked(useUserDomains).mockReturnValue({ data: [makeUserDomain('member')], isLoading: false } as never)
+    rerender(page())
+    expect(screen.queryByText('decide r1')).not.toBeInTheDocument()
+    expect(screen.getByText('You have no access requests')).toBeInTheDocument()
+  })
+
+  it('opens on the inbox for a platform admin with no domain', () => {
+    setup({ role: 'PLATFORM_ADMIN', domains: [] })
+    expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it("waits for the caller's roles, then opens on the inbox of an Owner", () => {
+    const { rerender } = setup({ mine: [makeAccessRequest({ product_name: 'Exposicao' })] })
+    vi.mocked(useUserDomains).mockReturnValue({ data: undefined, isLoading: true } as never)
+    rerender(page())
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument()
+    expect(screen.queryByText('Exposicao · exposicao')).not.toBeInTheDocument()
+    vi.mocked(useUserDomains).mockReturnValue({ data: [makeUserDomain('owner')], isLoading: false } as never)
+    rerender(page())
+    expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
   })
 })
 
 describe('Access requests — mine', () => {
-  function openMine(mine: AccessRequest[]) {
-    setup({ mine })
+  function openMine(mine: AccessRequest[], domains = [makeUserDomain('owner')]) {
+    setup({ mine, domains })
     fireEvent.click(screen.getByRole('tab', { name: 'Mine' }))
   }
 
@@ -168,6 +203,28 @@ describe('Access requests — mine', () => {
     expect(screen.getByText('Expires in 9 days')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Renew' }))
     expect(screen.getByTestId('renew')).toHaveTextContent('renew c from Risco')
+  })
+
+  describe("a domain's access", () => {
+    const grant = makeAccessRequest({
+      status: 'approved',
+      grantee_user_id: null,
+      grantee_domain_id: 'd2',
+      expires_at: new Date(Date.now() + 9 * DAY).toISOString(),
+    })
+    const owner = makeUserDomain('owner')
+
+    it('is renewed and relinquished by a Steward of that domain', () => {
+      openMine([grant], [owner, makeUserDomain('steward', { id: 'd2' })])
+      expect(screen.getByRole('button', { name: 'Renew' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Relinquish' })).toBeInTheDocument()
+    })
+
+    it('is only shown to its other members', () => {
+      openMine([grant], [owner, makeUserDomain('member', { id: 'd2' })])
+      expect(screen.getByText('approved')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Renew|Relinquish/ })).not.toBeInTheDocument()
+    })
   })
 
   it('offers nothing on a decided request', () => {

@@ -11,6 +11,7 @@ from backend.domain.entities.access_request import AccessRequest, GrantState
 from backend.domain.entities.data_product import DataProduct, OutputPort
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.infra.databricks_client import DatabricksError
 from backend.infra.unity_catalog_grants import UnknownPrincipal
@@ -138,7 +139,7 @@ class World:
         self.risco = Domain(
             uuid.uuid4(),
             "Risco",
-            members=[DomainMember(self.olga.id, "olga", "member")],
+            members=[DomainMember(self.olga.id, "olga", DomainRole.MEMBER)],
             databricks_identity={"dev": {"client_id": "risco-app"}},
         )
         self.cobranca = Domain(

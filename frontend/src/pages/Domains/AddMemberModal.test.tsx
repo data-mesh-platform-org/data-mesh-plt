@@ -3,12 +3,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AddMemberModal from './AddMemberModal'
 import { get, post } from '../../lib/api'
-import { makeDomain, makeUser } from '../../test/fixtures'
+import { makeDomain, makeMember, makeUser } from '../../test/fixtures'
 import type { DomainWithMembers } from '../../types'
 
 vi.mock('../../lib/api', () => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }))
 
-// The registered owner is alice (u1); bob (u2) is a member; two people are called carol.
+// In Sales, alice (u1) and bob (u2) are members already; two people are called carol.
 const USERS = [
   makeUser(),
   makeUser({ id: 'u2', username: 'bob', email: 'bob@example.com' }),
@@ -48,10 +48,9 @@ const pick = (name: RegExp) => fireEvent.click(screen.getByRole('option', { name
 const submit = () => screen.getByRole('button', { name: 'Add Member' })
 
 describe('AddMemberModal', () => {
-  it('offers the registered owner but not a current member', async () => {
+  it('offers everyone but the current members', async () => {
     await setup()
     expect(options()).toEqual([
-      'aliceOwneralice@example.com',
       'carolcarol.risco@example.com',
       'carolcarol.vendas@example.com',
     ])
@@ -67,14 +66,20 @@ describe('AddMemberModal', () => {
     expect(screen.getByText('No users found.')).toBeInTheDocument()
   })
 
+  it('starts at Member, and offers Steward and Owner', async () => {
+    await setup()
+    const roles = ['Member', 'Steward', 'Owner'].map((name) => screen.getByRole('button', { name }))
+    expect(roles.map((r) => r.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false'])
+  })
+
   it('sends the picked person and role, then closes', async () => {
     await setup()
     expect(submit()).toBeDisabled()
     pick(/carol\.vendas@/)
-    fireEvent.click(screen.getByRole('button', { name: 'Maintainer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Owner' }))
     fireEvent.click(submit())
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(post).toHaveBeenCalledExactlyOnceWith('/domains/d1/members', { user_id: 'u4', role: 'maintainer' })
+    expect(post).toHaveBeenCalledExactlyOnceWith('/domains/d1/members', { user_id: 'u4', role: 'owner' })
   })
 
   it('stays open with the reason when refused, and reads the domains again', async () => {
@@ -91,7 +96,7 @@ describe('AddMemberModal', () => {
     const { show } = await setup()
     pick(/carol\.risco@/)
     expect(submit()).toBeEnabled()
-    show(true, makeDomain({ members: [{ user_id: 'u3', username: 'carol', role: 'member' }] }))
+    show(true, makeDomain({ members: [makeMember('member', 'u3', 'carol')] }))
     expect(submit()).toBeDisabled()
   })
 
@@ -107,7 +112,7 @@ describe('AddMemberModal', () => {
     show(false)
     show(true)
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    expect(options()).toHaveLength(3)
+    expect(options()).toHaveLength(2)
     expect(submit()).toBeDisabled()
   })
 

@@ -5,11 +5,10 @@ import {
   buildRecent,
   countStatuses,
   countTiers,
-  hasMaintainer,
   pct,
   plural,
 } from './overview'
-import { makeContract, makeDomain, makeProduct } from '../../test/fixtures'
+import { makeContract, makeDomain, makeMember, makeProduct } from '../../test/fixtures'
 import type { QualityRule } from '../../types'
 
 const rule = { type: 'library', dimension: 'completeness', column: 'id' } as QualityRule
@@ -39,11 +38,6 @@ describe('counting', () => {
     expect(plural(1, 'contract')).toBe('1 contract')
     expect(plural(2, 'contract')).toBe('2 contracts')
   })
-
-  it('knows when a domain has a maintainer', () => {
-    expect(hasMaintainer(makeDomain())).toBe(true)
-    expect(hasMaintainer(makeDomain({ members: [{ user_id: 'u3', username: 'carl', role: 'member' }] }))).toBe(false)
-  })
 })
 
 describe('buildAttention', () => {
@@ -52,7 +46,7 @@ describe('buildAttention', () => {
     expect(buildAttention(contracts, [makeProduct()], [makeDomain()])).toEqual([])
   })
 
-  it('lists review, repository, quality and maintainer issues in that order', () => {
+  it('lists review, repository, quality and owner issues in that order', () => {
     const items = buildAttention(
       [
         makeContract({ id: 'a', title: 'pix', status: 'in_review', tier: 1 }),
@@ -61,12 +55,15 @@ describe('buildAttention', () => {
       [makeProduct({ name: 'Pix analytics', repo_url: null })],
       [makeDomain({ name: 'Payments', members: [] })],
     )
-    expect(items.map((i) => i.key)).toEqual(['review', 'repo', 'quality', 'maintainer'])
+    expect(items.map((i) => i.key)).toEqual(['review', 'repo', 'quality', 'owner'])
     expect(items[0]).toMatchObject({ title: '1 contract waiting for review', detail: 'pix', warn: true })
     expect(items[1]).toMatchObject({ title: '1 product without a repository', warn: false })
     expect(items[1].detail).toContain('Pix analytics')
     expect(items[2]).toMatchObject({ title: '1 contract without quality rules', detail: 'Includes 1 Tier 1 contract', warn: true })
-    expect(items[3]).toMatchObject({ title: 'Payments has no maintainer' })
+    expect(items[3]).toMatchObject({
+      title: 'Payments has no owner',
+      detail: 'Only a platform admin can approve their contracts',
+    })
   })
 
   it('names the contracts when none of the ones without rules is Tier 1', () => {
@@ -74,9 +71,14 @@ describe('buildAttention', () => {
     expect(item).toMatchObject({ key: 'quality', warn: false, detail: 'orders' })
   })
 
-  it('counts several domains without a maintainer', () => {
+  it('counts a domain with only Stewards as one without an owner', () => {
+    const [item] = buildAttention([], [], [makeDomain({ name: 'Risk', members: [makeMember('steward')] })])
+    expect(item.title).toBe('Risk has no owner')
+  })
+
+  it('counts several domains without an owner', () => {
     const [item] = buildAttention([], [], [makeDomain({ id: 'a', members: [] }), makeDomain({ id: 'b', members: [] })])
-    expect(item.title).toBe('2 domains have no maintainer')
+    expect(item.title).toBe('2 domains have no owner')
   })
 })
 
@@ -113,7 +115,13 @@ describe('buildDomainCards', () => {
     ]
     const products = [makeProduct({ id: 'p1', domain_id: 'd1' }), makeProduct({ id: 'p2', domain_id: 'd2' })]
     const [card] = buildDomainCards([makeDomain({ id: 'd1', members: [] })], contracts, products)
-    expect(card).toMatchObject({ contracts: 2, products: 1, members: 0, noMaintainer: true })
+    expect(card).toMatchObject({ contracts: 2, products: 1, members: 0, owners: [] })
     expect(card.counts).toMatchObject({ active: 1, draft: 1 })
+  })
+
+  it('names every owner of a domain', () => {
+    const members = [makeMember('owner', 'u1', 'alice'), makeMember('member', 'u2', 'bob'), makeMember('owner', 'u3', 'carl')]
+    const [card] = buildDomainCards([makeDomain({ members })], [], [])
+    expect(card.owners).toEqual(['alice', 'carl'])
   })
 })

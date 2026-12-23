@@ -64,8 +64,8 @@ export default function UsersList() {
       key: 'role',
       header: 'Role',
       render: (row: User) => (
-        <Badge variant={row.role === 'admin' ? 'blue' : 'gray'} className="capitalize">
-          {row.role}
+        <Badge variant={row.role === 'PLATFORM_ADMIN' ? 'blue' : 'gray'}>
+          {row.role === 'PLATFORM_ADMIN' ? 'Admin' : 'User'}
         </Badge>
       ),
       className: 'w-28',

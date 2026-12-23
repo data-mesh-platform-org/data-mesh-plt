@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import Button from '../../components/ui/Button'
 import { AlertIcon, LockIcon, PendingIcon } from '../../components/icons'
+import { useHasOwner } from '../../hooks/useHasOwner'
 import type { DataContract } from '../../types'
 
 type Status = DataContract['status']
@@ -12,7 +13,7 @@ interface Move {
 }
 
 interface Bar {
-  text: (domain: string) => string
+  text: (domain: string, hasOwner: boolean) => string
   icon: ReactNode
   tone: string
   // Offered in this order, each only when the user may make it.
@@ -29,7 +30,8 @@ const BARS: Partial<Record<Status, Bar>> = {
     moves: () => [{ to: 'in_review', label: 'Submit for review', primary: true }],
   },
   in_review: {
-    text: (domain) => `Awaiting review by the ${domain} owner.`,
+    text: (domain, hasOwner) =>
+      hasOwner ? `Awaiting review by the ${domain} owner.` : `Awaiting review by a platform admin: ${domain} has no owner.`,
     icon: <PendingIcon className="text-warn" />,
     tone: WARN,
     // The owner approves or sends back; the steward who submitted can withdraw.
@@ -58,6 +60,7 @@ export default function StatusBar({
   error: string | null
   onMove: (to: Status) => void
 }) {
+  const hasOwner = useHasOwner(contract.domain)
   const bar = BARS[contract.status]
   if (!bar) return null
   const allowed = contract.permissions?.transitions ?? []
@@ -65,7 +68,7 @@ export default function StatusBar({
   return (
     <div className={`flex animate-enter flex-wrap items-center gap-3 rounded-[10px] border px-4 py-3 [animation-delay:0.06s] ${bar.tone}`}>
       {bar.icon}
-      <p className="flex-1 text-[13px] text-tx">{bar.text(contract.domain)}</p>
+      <p className="flex-1 text-[13px] text-tx">{bar.text(contract.domain, hasOwner)}</p>
       {moves.map((m) => (
         <Button key={m.to} size="sm" variant={m.primary ? 'primary' : 'secondary'} disabled={pending} onClick={() => onMove(m.to)}>
           {m.label}

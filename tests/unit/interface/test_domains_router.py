@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.postgres import get_db_connection
@@ -38,8 +39,6 @@ def _domain(**kw) -> Domain:
         id=kw.get("id", DOMAIN_ID),
         name=kw.get("name", "Commerce"),
         description=kw.get("description", ""),
-        owner_id=kw.get("owner_id", None),
-        owner_username=kw.get("owner_username", ""),
         members=kw.get("members", []),
         contract_count=kw.get("contract_count", 0),
         created_at=NOW,
@@ -48,7 +47,7 @@ def _domain(**kw) -> Domain:
 
 
 def _member() -> DomainMember:
-    return DomainMember(user_id=USER_ID, username="alice", role="member")
+    return DomainMember(user_id=USER_ID, username="alice", role=DomainRole.MEMBER)
 
 
 def _admin() -> User:
@@ -101,13 +100,19 @@ def test_create_domain(admin_client):
 
 def test_create_domain_with_owner(admin_client):
     mock_uc = AsyncMock()
-    mock_uc.execute.return_value = _domain(name="Ops", owner_id=USER_ID)
+    owner = DomainMember(USER_ID, "alice", DomainRole.OWNER)
+    mock_uc.execute.return_value = _domain(name="Ops", members=[owner])
     app.dependency_overrides[get_create_domain_use_case] = lambda: mock_uc
     resp = admin_client.post(
         "/api/v1/domains",
         json={"name": "Ops", "description": "Operations", "owner_id": str(USER_ID)},
     )
     assert resp.status_code == 201
+    assert mock_uc.execute.await_args.kwargs["owner_id"] == USER_ID
+    assert resp.json()["members"] == [
+        {"user_id": str(USER_ID), "username": "alice", "role": "owner"}
+    ]
+    assert not {"owner_id", "owner_username"} & set(resp.json())
 
 
 @pytest.mark.parametrize(
@@ -209,18 +214,31 @@ def test_update_domain_member(admin_client):
     app.dependency_overrides[get_update_domain_member_use_case] = lambda: mock_uc
     resp = admin_client.patch(
         f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}",
-        json={"role": "maintainer"},
+        json={"role": "steward"},
     )
     assert resp.status_code == 200
     assert resp.json()["username"] == "alice"
 
 
+@pytest.mark.parametrize("role", list(DomainRole))
+def test_a_member_gets_each_role_of_the_domain(admin_client, role):
+    use_case = AsyncMock()
+    use_case.execute.return_value = DomainMember(USER_ID, "alice", role)
+    app.dependency_overrides[get_update_domain_member_use_case] = lambda: use_case
+    resp = admin_client.patch(
+        f"/api/v1/domains/{DOMAIN_ID}/members/{USER_ID}", json={"role": role.value}
+    )
+    assert (resp.status_code, resp.json()["role"]) == (200, role.value)
+    assert use_case.execute.await_args.kwargs["role"] is role
+
+
+@pytest.mark.parametrize("role", ["boss", "maintainer"])
 @pytest.mark.parametrize("verb", ["post", "patch"])
-def test_an_unknown_member_role_is_422(admin_client, verb):
+def test_an_unknown_member_role_is_422(admin_client, verb, role):
     use_case = AsyncMock()
     use_case.execute.return_value = _member()
     path = f"/api/v1/domains/{DOMAIN_ID}/members"
-    body = {"role": "boss"}
+    body = {"role": role}
     if verb == "post":
         app.dependency_overrides[get_add_domain_member_use_case] = lambda: use_case
         body["user_id"] = str(USER_ID)
@@ -330,13 +348,8 @@ def test_create_domain_dispatch_failure_still_creates(admin_client, caplog):
     assert "identity workflow" in caplog.text
 
 
-def _consumer() -> User:
-    return User(
-        id=USER_ID,
-        name="Ana",
-        email=Email("ana@example.com"),
-        role=UserRole.DATA_OWNER,
-    )
+def _ana() -> User:
+    return User(id=USER_ID, name="Ana", email=Email("ana@example.com"))
 
 
 @pytest.fixture
@@ -348,7 +361,7 @@ def domain_repo():
 
 
 def test_retry_requires_admin(admin_client, domain_repo):
-    app.dependency_overrides[get_current_user] = lambda: _consumer()
+    app.dependency_overrides[get_current_user] = lambda: _ana()
     app.dependency_overrides[get_github_client] = lambda: _github()
     resp = admin_client.post(f"/api/v1/domains/{DOMAIN_ID}/identity/retry")
     assert resp.status_code == 403
@@ -550,18 +563,21 @@ def test_a_failed_reconcile_does_not_block_a_membership_change(admin_client):
 # ── Who changes a domain's members ─────────────────────────────────────────
 
 
+def _domain_where_ana_is(role: DomainRole | None) -> Domain:
+    """With another person as its Owner, and Ana with `role`, if any."""
+    members = [DomainMember(uuid.uuid4(), "olga", DomainRole.OWNER)]
+    if role:
+        members.append(DomainMember(USER_ID, "ana", role))
+    return _domain(members=members)
+
+
 @pytest.fixture
 def change_member(admin_client, domain_repo):
-    """Adds, changes or removes a member as a data consumer: `(response, use_case)`."""
+    """Adds, changes or removes a member as USER_ID: `(response, use_case)`."""
     from tests.unit.interface.access_spies import AccessSpies
 
     AccessSpies().install()
-    app.dependency_overrides[get_current_user] = lambda: User(
-        id=USER_ID,
-        name="Ana",
-        email=Email("ana@example.com"),
-        role=UserRole.DATA_CONSUMER,
-    )
+    app.dependency_overrides[get_current_user] = _ana
     members = f"/api/v1/domains/{DOMAIN_ID}/members"
     one = f"{members}/{uuid.uuid4()}"
     role = {"role": "member"}
@@ -586,22 +602,21 @@ _CHANGES = [("add", 201), ("change", 200), ("remove", 204)]
 
 
 @pytest.mark.parametrize("change", [c for c, _ in _CHANGES])
-def test_only_managers_change_members(change_member, domain_repo, change):
-    domain_repo.get_by_id.return_value = _domain(owner_id=uuid.uuid4())
+@pytest.mark.parametrize("role", [None, DomainRole.MEMBER, DomainRole.STEWARD])
+def test_a_steward_does_not_manage_members(change_member, domain_repo, change, role):
+    """Nor does a Member, nor someone outside."""
+    domain_repo.get_by_id.return_value = _domain_where_ana_is(role)
     response, use_case = change_member(change)
     assert response.status_code == 403
     assert response.json()["detail"] == (
-        "Only the domain's owner, its Data Owner members or a platform admin"
-        " can change its members"
+        "Only the domain's Owners or a platform admin can change its members"
     )
     use_case.execute.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("change", "status"), _CHANGES)
-def test_the_registered_owner_changes_members(
-    change_member, domain_repo, change, status
-):
-    domain_repo.get_by_id.return_value = _domain(owner_id=USER_ID)
+def test_any_owner_changes_members(change_member, domain_repo, change, status):
+    domain_repo.get_by_id.return_value = _domain_where_ana_is(DomainRole.OWNER)
     response, use_case = change_member(change)
     assert response.status_code == status
     use_case.execute.assert_awaited_once()
@@ -615,4 +630,33 @@ def test_changing_members_of_an_unknown_domain_is_404(
     response, use_case = change_member(change)
     assert response.status_code == 404
     assert response.json()["detail"] == "Domain not found"
+    use_case.execute.assert_not_awaited()
+
+
+# ── Who edits the domain ───────────────────────────────────────────────────
+
+
+def _edit_as_ana(client, role):
+    use_case = AsyncMock()
+    use_case.repository.get_by_id.return_value = _domain_where_ana_is(role)
+    use_case.execute.return_value = _domain(description="Orders and carts")
+    app.dependency_overrides[get_update_domain_use_case] = lambda: use_case
+    app.dependency_overrides[get_current_user] = _ana
+    body = {"description": "Orders and carts"}
+    return client.put(f"/api/v1/domains/{DOMAIN_ID}", json=body), use_case
+
+
+def test_any_owner_edits_the_domain(admin_client):
+    response, _ = _edit_as_ana(admin_client, DomainRole.OWNER)
+    assert response.status_code == 200
+    assert response.json()["description"] == "Orders and carts"
+
+
+@pytest.mark.parametrize("role", [None, DomainRole.MEMBER, DomainRole.STEWARD])
+def test_no_one_else_edits_the_domain(admin_client, role):
+    response, use_case = _edit_as_ana(admin_client, role)
+    assert (response.status_code, response.json()["detail"]) == (
+        403,
+        "Only the domain's Owners or a platform admin can edit it",
+    )
     use_case.execute.assert_not_awaited()

@@ -16,7 +16,7 @@ vi.mock('./InviteStakeholdersModal', () => ({
 }))
 
 const ANA: Stakeholder = {
-  user_id: 'u-ana', username: 'ana', role: 'DATA_CONSUMER', assigned_by_username: 'joao',
+  user_id: 'u-ana', username: 'ana', role: 'USER', assigned_by_username: 'joao',
   assigned_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
 }
 
@@ -44,12 +44,17 @@ beforeEach(() => {
 })
 
 describe('StakeholdersPanel', () => {
-  it('lists stakeholders with their role and when they were invited', () => {
+  it('lists stakeholders and when they were invited', () => {
     renderPanel([ANA])
     expect(screen.getByRole('heading', { name: 'Stakeholders' })).toBeInTheDocument()
     expect(screen.getByText('Can read this draft before it is published.')).toBeInTheDocument()
     expect(screen.getByText('ana')).toBeInTheDocument()
-    expect(screen.getByText('Consumer · 3 days ago')).toBeInTheDocument()
+    expect(screen.getByText('3 days ago')).toBeInTheDocument()
+  })
+
+  it('marks a platform admin among them', () => {
+    renderPanel([{ ...ANA, role: 'PLATFORM_ADMIN' }])
+    expect(screen.getByText('Admin · 3 days ago')).toBeInTheDocument()
   })
 
   it.each(['active', 'deprecated', 'retired'] as const)('is hidden once the contract is %s', (status) => {

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { post, patch, del } from '../lib/api'
-import type { DomainMember } from '../types'
+import { refreshDomains } from './useDomains'
+import type { DomainMember, DomainRole } from '../types'
 
 /**
  * Reads the domains again after a change. A refusal does too, since it usually
@@ -9,13 +10,13 @@ import type { DomainMember } from '../types'
  */
 function useRefreshDomains() {
   const qc = useQueryClient()
-  const refresh = () => qc.invalidateQueries({ queryKey: ['domains'] })
+  const refresh = () => refreshDomains(qc)
   return { onSuccess: refresh, onError: () => void refresh() }
 }
 
 export interface AddMemberInput {
   user_id: string
-  role: 'maintainer' | 'member'
+  role: DomainRole
 }
 
 export function useAddDomainMember(domainId: string) {
@@ -28,7 +29,7 @@ export function useAddDomainMember(domainId: string) {
 
 export function useUpdateDomainMember(domainId: string) {
   const refresh = useRefreshDomains()
-  return useMutation<DomainMember, Error, { userId: string; role: 'maintainer' | 'member' }>({
+  return useMutation<DomainMember, Error, { userId: string; role: DomainRole }>({
     mutationFn: ({ userId, role }) =>
       patch<DomainMember>(`/domains/${domainId}/members/${userId}`, { role }),
     ...refresh,

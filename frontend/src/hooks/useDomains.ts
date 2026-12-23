@@ -1,10 +1,20 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { get, post, put, del } from '../lib/api'
 import type { DomainWithMembers, DomainInput } from '../types'
 
 const KEYS = {
   all: ['domains'] as const,
   one: (id: string) => ['domains', id] as const,
+}
+
+// What the API answers from the caller's role: a contract's permissions, a port's access, the inbox.
+const ANSWERED_BY_ROLE = [['data-contracts'], ['data-products'], ['access-requests']]
+
+/** Reads the domains again, each person's role in theirs, and what depends on it. */
+export function refreshDomains(qc: QueryClient) {
+  for (const queryKey of ANSWERED_BY_ROLE) void qc.invalidateQueries({ queryKey })
+  void qc.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === 'users' && queryKey[2] === 'domains' })
+  return qc.invalidateQueries({ queryKey: KEYS.all })
 }
 
 export function useAllDomains() {
@@ -18,7 +28,7 @@ export function useCreateDomain() {
   const qc = useQueryClient()
   return useMutation<DomainWithMembers, Error, DomainInput>({
     mutationFn: (data) => post<DomainWithMembers>('/domains', data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    onSuccess: () => refreshDomains(qc),
   })
 }
 
@@ -47,6 +57,6 @@ export function useDeleteDomain() {
   const qc = useQueryClient()
   return useMutation<void, Error, string>({
     mutationFn: (id) => del(`/domains/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    onSuccess: () => refreshDomains(qc),
   })
 }

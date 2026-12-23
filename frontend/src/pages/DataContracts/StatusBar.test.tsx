@@ -1,7 +1,15 @@
 import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import StatusBar from './StatusBar'
-import type { DataContract } from '../../types'
+import { makeDomain, makeMember } from '../../test/fixtures'
+import type { DataContract, DomainWithMembers } from '../../types'
+
+let domains: DomainWithMembers[] | undefined
+vi.mock('../../hooks/useDomains', () => ({ useAllDomains: () => ({ data: domains }) }))
+
+beforeEach(() => {
+  domains = [makeDomain({ name: 'commerce', members: [makeMember('owner')] })]
+})
 
 type Status = DataContract['status']
 
@@ -54,6 +62,18 @@ describe('StatusBar', () => {
     const { onMove } = renderBar(status, transitions)
     fireEvent.click(screen.getByRole('button', { name: button }))
     expect(onMove).toHaveBeenCalledWith(target)
+  })
+
+  it('says who reviews it when the domain has no Owner', () => {
+    domains = [makeDomain({ name: 'commerce', members: [makeMember('steward')] })]
+    renderBar('in_review', ['draft'])
+    expect(screen.getByText('Awaiting review by a platform admin: commerce has no owner.')).toBeInTheDocument()
+  })
+
+  it('names the owner while the domains load', () => {
+    domains = undefined
+    renderBar('in_review', [])
+    expect(screen.getByText('Awaiting review by the commerce owner.')).toBeInTheDocument()
   })
 
   it('shows the error of the last move', () => {

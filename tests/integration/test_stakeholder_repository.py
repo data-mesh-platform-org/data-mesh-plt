@@ -78,7 +78,7 @@ async def test_list_for_contract_names_who_and_by_whom_in_order(db):
     contract_id = await _contract(db)
     steward = await _user(db, "joao", "DATA_STEWARD")
     ana = await _user(db, "ana")
-    bia = await _user(db, "bia", "DATA_OWNER")
+    bia = await _user(db, "bia", "PLATFORM_ADMIN")
     earlier = datetime.now(tz=timezone.utc) - timedelta(days=2)
     await db.execute(
         "INSERT INTO catalog.contract_stakeholders"
@@ -94,8 +94,8 @@ async def test_list_for_contract_names_who_and_by_whom_in_order(db):
     rows = await PostgresStakeholderRepository(db).list_for_contract(contract_id)
 
     assert [(r.username, r.role, r.assigned_by_username) for r in rows] == [
-        ("bia", "DATA_OWNER", ""),
-        ("ana", "DATA_CONSUMER", "joao"),
+        ("bia", "PLATFORM_ADMIN", ""),
+        ("ana", "USER", "joao"),
     ]
     assert rows[1].user_id == ana
 

@@ -14,7 +14,6 @@ class UpdateDomainUseCase:
         domain_id: uuid.UUID,
         name: str | None = None,
         description: str | None = None,
-        owner_id: uuid.UUID | None = None,
     ) -> Domain | None:
         if name is not None:
             current = await self.repository.get_by_id(domain_id)
@@ -24,5 +23,4 @@ class UpdateDomainUseCase:
             domain_id=domain_id,
             name=name,
             description=description,
-            owner_id=owner_id,
         )

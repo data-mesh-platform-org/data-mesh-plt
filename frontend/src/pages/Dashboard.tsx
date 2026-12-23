@@ -17,7 +17,9 @@ import {
   UserPlusIcon,
   UsersIcon,
 } from '../components/icons'
+import { useWritesSomewhere } from '../hooks/useWritesSomewhere'
 import { STATUS_ORDER, TIER_NAMES, domainColor, type ContractStatus } from '../lib/contracts'
+import { ownersOf } from '../lib/domains'
 import { relativeTime } from '../lib/format'
 import {
   buildAttention,
@@ -25,7 +27,6 @@ import {
   buildRecent,
   countStatuses,
   countTiers,
-  hasMaintainer,
   pct,
   plural,
   type AttentionItem,
@@ -47,7 +48,7 @@ const ATTENTION_ICON: Record<AttentionItem['key'], ReactNode> = {
   review: <AlertIcon size={15} />,
   repo: <RepoIcon size={15} />,
   quality: <ShieldAlertIcon size={15} />,
-  maintainer: <UserPlusIcon size={15} />,
+  owner: <UserPlusIcon size={15} />,
 }
 
 const delay = (s: number): CSSProperties => ({ animationDelay: `${s}s` })
@@ -99,6 +100,7 @@ function Dash() {
 // ─── Header ───────────────────────────────────────────────────────────────────
 
 function Header({ syncedAt }: { syncedAt: number }) {
+  const creates = useWritesSomewhere()
   return (
     <div className="flex animate-enter flex-wrap items-end justify-between gap-4" style={delay(0.04)}>
       <div>
@@ -112,14 +114,18 @@ function Header({ syncedAt }: { syncedAt: number }) {
             Synced {relativeTime(new Date(syncedAt).toISOString()).toLowerCase()}
           </span>
         )}
-        <Link to="/data-contracts/new" className="btn-secondary">
-          <NewContractIcon size={15} />
-          New contract
-        </Link>
-        <Link to="/data-products?new=1" className="btn-primary">
-          <PlusIcon size={15} />
-          New data product
-        </Link>
+        {creates && (
+          <>
+            <Link to="/data-contracts/new" className="btn-secondary">
+              <NewContractIcon size={15} />
+              New contract
+            </Link>
+            <Link to="/data-products?new=1" className="btn-primary">
+              <PlusIcon size={15} />
+              New data product
+            </Link>
+          </>
+        )}
       </div>
     </div>
   )
@@ -162,8 +168,8 @@ function Kpi({
 
 function KpiStrip({ o, counts }: { o: Overview; counts: StatusCounts }) {
   const withRepo = o.products.filter((p) => p.repo_url).length
-  const missingMaintainer = o.domains.filter((d) => !hasMaintainer(d)).length
-  const admins = o.users.filter((u) => u.role === 'admin').length
+  const missingOwner = o.domains.filter((d) => ownersOf(d).length === 0).length
+  const admins = o.users.filter((u) => u.role === 'PLATFORM_ADMIN').length
   return (
     <section
       aria-label="Key figures"
@@ -186,7 +192,7 @@ function KpiStrip({ o, counts }: { o: Overview; counts: StatusCounts }) {
             <span key={d.id} className="h-2 w-2 rounded-sm" style={{ background: domainColor(d.name) }} />
           ))}
         </span>
-        {missingMaintainer === 0 ? 'All with a maintainer' : `${missingMaintainer} without a maintainer`}
+        {missingOwner === 0 ? 'All with an owner' : `${missingOwner} without an owner`}
       </Kpi>
       <Kpi to="/users" icon={<UsersIcon size={14} className="text-tx3" />} label="Users" value={o.users.length} ready={o.ready.users}>
         <span className="flex shrink-0">
@@ -408,19 +414,18 @@ function DomainCardView({ d }: { d: DomainCard }) {
       to="/domains"
       className="flex flex-col gap-3 rounded-[10px] border border-line bg-panel px-4 py-3.5 transition-[border-color,background-color,transform] duration-150 hover:-translate-y-px hover:border-line2 hover:bg-raised"
     >
-      <span className="flex items-center justify-between gap-2">
-        <DomainChip name={d.domain.name} className="!text-[13.5px] font-semibold !text-tx" />
-        {d.noMaintainer && (
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-warn">
-            <span className="h-[5px] w-[5px] rounded-full bg-warn" />
-            No maintainer
-          </span>
-        )}
-      </span>
-      <span className="inline-flex items-center gap-2 text-xs text-tx2">
-        <Avatar name={d.domain.owner_username} size={18} />
-        {d.domain.owner_username}
-      </span>
+      <DomainChip name={d.domain.name} className="!text-[13.5px] font-semibold !text-tx" />
+      {d.owners.length > 0 ? (
+        <span className="inline-flex min-w-0 items-center gap-2 text-xs text-tx2">
+          <Avatar name={d.owners[0]} size={18} />
+          <span className="truncate">{d.owners.join(', ')}</span>
+        </span>
+      ) : (
+        <span className="inline-flex h-[18px] items-center gap-1.5 text-xs text-warn">
+          <span className="h-[5px] w-[5px] rounded-full bg-warn" />
+          No owner
+        </span>
+      )}
       <StatusBar counts={d.counts} total={d.contracts} className="h-1 w-full" />
       <span className="flex gap-3.5 text-xs text-tx3">
         <span>

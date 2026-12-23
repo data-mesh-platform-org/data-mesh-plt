@@ -147,6 +147,15 @@ async def test_member_domain_ids_is_one_query():
 
 
 @pytest.mark.n1
+async def test_domain_roles_is_one_query():
+    from backend.interface.permissions import domain_roles
+
+    db = _db()
+    await domain_roles(uuid.uuid4(), db)
+    assert sum(_calls(db)) == 1
+
+
+@pytest.mark.n1
 async def test_stakeholder_list_is_one_query():
     from backend.infra.repositories.stakeholder_repository import (
         PostgresStakeholderRepository,

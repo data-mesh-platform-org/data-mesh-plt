@@ -4,7 +4,7 @@ import RepositoryPanel from './RepositoryPanel'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAllDomains } from '../../hooks/useDomains'
 import { useMoveToDomainIdentity } from '../../hooks/useDataProducts'
-import { makeDomain, makeProduct } from '../../test/fixtures'
+import { makeDomain, makeMember, makeProduct, makeUser } from '../../test/fixtures'
 import type { DataProduct } from '../../types'
 
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: vi.fn() }))
@@ -17,13 +17,13 @@ vi.mock('./CreateRepositoryModal', () => ({
 
 const PYTHON = { language: 'python', engine: 'pyspark', template: 'pipeline', scaffold_ref: 'v2.0.0' } as const
 
-function renderPanel(over: Partial<DataProduct> = {}, user = { id: 'u1', role: 'DATA_STEWARD' }) {
+function renderPanel(over: Partial<DataProduct> = {}, user = makeUser()) {
   vi.mocked(useAuth).mockReturnValue({ user } as never)
   return render(<RepositoryPanel product={makeProduct({ domain_id: 'd1', ...over })} />)
 }
 
-// Whoever renderPanel signs in by default belongs to the product's domain.
-const members = [{ user_id: 'u1', username: 'ana', role: 'member' as const }]
+// Whoever renderPanel signs in by default is a Steward of the product's domain.
+const members = [makeMember('steward')]
 let mutateAsync: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
@@ -78,12 +78,18 @@ describe('RepositoryPanel', () => {
   })
 
   it('shows no action to someone outside the domain', () => {
-    renderPanel({ repo_url: null }, { id: 'u9', role: 'user' })
+    renderPanel({ repo_url: null }, makeUser({ id: 'u9' }))
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('shows no action to a Member of the domain', () => {
+    vi.mocked(useAllDomains).mockReturnValue({ data: [makeDomain({ members: [makeMember('member')] })] } as never)
+    renderPanel({ repo_url: null })
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   describe('domain identity', () => {
-    const ADMIN = { id: 'admin-1', role: 'PLATFORM_ADMIN' }
+    const ADMIN = makeUser({ id: 'admin-1', role: 'PLATFORM_ADMIN' })
     const SCAFFOLDED = 'https://github.com/org/dp-sales-orders'
 
     it('waits for the domain identity before a repository can be created', () => {

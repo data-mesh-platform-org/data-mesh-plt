@@ -1,7 +1,7 @@
 # Keeping the Platform and Databricks in Step Design
 
 **Date:** 2026-12-22
-**Status:** Approved by the owner (2026-12-22). Delivery 1 is being implemented; deliveries 2 and 3 have no plan yet.
+**Status:** Approved by the owner (2026-12-22). Delivery 1 shipped in `v0.6.3` (#85); deliveries 2 and 3 have no plan yet.
 
 ## Why
 

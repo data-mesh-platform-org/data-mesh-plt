@@ -17,8 +17,8 @@ import {
   switchInput,
   toInput,
 } from './products'
-import { makeDomain, makeInput, makeOutput, makeProduct } from '../test/fixtures'
-import type { ContractSummary } from '../types'
+import { makeDomain, makeInput, makeMember, makeOutput, makeProduct } from '../test/fixtures'
+import type { ContractSummary, UserDomain } from '../types'
 
 const v11: ContractSummary = { title: 'Orders', status: 'active', version: '1.1.0', domain: 'Sales' }
 const v20: ContractSummary = { ...v11, version: '2.0.0' }
@@ -230,59 +230,64 @@ describe('producersByContract', () => {
   })
 })
 
+const ADMIN = { id: 'u9', role: 'PLATFORM_ADMIN' } as const
+const as = (id: string) => ({ id, role: 'USER' }) as const
+
 describe('canManageRepository', () => {
   const domains = [
-    makeDomain({ id: 'd1', owner_id: 'u1', members: [{ user_id: 'u2', username: 'bob', role: 'maintainer' }] }),
+    makeDomain({ id: 'd1', members: [makeMember('owner', 'u1'), makeMember('steward', 'u2'), makeMember('member', 'u3')] }),
+    makeDomain({ id: 'd2', members: [makeMember('owner', 'u3')] }),
   ]
   const product = makeProduct({ domain_id: 'd1' })
 
   it('lets admins and whoever edits the product manage the repository', () => {
-    expect(canManageRepository(product, domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(true)
-    expect(canManageRepository(product, domains, { id: 'u2', role: 'DATA_OWNER' })).toBe(true)
-    expect(canManageRepository(product, domains, { id: 'u2', role: 'DATA_STEWARD' })).toBe(true)
+    expect(canManageRepository(product, domains, ADMIN)).toBe(true)
+    expect(canManageRepository(product, domains, as('u1'))).toBe(true)
+    expect(canManageRepository(product, domains, as('u2'))).toBe(true)
   })
 
-  it('refuses consumers, whoever is not a member of the domain, and signed-out users', () => {
-    expect(canManageRepository(product, domains, { id: 'u2', role: 'DATA_CONSUMER' })).toBe(false)
-    expect(canManageRepository(product, domains, { id: 'u9', role: 'DATA_OWNER' })).toBe(false)
-    // The API reads the members only, so a registered owner outside them is refused.
-    expect(canManageRepository(product, domains, { id: 'u1', role: 'DATA_OWNER' })).toBe(false)
+  it('refuses a Member, an Owner of another domain, outsiders and signed-out users', () => {
+    expect(canManageRepository(product, domains, as('u3'))).toBe(false)
+    expect(canManageRepository(product, domains, as('u8'))).toBe(false)
     expect(canManageRepository(product, domains, null)).toBe(false)
   })
 
   it('refuses deprecated and retired products, even to admins', () => {
     for (const status of ['deprecated', 'retired'] as const) {
-      expect(canManageRepository(makeProduct({ domain_id: 'd1', status }), domains, { id: 'u9', role: 'PLATFORM_ADMIN' })).toBe(false)
+      expect(canManageRepository(makeProduct({ domain_id: 'd1', status }), domains, ADMIN)).toBe(false)
     }
   })
 })
 
 describe('product rights', () => {
-  const as = (role: string) => ({ role })
+  const mine: UserDomain[] = [
+    { id: 'd1', name: 'Sales', role: 'owner' },
+    { id: 'd2', name: 'Risk', role: 'steward' },
+    { id: 'd3', name: 'HR', role: 'member' },
+  ]
+  const user = as('u1')
 
-  it('lets admins and domain owners and stewards create products, never consumers', () => {
-    expect(createsProducts(as('PLATFORM_ADMIN'))).toBe(true)
-    expect(createsProducts(as('DATA_OWNER'))).toBe(true)
-    expect(createsProducts(as('DATA_STEWARD'))).toBe(true)
-    expect(createsProducts(as('DATA_CONSUMER'))).toBe(false)
-    expect(createsProducts(null)).toBe(false)
+  it('lets Owners and Stewards of some domain, and admins, create products', () => {
+    expect(createsProducts(ADMIN, [])).toBe(true)
+    expect(createsProducts(user, [mine[0]])).toBe(true)
+    expect(createsProducts(user, [mine[1]])).toBe(true)
+    expect(createsProducts(user, [mine[2]])).toBe(false)
+    expect(createsProducts(user, [])).toBe(false)
+    expect(createsProducts(null, mine)).toBe(false)
   })
 
-  it('lets owners and stewards edit only the products of their domains', () => {
-    expect(editsProduct(as('PLATFORM_ADMIN'), [], 'd1')).toBe(true)
-    expect(editsProduct(as('DATA_STEWARD'), ['d1'], 'd1')).toBe(true)
-    expect(editsProduct(as('DATA_OWNER'), ['d1'], 'd1')).toBe(true)
-    expect(editsProduct(as('DATA_STEWARD'), ['d2'], 'd1')).toBe(false)
-    expect(editsProduct(as('DATA_CONSUMER'), ['d1'], 'd1')).toBe(false)
-    expect(editsProduct(null, ['d1'], 'd1')).toBe(false)
+  it('judges each product by the role in its own domain', () => {
+    const rights = (domainId: string) => [editsProduct(user, mine, domainId), deletesProduct(user, mine, domainId)]
+    expect(rights('d1')).toEqual([true, true])
+    expect(rights('d2')).toEqual([true, false])
+    expect(rights('d3')).toEqual([false, false])
+    expect(rights('d4')).toEqual([false, false])
   })
 
-  it('lets only the domain owners and admins delete a product', () => {
-    expect(deletesProduct(as('PLATFORM_ADMIN'), [], 'd1')).toBe(true)
-    expect(deletesProduct(as('DATA_OWNER'), ['d1'], 'd1')).toBe(true)
-    expect(deletesProduct(as('DATA_OWNER'), ['d2'], 'd1')).toBe(false)
-    expect(deletesProduct(as('DATA_STEWARD'), ['d1'], 'd1')).toBe(false)
-    expect(deletesProduct(as('DATA_CONSUMER'), ['d1'], 'd1')).toBe(false)
-    expect(deletesProduct(null, ['d1'], 'd1')).toBe(false)
+  it('lets an admin change any product, and no one signed out', () => {
+    expect(editsProduct(ADMIN, [], 'd1')).toBe(true)
+    expect(deletesProduct(ADMIN, [], 'd1')).toBe(true)
+    expect(editsProduct(null, mine, 'd1')).toBe(false)
+    expect(deletesProduct(null, mine, 'd1')).toBe(false)
   })
 })

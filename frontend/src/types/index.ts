@@ -324,7 +324,8 @@ export interface User {
   id: string
   username: string
   email: string
-  role: string
+  // What a person does in a domain comes from their role in it (DomainRole).
+  role: 'PLATFORM_ADMIN' | 'USER'
 }
 
 /** The domain's Databricks principal: `none` until the platform asks for one. */
@@ -334,31 +335,39 @@ export interface Domain {
   id: string
   name: string
   description: string
-  owner_id: string
   created_at: string
   updated_at: string
   identity_status?: IdentityStatus
   databricks_client_id?: string | null
 }
 
+export type DomainRole = 'owner' | 'steward' | 'member'
+
 export interface DomainMember {
   user_id: string
   username: string
-  role: 'maintainer' | 'member'
+  role: DomainRole
+}
+
+/** One of a person's domains, with their role in it. */
+export interface UserDomain {
+  id: string
+  name: string
+  role: DomainRole
 }
 
 export interface DomainWithMembers extends Domain {
-  owner_username: string
   members: DomainMember[]
   contract_count: number
 }
 
-export type DomainAccess = 'admin' | 'owner' | 'maintainer' | 'member' | 'none'
+export type DomainAccess = 'admin' | DomainRole | 'none'
 
 export interface DomainInput {
   name: string
   description: string
-  owner_id: string
+  /** Who owns a new domain; owners change afterwards as members do. */
+  owner_id?: string
 }
 
 // What POST and PUT take: the whole product, ports included.

@@ -2,14 +2,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import Sidebar from './Sidebar'
-import { makeContract, makeDomain, makeProduct, makeUser } from '../test/fixtures'
+import { makeContract, makeDomain, makeProduct, makeUser, makeUserDomain } from '../test/fixtures'
+import type { User, UserDomain } from '../types'
 
 const toggle = vi.fn()
 const logout = vi.fn()
 let theme: 'light' | 'dark' = 'dark'
 
 vi.mock('../contexts/ThemeContext', () => ({ useTheme: () => ({ theme, toggle }) }))
-let role = 'admin'
+let role: User['role'] = 'USER'
+let mine: UserDomain[] = []
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({ user: makeUser({ username: 'ana.ribeiro', role }), logout }),
 }))
@@ -19,7 +21,9 @@ vi.mock('../hooks/useDataProducts', () => ({ useDataProducts: () => ({ data: [ma
 vi.mock('../hooks/useDataContracts', () => ({ useDataContracts: () => ({ data: [makeContract()] }) }))
 vi.mock('../hooks/useDomains', () => ({ useAllDomains: () => ({ data: [makeDomain()] }) }))
 vi.mock('../hooks/useUsers', () => ({ useUsers: () => ({ data: undefined }) }))
-const useAccessRequests = vi.fn((_kind: string, enabled: boolean) => ({ data: enabled ? [{ id: 'r1' }, { id: 'r2' }] : undefined }))
+vi.mock('../hooks/useProfile', () => ({ useUserDomains: () => ({ data: mine }) }))
+// A disabled query keeps what it read before, as when the user has just stopped deciding.
+const useAccessRequests = vi.fn<(kind: string, enabled: boolean) => object>(() => ({ data: [{ id: 'r1' }, { id: 'r2' }] }))
 vi.mock('../hooks/useAccess', () => ({ useAccessRequests: (kind: string, enabled: boolean) => useAccessRequests(kind, enabled) }))
 
 function Where() {
@@ -46,7 +50,8 @@ function renderSidebar(path = '/dashboard') {
 }
 
 beforeEach(() => {
-  role = 'admin'
+  role = 'USER'
+  mine = []
   useAccessRequests.mockClear()
   theme = 'dark'
   toggle.mockClear()
@@ -63,6 +68,7 @@ describe('Sidebar', () => {
   })
 
   it('links the access requests, with no count for someone who decides nothing', () => {
+    mine = [makeUserDomain('steward')]
     renderSidebar()
     expect(screen.getByRole('link', { name: 'Access requests' })).toHaveAttribute('href', '/access-requests')
     expect(useAccessRequests).toHaveBeenCalledWith('inbox', false)
@@ -79,8 +85,14 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: 'Access reconciliation' })).toHaveAttribute('href', '/admin/access')
   })
 
-  it.each(['DATA_OWNER', 'PLATFORM_ADMIN'])('counts the inbox of a decider (%s)', (decider) => {
-    role = decider
+  it('counts the inbox of an Owner', () => {
+    mine = [makeUserDomain('member'), makeUserDomain('owner', { id: 'd2' })]
+    renderSidebar()
+    expect(screen.getByRole('link', { name: /^Access requests\s*2$/ })).toBeInTheDocument()
+  })
+
+  it('counts the inbox of a platform admin', () => {
+    role = 'PLATFORM_ADMIN'
     renderSidebar()
     expect(screen.getByRole('link', { name: /^Access requests\s*2$/ })).toBeInTheDocument()
   })
@@ -91,7 +103,7 @@ describe('Sidebar', () => {
   })
 
   it('creates a contract or a product from the New menu', () => {
-    role = 'DATA_STEWARD'
+    mine = [makeUserDomain('steward')]
     renderSidebar()
     fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Data contract' }))
@@ -102,14 +114,14 @@ describe('Sidebar', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/data-products?new=1')
   })
 
-  it('offers no new product to a consumer', () => {
-    role = 'DATA_CONSUMER'
+  it('offers nothing new to someone who is only a Member', () => {
+    mine = [makeUserDomain('member')]
     renderSidebar()
-    fireEvent.click(screen.getByRole('button', { name: 'New' }))
-    expect(screen.queryByRole('menuitem', { name: 'Data product' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New' })).not.toBeInTheDocument()
   })
 
   it('closes the New menu on Escape and on an outside click', () => {
+    mine = [makeUserDomain('owner')]
     renderSidebar()
     fireEvent.click(screen.getByRole('button', { name: 'New' }))
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -120,9 +132,19 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('shows the signed-in user and toggles the theme', () => {
+  it('names the platform role of the signed-in user', () => {
     renderSidebar()
-    expect(screen.getByRole('link', { name: /ana\.ribeiro/ })).toHaveAttribute('href', '/profile')
+    expect(screen.getByRole('link', { name: /ana\.ribeiro\s*User$/ })).toHaveAttribute('href', '/profile')
+  })
+
+  it('names a platform admin', () => {
+    role = 'PLATFORM_ADMIN'
+    renderSidebar()
+    expect(screen.getByRole('link', { name: /ana\.ribeiro\s*Platform admin$/ })).toBeInTheDocument()
+  })
+
+  it('toggles the theme', () => {
+    renderSidebar()
     fireEvent.click(screen.getByRole('button', { name: 'Switch to light mode' }))
     expect(toggle).toHaveBeenCalledOnce()
   })

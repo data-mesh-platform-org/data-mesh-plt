@@ -7,56 +7,39 @@ import Modal from '../components/ui/Modal'
 import Table, { Column } from '../components/ui/Table'
 import { useAllDomains, useCreateDomain, useUpdateDomain, useDeleteDomain } from '../hooks/useDomains'
 import { useUsers } from '../hooks/useUsers'
-import type { DomainWithMembers, DomainInput, User } from '../types'
+import { PLATFORM_ROLE_LABELS, ownersOf } from '../lib/domains'
+import type { DomainInput, DomainRole, DomainWithMembers, User } from '../types'
+import AccessBadge from '../components/AccessBadge'
 import { Avatar } from '../components/ui/Glyphs'
 import { CheckCircleIcon, ChevronRightIcon, DomainIcon, EditIcon, EyeIcon, EyeOffIcon, LockIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TrashIcon, UserIcon, XCircleIcon } from '../components/icons'
 
-const ROLE_META: Record<
-  string,
-  { label: string; color: string; description: string; permissions: string[] }
-> = {
+const ROLE_META: Record<User['role'], { color: string; description: string; permissions: string[] }> = {
   PLATFORM_ADMIN: {
-    label: 'Platform Admin',
     color: 'bg-bad/15 text-bad',
     description: 'Full control over all platform resources.',
     permissions: [
       'Create and delete users',
-      'Assign any role to any user',
+      'Make someone a platform admin',
       'Create domains and manage all domain memberships',
       'Create, edit, and delete any data contract',
       'Assign stakeholders to any contract',
     ],
   },
-  DATA_OWNER: {
-    label: 'Data Owner',
-    color: 'bg-accent/15 text-accent-fg dark:bg-accent/10 dark:text-accent-fg',
-    description: 'Governs your domain and its data contracts.',
-    permissions: [
-      'Add and remove members within your domain',
-      'Approve, deprecate, retire and delete contracts in your domain',
-      "View published contracts and your domain's drafts",
-    ],
-  },
-  DATA_STEWARD: {
-    label: 'Data Steward',
-    color: 'bg-accent/15 text-accent-fg dark:bg-accent/10 dark:text-accent-fg',
-    description: 'Creates and manages data contracts in your domain.',
-    permissions: [
-      'Create and edit data contracts within your domain',
-      'Submit drafts for review and invite reviewers',
-      "View published contracts and your domain's drafts",
-    ],
-  },
-  DATA_CONSUMER: {
-    label: 'Data Consumer',
+  USER: {
     color: 'bg-raised text-tx2',
-    description: 'Reads every published contract; drafts when invited as a stakeholder.',
+    description: 'What else you may do depends on your role in each domain.',
     permissions: [
       'View every published data contract',
       'View drafts you are invited to review',
-      'View your own profile and domain memberships',
+      'Request access to data products',
     ],
   },
+}
+
+const DOMAIN_ROLE_SUMMARY: Record<DomainRole, string> = {
+  owner: 'Approves and deletes contracts, manages members and decides access requests',
+  steward: 'Creates and edits contracts and products, and submits contracts for review',
+  member: 'Reads published contracts',
 }
 
 type Section = 'role' | 'password' | 'admin-domains' | 'admin-users'
@@ -87,12 +70,7 @@ function RoleSection({ userId }: { userId: string | undefined }) {
   const { data: domains, isLoading } = useUserDomains(userId)
 
   if (!user) return null
-  const role = ROLE_META[user.role] ?? {
-    label: user.role,
-    color: 'bg-raised text-tx2',
-    description: '',
-    permissions: [],
-  }
+  const role = ROLE_META[user.role]
 
   return (
     <div className="space-y-6">
@@ -101,9 +79,7 @@ function RoleSection({ userId }: { userId: string | undefined }) {
           <ShieldIcon size={16} className="text-tx3" />
           <h2 className="font-semibold text-tx">Permissions</h2>
         </div>
-        {role.description && (
-          <p className="text-sm text-tx2">{role.description}</p>
-        )}
+        <p className="text-sm text-tx2">{role.description}</p>
         <ul className="space-y-2">
           {role.permissions.map((p) => (
             <li key={p} className="flex items-start gap-2 text-sm text-tx2">
@@ -128,7 +104,11 @@ function RoleSection({ userId }: { userId: string | undefined }) {
                 <div className="w-7 h-7 rounded-md bg-accent/15 dark:bg-accent/10 flex items-center justify-center shrink-0">
                   <UserIcon size={13} className="text-accent-fg dark:text-accent-fg" />
                 </div>
-                <span className="text-sm text-tx font-medium">{d.name}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-tx">{d.name}</p>
+                  <p className="text-xs text-tx3">{DOMAIN_ROLE_SUMMARY[d.role]}</p>
+                </div>
+                <AccessBadge access={d.role} />
               </li>
             ))}
           </ul>
@@ -319,20 +299,20 @@ function useDomainForm(domain: DomainWithMembers | null, onClose: () => void) {
 
   const [name, setName] = useState(domain?.name ?? '')
   const [description, setDescription] = useState(domain?.description ?? '')
-  const [ownerId, setOwnerId] = useState(domain?.owner_id ?? '')
-  const [ownerSearch, setOwnerSearch] = useState(domain?.owner_username ?? '')
+  const [ownerId, setOwnerId] = useState('')
+  const [ownerSearch, setOwnerSearch] = useState('')
 
   const isEdit = domain !== null
   const mutation = isEdit ? updateDomain : createDomain
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    const data: DomainInput = { name, description, owner_id: ownerId }
+    const data: DomainInput = { name, description }
     try {
       if (isEdit) {
         await updateDomain.mutateAsync({ id: domain.id, ...data })
       } else {
-        await createDomain.mutateAsync(data)
+        await createDomain.mutateAsync({ ...data, owner_id: ownerId })
       }
       onClose()
     } catch {
@@ -379,13 +359,15 @@ function DomainFormModal({
           rows={3}
           required
         />
-        <OwnerSearch
-          value={ownerSearch}
-          selectedId={ownerId}
-          users={users}
-          onChange={(v) => { setOwnerSearch(v); setOwnerId('') }}
-          onSelect={(id, username) => { setOwnerId(id); setOwnerSearch(username) }}
-        />
+        {!isEdit && (
+          <OwnerSearch
+            value={ownerSearch}
+            selectedId={ownerId}
+            users={users}
+            onChange={(v) => { setOwnerSearch(v); setOwnerId('') }}
+            onSelect={(id, username) => { setOwnerId(id); setOwnerSearch(username) }}
+          />
+        )}
 
         {mutation.error && (
           <p className="text-xs text-bad">
@@ -400,7 +382,7 @@ function DomainFormModal({
           <Button
             type="submit"
             loading={mutation.isPending}
-            disabled={!name || !description || !ownerId}
+            disabled={!name || !description || (!isEdit && !ownerId)}
             className="flex-1"
           >
             {isEdit ? 'Save' : 'Create'}
@@ -482,10 +464,10 @@ function AdminDomainsSection() {
       ),
     },
     {
-      key: 'owner',
-      header: 'Owner',
+      key: 'owners',
+      header: 'Owners',
       render: (d: DomainWithMembers) => (
-        <span className="text-tx3">{d.owner_username}</span>
+        <span className="text-tx3">{ownersOf(d).map((o) => o.username).join(', ') || 'No owner'}</span>
       ),
     },
     {
@@ -595,12 +577,7 @@ export default function Profile() {
 
   if (!user) return null
 
-  const role = ROLE_META[user.role] ?? {
-    label: user.role,
-    color: 'bg-raised text-tx2',
-    description: '',
-    permissions: [],
-  }
+  const role = ROLE_META[user.role]
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -615,7 +592,7 @@ export default function Profile() {
           </p>
           <p className="text-sm text-tx3 truncate">{user.email}</p>
           <span className={`mt-1.5 inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${role.color}`}>
-            {role.label}
+            {PLATFORM_ROLE_LABELS[user.role]}
           </span>
         </div>
       </div>
