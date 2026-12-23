@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Finds which deleted domains' principals can go: writes removals.json, the report
-# report.sh sends once the plan is applied, and passes the domains to remove to the
-# next steps as TF_VAR_removable_domains. Run in the stack's directory after init,
+# Finds which deleted domains' principals and schemas can go: writes removals.json, the
+# report report.sh sends once the plan is applied, and passes the domains to remove to
+# the next steps as TF_VAR_removable_domains. Run in the stack's directory after init,
 # before the plan. Needs PLATFORM_API_URL, TF_VAR_platform_token, DATABRICKS_HOST and
 # an az session.
 set -euo pipefail

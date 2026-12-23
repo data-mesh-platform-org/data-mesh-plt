@@ -18,6 +18,8 @@ class RemovedDomain:
 
     id: uuid.UUID
     name: str
+    # None when it was deleted before domains had schemas of their own.
+    schema_name: str | None
 
 
 class Domain:
@@ -32,6 +34,7 @@ class Domain:
         updated_at: datetime | None = None,
         databricks_identity: dict | None = None,
         identity_requested_at: datetime | None = None,
+        schema_name: str = "",
     ):
         self.id = id
         self.name = name
@@ -43,6 +46,9 @@ class Domain:
         # {"dev": {"client_id": ...}} once the identity workflow reports it.
         self.databricks_identity = databricks_identity
         self.identity_requested_at = identity_requested_at
+        # Its schemas in Unity Catalog are b_, s_ and g_ plus this. It comes from the
+        # name the domain was created with, and stays when the domain is renamed.
+        self.schema_name = schema_name
 
     def role_of(self, user_id: uuid.UUID) -> DomainRole | None:
         """The person's role here; None when they are not a member."""

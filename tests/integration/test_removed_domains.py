@@ -13,8 +13,7 @@ from tests.integration.odps_schema import (
     DATABASE_URL,
     REMOVED_DOMAINS_SQL,
     requires_database,
-    run_removed_domains,
-    with_people,
+    with_domains,
 )
 
 pytestmark = requires_database
@@ -26,8 +25,7 @@ async def conn():
     tx = conn.transaction()
     await tx.start()
     try:
-        await with_people(conn)
-        await run_removed_domains(conn)
+        await with_domains(conn)
         yield conn
     finally:
         await tx.rollback()
@@ -57,7 +55,9 @@ async def test_deleting_a_domain_records_it(conn, repo, admin):
     domain = await repo.create("Meu Coração", "", None)
     assert await repo.delete(domain.id, admin) is True
     assert await repo.get_by_id(domain.id) is None
-    assert await repo.list_removed() == [RemovedDomain(domain.id, "Meu Coração")]
+    assert await repo.list_removed() == [
+        RemovedDomain(domain.id, "Meu Coração", "meu_coracao")
+    ]
     row = await _record(conn, domain.id)
     assert (row["removed_by"], row["cleared_at"]) == (admin, None)
     assert row["removed_at"] is not None
@@ -86,7 +86,7 @@ async def test_a_held_domain_stays_listed_with_what_it_holds(conn, repo, admin):
     domain = await repo.create("Risco", "", None)
     await repo.delete(domain.id, admin)
     assert await repo.record_removal(domain.id, False, ["schema dev.risco_x"]) is True
-    assert await repo.list_removed() == [RemovedDomain(domain.id, "Risco")]
+    assert await repo.list_removed() == [RemovedDomain(domain.id, "Risco", "risco")]
     row = await _record(conn, domain.id)
     assert json.loads(row["holds"]) == ["schema dev.risco_x"]
 

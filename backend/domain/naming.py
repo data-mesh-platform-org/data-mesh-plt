@@ -12,3 +12,8 @@ def slugify(text: str) -> str:
     # NFKD splits a letter from its accents, which are then dropped.
     unaccented = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", text))
     return re.sub(r"[^a-z0-9]+", "-", unaccented.lower()).strip("-")
+
+
+def snake(text: str) -> str:
+    """The slug as Unity Catalog names are written: 'exposicao_de_credito'."""
+    return slugify(text).replace("-", "_")

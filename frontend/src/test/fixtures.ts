@@ -132,6 +132,7 @@ export function makeDomain(over: Partial<DomainWithMembers> = {}): DomainWithMem
     updated_at: '2026-01-01T00:00:00Z',
     identity_status: 'ready',
     databricks_client_id: 'app-sales',
+    schema_name: 'sales',
     ...over,
   }
 }

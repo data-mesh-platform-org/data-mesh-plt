@@ -27,8 +27,9 @@ from tests.integration.odps_schema import (
     DOMAIN_ROLES_SQL,
     before_domain_roles,
     requires_database,
+    run_access_requests,
     run_domain_roles,
-    with_access_requests,
+    with_domains,
     with_people,
 )
 
@@ -208,7 +209,8 @@ class Api:
 
 @pytest.fixture
 async def api(conn):
-    await with_access_requests(conn)
+    await with_domains(conn)
+    await run_access_requests(conn)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport, base_url="http://test/api/v1"
@@ -406,7 +408,7 @@ async def _waits_for_a_lock(watcher, conn):
 
 async def test_two_owners_leaving_at_once_leave_one(connect):
     first, second, watcher = [await connect() for _ in range(3)]
-    await with_people(watcher)
+    await with_domains(watcher)
     domain = await PostgresDomainRepository(watcher).create("Risco", "", None)
     olga, ana = [await _person(watcher, name) for name in ("olga", "ana")]
     for person in (olga, ana):

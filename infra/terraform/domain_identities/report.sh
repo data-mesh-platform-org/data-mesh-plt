@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Reports to the platform what the applied stack holds: each domain principal's
 # client id (PUT .../internal/domains/<id>/identity), then, for each deleted domain,
-# that its principal is gone or what keeps it (PUT .../internal/domains/<id>/removal,
-# from check_removed.sh's removals.json). Idempotent, so every run reports every
-# domain and a lost report heals on the next one. Needs PLATFORM_API_URL and
+# that its principal and schemas are gone or what keeps them
+# (PUT .../internal/domains/<id>/removal, from check_removed.sh's removals.json).
+# Idempotent, so every run reports every domain and a lost report heals on the next
+# one. Needs PLATFORM_API_URL and
 # PLATFORM_TOKEN; run in the stack's directory after the apply.
 set -euo pipefail
 
@@ -31,6 +32,6 @@ jq -c 'to_entries[]' removals.json | while read -r entry; do
   if [ "$(jq -r .value.cleared <<<"$entry")" = "true" ]; then
     echo "removed $id"
   else
-    echo "::warning::Deleted domain $id keeps its principal, which still owns: $(jq -r '.value.holds | join(", ")' <<<"$entry")"
+    echo "::warning::Deleted domain $id keeps its principal and schemas, which still hold: $(jq -r '.value.holds | join(", ")' <<<"$entry")"
   fi
 done

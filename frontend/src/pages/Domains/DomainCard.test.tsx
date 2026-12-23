@@ -9,6 +9,7 @@ const domain: DomainWithMembers = {
   description: 'Core analytics domain',
   members: [{ user_id: 'user-bob', username: 'bob', role: 'member' }],
   contract_count: 3,
+  schema_name: 'sales',
   created_at: '2024-01-01T00:00:00Z',
   updated_at: '2024-01-01T00:00:00Z',
 }

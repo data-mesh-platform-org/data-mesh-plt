@@ -12,7 +12,7 @@ variable "platform_token" {
 variable "removable_domains" {
   type        = list(string)
   default     = []
-  description = "Ids of the domains deleted in the platform whose principal owns nothing (removable.py). An id the platform does not list as deleted is ignored."
+  description = "Ids of the domains deleted in the platform whose principal and schemas hold nothing (removable.py). An id the platform does not list as deleted is ignored."
 }
 
 variable "databricks_account_id" {

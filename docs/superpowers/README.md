@@ -37,6 +37,7 @@ Last checked on 2026-12-15 against `develop` at `bf85ee2`. The latest release is
 | 2026-12-22 | [Domain roles and join requests](specs/2026-12-22-domain-roles-and-join-requests-design.md) | [roles](plans/2026-12-22-domain-roles.md); the others follow | Approved; Part A implemented; **Part B in review**; Parts C, D and E have no plan yet | #83; #87 open | v0.6.2 (Part A) |
 | 2026-12-22 | [Keeping the platform and Databricks in step](specs/2026-12-22-databricks-drift-design.md) | [1](plans/2026-12-22-removed-domains.md) | Delivery 1 implemented; deliveries 2 and 3 have no plan yet | #85 | v0.6.3 |
 | 2026-12-22 | [A product's domain is fixed once it has a repository](specs/2026-12-22-lock-product-domain-design.md) | none (small spec) | Implemented; **in review** | #90 open | — |
+| 2026-12-23 | [Bronze, silver and gold schemas per domain](specs/2026-12-23-domain-layer-schemas-design.md) | [1](plans/2026-12-23-domain-layer-schemas-1.md) | Approved; delivery 1 implemented, **in review**; deliveries 2, 3 and 4 have no plan yet | #92 open | — |
 
 ## Open Work
 

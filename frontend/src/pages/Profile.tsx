@@ -8,8 +8,10 @@ import Table, { Column } from '../components/ui/Table'
 import { useAllDomains, useCreateDomain, useUpdateDomain, useDeleteDomain } from '../hooks/useDomains'
 import { useUsers } from '../hooks/useUsers'
 import { PLATFORM_ROLE_LABELS, ownersOf } from '../lib/domains'
+import { schemaNameFor } from '../lib/layers'
 import type { DomainInput, DomainRole, DomainWithMembers, User } from '../types'
 import AccessBadge from '../components/AccessBadge'
+import LayerSchemas from '../components/LayerSchemas'
 import { Avatar } from '../components/ui/Glyphs'
 import { CheckCircleIcon, ChevronRightIcon, DomainIcon, EditIcon, EyeIcon, EyeOffIcon, LockIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TrashIcon, UserIcon, XCircleIcon } from '../components/icons'
 
@@ -337,6 +339,7 @@ function DomainFormModal({
     ownerId, setOwnerId, ownerSearch, setOwnerSearch,
     mutation, isEdit, handleSubmit,
   } = useDomainForm(domain, onClose)
+  const schemaName = isEdit ? '' : schemaNameFor(name)
 
   return (
     <Modal
@@ -352,6 +355,16 @@ function DomainFormModal({
           onChange={(e) => setName(e.target.value)}
           required
         />
+        {schemaName && (
+          <div className="space-y-2 rounded-lg border border-line p-3">
+            <p className="text-xs font-medium text-tx2">Databricks schemas</p>
+            <LayerSchemas schemaName={schemaName} />
+            <p className="text-xs text-tx3">
+              Created with the domain, in the catalogs dev, pre and pro. These names do not
+              change later, even if you rename the domain.
+            </p>
+          </div>
+        )}
         <Textarea
           label="Description"
           value={description}

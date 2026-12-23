@@ -3,6 +3,7 @@ import { useUpdateDomain } from '../../hooks/useDomains'
 import { governs, ownersOf } from '../../lib/domains'
 import type { DomainWithMembers, DomainAccess } from '../../types'
 import AccessBadge from '../../components/AccessBadge'
+import LayerSchemas from '../../components/LayerSchemas'
 import Button from '../../components/ui/Button'
 import Modal from '../../components/ui/Modal'
 import { Input, Textarea } from '../../components/ui/Input'
@@ -131,6 +132,11 @@ function PanelContent({ domain, access, onClose }: DomainPanelProps) {
       </p>
 
       <Owners domain={domain} />
+
+      <div>
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-tx3 mb-2">Databricks schemas</p>
+        <LayerSchemas schemaName={domain.schema_name} />
+      </div>
 
       {/* Keyed by domain, so nothing typed or refused in one shows in the next. The
           prefixes keep the two siblings' keys apart: equal keys leave old rows behind. */}

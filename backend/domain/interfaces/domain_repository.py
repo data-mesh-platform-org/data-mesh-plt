@@ -36,8 +36,8 @@ class IDomainRepository(ABC):
     async def create(
         self, name: str, description: str, owner_id: uuid.UUID | None
     ) -> Domain:
-        """With that person, if any, as its Owner. Raises UnknownUser, and creates
-        nothing."""
+        """With that person, if any, as its Owner, and the schema name its name
+        gives. Raises UnknownUser, and creates nothing."""
 
     @abstractmethod
     async def get_by_id(self, domain_id: uuid.UUID) -> Domain | None: ...

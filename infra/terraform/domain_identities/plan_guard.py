@@ -1,11 +1,11 @@
 """Decides what the identity workflow may do with a Terraform plan.
 
-A principal owns its products' schemas, and an empty or wrong domain list from the
-platform must never take them away. So every replace is refused, and every delete
-except those of a removable domain: one deleted in the platform, whose principal owns
-nothing (removable.py). A plan that changes something that already exists (a renamed
-domain renames its principal) waits for a reviewer. A plan that only creates, removes
-those domains or updates the stack's outputs applies on its own.
+A domain's schemas hold its data and its principal owns them, and an empty or wrong
+domain list from the platform must never take them away. So every replace is refused,
+and every delete except those of a removable domain: one deleted in the platform that
+holds nothing (removable.py). A plan that changes something that already exists (a
+renamed domain renames its principal) waits for a reviewer. A plan that only creates,
+removes those domains or updates the stack's outputs applies on its own.
 
     python plan_guard.py plan.json '["<domain id>"]'
 
@@ -29,6 +29,8 @@ _PER_DOMAIN = (
     "databricks_group_member.domain",
     "databricks_mws_permission_assignment.domain",
 )
+# Its bronze, silver and gold schemas, keyed "<domain id>/<catalog>/<layer>".
+_SCHEMAS = "databricks_schema.domain"
 
 
 class Verdict(NamedTuple):
@@ -41,6 +43,7 @@ class Verdict(NamedTuple):
 
 def classify(plan: dict, removable: Collection[str] = ()) -> Verdict:
     may_go = {f'{resource}["{d}"]' for resource in _PER_DOMAIN for d in removable}
+    schemas_may_go = tuple(f'{_SCHEMAS}["{d}/' for d in removable)
     blocked: list[str] = []
     review: list[str] = []
     creates: list[str] = []
@@ -48,7 +51,8 @@ def classify(plan: dict, removable: Collection[str] = ()) -> Verdict:
     for change in plan.get("resource_changes", []):
         actions = change.get("change", {}).get("actions", [])
         address = change.get("address", "?")
-        if actions == ["delete"] and address in may_go:
+        goes = address in may_go or address.startswith(schemas_may_go)
+        if actions == ["delete"] and goes:
             removes.append(address)
         elif "delete" in actions:
             blocked.append(address)

@@ -98,6 +98,7 @@ def _domain_to_response(domain: Domain) -> DomainWithMembersResponse:
         updated_at=domain.updated_at,
         identity_status=status,
         databricks_client_id=dev_client_id(domain.databricks_identity),
+        schema_name=domain.schema_name,
     )
 
 
