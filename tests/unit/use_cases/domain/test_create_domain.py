@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-from backend.domain.entities.domain import Domain
+from backend.domain.entities.domain import Domain, RemovedDomain
 from backend.domain.interfaces.domain_repository import UnknownUser
 from backend.use_cases.domain.create import CreateDomainUseCase
 from backend.use_cases.domain.names import DomainNameTaken
@@ -72,3 +72,29 @@ async def test_create_domain_says_when_its_owner_is_unknown():
     with pytest.raises(HTTPException) as exc:
         await CreateDomainUseCase(repo).execute(name="Sales", owner_id=uuid.uuid4())
     assert (exc.value.status_code, exc.value.detail) == (404, "User not found")
+
+
+async def test_create_domain_refuses_the_schemas_of_a_renamed_domain():
+    # Created as "Riscos": its schemas keep that name.
+    repo = AsyncMock()
+    repo.list.return_value = [
+        Domain(id=uuid.uuid4(), name="Crédito", schema_name="riscos")
+    ]
+    with pytest.raises(DomainNameTaken, match="'Crédito'.*g_riscos"):
+        await CreateDomainUseCase(repo).execute(name="Riscos")
+    repo.create.assert_not_awaited()
+
+
+async def test_create_domain_waits_for_the_schemas_of_a_deleted_one():
+    repo = AsyncMock()
+    repo.list_removed.return_value = [RemovedDomain(uuid.uuid4(), "Riscos", "riscos")]
+    with pytest.raises(DomainNameTaken, match="deleted domain 'Riscos'.*g_riscos"):
+        await CreateDomainUseCase(repo).execute(name="riscos")
+    repo.create.assert_not_awaited()
+
+
+async def test_create_domain_ignores_a_deleted_one_that_never_had_schemas():
+    repo = AsyncMock()
+    repo.list_removed.return_value = [RemovedDomain(uuid.uuid4(), "Riscos", None)]
+    await CreateDomainUseCase(repo).execute(name="Riscos")
+    repo.create.assert_awaited_once()

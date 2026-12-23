@@ -268,6 +268,21 @@ OIDC token of its domain's product repositories in the `dev` environment
 (`sub = repository_owner_id:359737315:repo_property_dmplt_domain:<domain id>:environment:dev`,
 §5), is a member of `dmplt-domain-principals-dev` and is assigned to the workspace.
 
+Each domain also has three schemas in every catalog (`dev`, `pre` and `pro`), empty until
+a product writes to them:
+
+| Schema | Holds |
+|---|---|
+| `b_<domain>` | bronze: data and files as they arrived |
+| `s_<domain>` | silver: working tables of the domain's products |
+| `g_<domain>` | gold: the tables of the domain's data contracts |
+
+`<domain>` is `catalog.domains.schema_name`, taken from the name the domain was created
+with. Renaming the domain does not change it: a new name would be a new schema. The
+domain's principal owns its schemas in `dev`, which takes no grant. In `pre` and `pro` no
+domain has a principal yet, so `dmplt-admin` owns them. Do not add `databricks_grants` to
+them: it is authoritative and would remove the access the platform gives to readers.
+
 **How it runs.** `.github/workflows/domain-identities.yml`, never by hand in normal
 operation. The platform dispatches it when a domain is created or deleted (and on an
 admin's retry); a daily run and every push to `main` touching the stack reconcile. It:
@@ -276,9 +291,9 @@ admin's retry); a daily run and every push to `main` touching the stack reconcil
    GitHub OIDC token for the API's audience, which the platform accepts only from
    this workflow on `main`. The list includes the domains deleted in the platform,
    marked `removed`, until their principal is gone;
-2. checks what each deleted domain's principal still owns (`check_removed.sh`,
-   `removable.py`): schemas, and jobs it created or runs. Those that own nothing
-   leave the stack;
+2. checks what each deleted domain still holds (`check_removed.sh`, `removable.py`):
+   anything in its bronze, silver and gold schemas, any other schema its principal owns,
+   and jobs it created or runs. Those that hold nothing leave the stack;
 3. plans, and `plan_guard.py` classifies the plan: **blocked** when anything else
    would be deleted, or anything replaced (the job fails), **review** when an
    existing principal, policy or membership would change (a renamed domain renames
@@ -289,8 +304,8 @@ admin's retry); a daily run and every push to `main` touching the stack reconcil
    `identity_reviewer`), then is planned, guarded and applied again;
 5. reports every domain's client id to the platform
    (`PUT /api/v1/internal/domains/{id}/identity`), so the domain shows "Identity
-   ready" and its repositories can be created, and what became of each deleted
-   domain's principal (`PUT /api/v1/internal/domains/{id}/removal`).
+   ready" (its schemas exist by then) and its repositories can be created, and what
+   became of each deleted domain's principal (`PUT /api/v1/internal/domains/{id}/removal`).
 
 Both jobs sign in to Azure as `dmplt-admin` through federated credentials on the
 environments `domain-identities` and `domain-identities-review`
@@ -299,16 +314,21 @@ state account (`platform/grant-ci-permissions.sh`, grant 2b). The domain list's
 token is stored in this stack's state by the `http` data source; it expires within
 minutes and opens only the domain list.
 
-**When a principal is removed.** Only when the platform recorded its domain's deletion
-and it owns nothing. A principal owns the schemas its products created, and an empty or
-wrong domain list must not take them away, so a domain that is merely missing from the
-list keeps its principal and its run is blocked. The guard is the only barrier: Terraform's
+**When a principal and its schemas are removed.** Only when the platform recorded the
+domain's deletion and nothing is left in them. They hold the products' tables, and an
+empty or wrong domain list must not take those away, so a domain that is merely missing
+from the list keeps everything and its run is blocked. The guard is the only barrier: Terraform's
 `prevent_destroy` allows no exception. The stack cannot be planned from a laptop, since the
 platform answers the domain list only to the workflow.
 
-**A deleted domain that still owns something** keeps its principal and blocks nobody. Each
-run warns with what it owns. Transfer those schemas to another owner or drop them, delete
-or take over those jobs, and the next run removes the principal.
+**A deleted domain that still holds something** keeps its principal and its schemas, and
+blocks nobody. Each run warns with what is left, such as `schema dev.g_riscos (3 tables)`.
+Drop or move what is in them, transfer or drop any other schema, delete or take over
+those jobs, and the next run removes the rest. Until then no new domain may take its name.
+
+**A schema that already exists** fails the apply, which names it. Drop it if it is empty, or
+rename it (`databricks schemas update dev.g_riscos --new-name <other>`), and run the
+workflow again.
 
 **A blocked run** means a domain left the list with no recorded deletion: deleted before
 the platform recorded deletions (v0.6.2 and earlier), or straight in the database. Find out
@@ -316,17 +336,24 @@ why first. If the domain is really gone, record its deletion in the platform's d
 and run the workflow again:
 
 ```sql
-INSERT INTO catalog.removed_domains (id, name) VALUES ('<domain id>', '<name>');
+INSERT INTO catalog.removed_domains (id, name, schema_name)
+VALUES ('<domain id>', '<name>', '<its schemas'' name, without b_, s_ or g_>');
 ```
 
-Without access to the database, remove its principal by hand:
+Without `schema_name`, a domain with tables stays blocked: the stack plans to delete its
+schemas. The run also blocks when the platform is rolled back to a version that does not
+list `schema_name` (v0.7.0 and earlier); it recovers on its own with the next version.
 
-1. Transfer the schemas the principal owns in `dev` to another owner, or drop them.
-2. `terraform state rm` its four resources (`databricks_service_principal.domain`,
+Without access to the database, remove it by hand:
+
+1. Transfer the schemas the principal owns in `dev` to another owner, or drop them. In
+   `pre` and `pro`, drop its `b_`, `s_` and `g_` schemas if they are empty.
+2. `terraform state rm` its resources (`databricks_service_principal.domain`,
    `databricks_service_principal_federation_policy.domain`,
    `databricks_group_member.domain`, `databricks_mws_permission_assignment.domain`,
-   each `["<domain id>"]`), from `domain_identities/` with `az login` as an account
-   admin.
+   each `["<domain id>"]`, and the nine
+   `databricks_schema.domain["<domain id>/<catalog>/<layer>"]`), from
+   `domain_identities/` with `az login` as an account admin.
 3. Delete the principal in the Databricks account console.
 4. Run the workflow. Its apply takes the domain out of the stack's `identities` output,
    which `terraform state rm` leaves as it was.

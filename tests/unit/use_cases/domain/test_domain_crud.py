@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import HTTPException
 
-from backend.domain.entities.domain import Domain, DomainMember
+from backend.domain.entities.domain import Domain, DomainMember, RemovedDomain
 from backend.domain.value_objects.domain_role import DomainRole
 from backend.use_cases.domain.delete import DeleteDomainUseCase
 from backend.use_cases.domain.list import ListDomainsUseCase
@@ -193,3 +193,15 @@ async def test_the_only_owner_may_be_named_owner_again():
 @pytest.mark.parametrize("roles", [{ANA: DomainRole.OWNER}, {}, None])
 async def test_removing_someone_who_is_not_a_member_changes_nothing(roles):
     await _step_down(_with_roles(roles), None)
+
+
+async def test_renaming_a_domain_takes_no_schemas():
+    # It keeps its own, so whose schemas carry the new name does not matter.
+    repo = AsyncMock()
+    domain = Domain(id=uuid.uuid4(), name="Sales", schema_name="sales")
+    renamed = Domain(id=uuid.uuid4(), name="Crédito", schema_name="riscos")
+    repo.get_by_id.return_value = domain
+    repo.list.return_value = [domain, renamed]
+    repo.list_removed.return_value = [RemovedDomain(uuid.uuid4(), "Riscos", "riscos")]
+    await UpdateDomainUseCase(repo).execute(domain_id=domain.id, name="Riscos")
+    repo.update.assert_awaited_once()

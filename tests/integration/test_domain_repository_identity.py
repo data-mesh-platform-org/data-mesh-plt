@@ -9,33 +9,11 @@ import pytest
 from backend.infra.repositories.domain_repository import PostgresDomainRepository
 from tests.integration.odps_schema import (
     DATABASE_URL,
-    before_plan_1,
     requires_database,
-    run_domain_identity,
+    with_domains,
 )
 
 pytestmark = requires_database
-
-# The domain columns and tables the repository's rich SELECT joins, as the
-# earlier migrations leave them.
-_DOMAIN_DDL = """
-CREATE SCHEMA IF NOT EXISTS iam;
-CREATE TABLE iam.users (
-    id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name TEXT NOT NULL
-);
-ALTER TABLE catalog.domains
-    ADD COLUMN description TEXT NOT NULL DEFAULT '',
-    ADD COLUMN owner_id UUID REFERENCES iam.users(id),
-    ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
-CREATE TABLE catalog.domain_members (
-    domain_id UUID NOT NULL REFERENCES catalog.domains(id) ON DELETE CASCADE,
-    user_id   UUID NOT NULL REFERENCES iam.users(id) ON DELETE CASCADE,
-    role      TEXT NOT NULL DEFAULT 'member',
-    PRIMARY KEY (domain_id, user_id)
-);
-"""
 
 
 @pytest.fixture
@@ -44,9 +22,7 @@ async def repo():
     tx = conn.transaction()
     await tx.start()
     try:
-        await before_plan_1(conn)
-        await conn.execute(_DOMAIN_DDL)
-        await run_domain_identity(conn)
+        await with_domains(conn)
         yield PostgresDomainRepository(conn)
     finally:
         await tx.rollback()

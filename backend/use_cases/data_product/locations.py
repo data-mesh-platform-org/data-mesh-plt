@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from backend.domain.naming import slugify
+from backend.domain.naming import slugify, snake
 
 if TYPE_CHECKING:
     import uuid
@@ -39,10 +39,6 @@ class TableLocation(NamedTuple):
     columns: list[dict]
     # Target to `catalog.schema.table`; empty when nothing says where.
     locations: dict[str, str]
-
-
-def snake(text: str) -> str:
-    return slugify(text).replace("-", "_")
 
 
 def schema_name(domain: str, name: str) -> str:

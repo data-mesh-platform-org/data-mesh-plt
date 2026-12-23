@@ -36,16 +36,26 @@ class StubVerifier:
         return {"repository_id": "1087487046"}
 
 
-def _domain(domain_id, name) -> Domain:
-    return Domain(id=domain_id, name=name, created_at=NOW, updated_at=NOW)
+def _domain(domain_id, name, schema_name) -> Domain:
+    return Domain(
+        id=domain_id,
+        name=name,
+        schema_name=schema_name,
+        created_at=NOW,
+        updated_at=NOW,
+    )
 
 
 @pytest.fixture
 def repo():
     repo = AsyncMock()
-    repo.list.return_value = [_domain(RISCO, "Risco"), _domain(COBRANCA, "Cobrança")]
+    repo.list.return_value = [
+        _domain(RISCO, "Risco", "risco"),
+        # Created as "Recuperação": its schemas kept that name.
+        _domain(COBRANCA, "Cobrança", "recuperacao"),
+    ]
     repo.list_removed.return_value = []
-    repo.get_by_id.return_value = _domain(RISCO, "Risco")
+    repo.get_by_id.return_value = _domain(RISCO, "Risco", "risco")
     repo.set_identity.return_value = True
     repo.record_removal.return_value = True
     return repo
@@ -73,12 +83,22 @@ def client(repo, verifier, spies):
     app.dependency_overrides.clear()
 
 
-def test_list_domains_returns_ids_and_slugs(client, verifier):
+def test_list_domains_returns_what_the_stack_names_things_after(client, verifier):
     response = client.get("/api/v1/internal/domains", headers=BEARER)
     assert response.status_code == 200
     assert response.json() == [
-        {"id": str(RISCO), "slug": "risco", "removed": False},
-        {"id": str(COBRANCA), "slug": "cobranca", "removed": False},
+        {
+            "id": str(RISCO),
+            "slug": "risco",
+            "schema_name": "risco",
+            "removed": False,
+        },
+        {
+            "id": str(COBRANCA),
+            "slug": "cobranca",
+            "schema_name": "recuperacao",
+            "removed": False,
+        },
     ]
     assert verifier.calls == [("a-github-actions-token", "domain-identities.yml")]
 
@@ -193,10 +213,17 @@ def test_verifier_raising_401(client, verifier, repo):
     repo.record_removal.assert_not_awaited()
 
 
-def test_deleted_domains_are_listed_as_removed(client, repo):
-    repo.list_removed.return_value = [RemovedDomain(GONE, "Meu Coração")]
+# None: deleted before domains had schemas of their own.
+@pytest.mark.parametrize("schema_name", ["meu_coracao", None])
+def test_deleted_domains_are_listed_as_removed(client, repo, schema_name):
+    repo.list_removed.return_value = [RemovedDomain(GONE, "Meu Coração", schema_name)]
     listed = client.get("/api/v1/internal/domains", headers=BEARER).json()
-    assert listed[-1] == {"id": str(GONE), "slug": "meu-coracao", "removed": True}
+    assert listed[-1] == {
+        "id": str(GONE),
+        "slug": "meu-coracao",
+        "schema_name": schema_name,
+        "removed": True,
+    }
     assert [d["removed"] for d in listed] == [False, False, True]
 
 

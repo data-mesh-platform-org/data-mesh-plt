@@ -339,6 +339,8 @@ export interface Domain {
   updated_at: string
   identity_status?: IdentityStatus
   databricks_client_id?: string | null
+  /** Its Databricks schemas are b_, s_ and g_ plus this; a new name does not change it. */
+  schema_name: string
 }
 
 export type DomainRole = 'owner' | 'steward' | 'member'

@@ -51,6 +51,19 @@ describe('DomainsList', () => {
     expect({ listed: listed(), adds: adds(), edits: edits() }).toEqual(expected)
   })
 
+  it("lists the domain's own schemas, whatever its name is now", async () => {
+    vi.mocked(get).mockImplementation(async (path: string) =>
+      path === '/users' ? [] : [makeDomain({ name: 'Sales', schema_name: 'vendas' })],
+    )
+    await openSales('u9')
+    const schemas = within(screen.getAllByRole('list', { name: 'Databricks schemas' })[0])
+    expect(schemas.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Bronzeb_vendas',
+      'Silvers_vendas',
+      'Goldg_vendas',
+    ])
+  })
+
   it('counts and filters the domains by the role in each', async () => {
     await openSales('u2')
     const tabs = (name: string) => screen.queryAllByRole('button', { name })

@@ -36,12 +36,17 @@ async def list_domains_for_identities(
     _claims: dict = Depends(domain_identities_caller),
     repo=Depends(get_domain_repository),
 ):
-    """The domains the identity stack keeps a Databricks principal for, then the
-    deleted ones whose principal is still to be removed: a domain merely missing
-    from this list keeps its principal."""
+    """The domains the identity stack keeps a Databricks principal and schemas for,
+    then the deleted ones whose principal is still to be removed: a domain merely
+    missing from this list keeps them."""
     live, gone = await repo.list(), await repo.list_removed()
     return [
-        InternalDomainResponse(id=str(d.id), slug=slugify(d.name), removed=removed)
+        InternalDomainResponse(
+            id=str(d.id),
+            slug=slugify(d.name),
+            schema_name=d.schema_name,
+            removed=removed,
+        )
         for domains, removed in ((live, False), (gone, True))
         for d in domains
     ]
