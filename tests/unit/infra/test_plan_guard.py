@@ -1,6 +1,6 @@
 """The guard between the identity stack's plan and its apply: delete only for a
-domain deleted in the platform whose principal owns nothing, review every change to
-something that exists, apply the rest on its own."""
+domain deleted in the platform that holds nothing, review every change to something
+that exists, apply the rest on its own."""
 
 import json
 import subprocess
@@ -18,6 +18,7 @@ SP = "databricks_service_principal.domain"
 POLICY = "databricks_service_principal_federation_policy.domain"
 MEMBER = "databricks_group_member.domain"
 ASSIGNMENT = "databricks_mws_permission_assignment.domain"
+SCHEMA = "databricks_schema.domain"
 
 
 def _change(address: str, *actions: str) -> dict:
@@ -88,14 +89,21 @@ def test_any_delete_blocks_even_with_creates():
 def _removal(domain: str) -> list[dict]:
     """The plan's changes for a domain that leaves the stack."""
     return [
-        _change(f'{resource}["{domain}"]', "delete")
-        for resource in (SP, POLICY, MEMBER, ASSIGNMENT)
+        *(
+            _change(f'{resource}["{domain}"]', "delete")
+            for resource in (SP, POLICY, MEMBER, ASSIGNMENT)
+        ),
+        *(
+            _change(f'{SCHEMA}["{domain}/{catalog}/{layer}"]', "delete")
+            for catalog in ("dev", "pre", "pro")
+            for layer in ("bronze", "silver", "gold")
+        ),
     ]
 
 
 def test_a_removable_domain_goes_on_its_own():
     verdict = classify(_plan(*_removal("d1")), ["d1"])
-    assert (verdict.blocked, len(verdict.removes)) == ([], 4)
+    assert (verdict.blocked, len(verdict.removes)) == ([], 13)
     assert word(verdict) == "auto"
 
 
@@ -105,9 +113,16 @@ def test_a_domain_missing_without_a_recorded_deletion_is_blocked():
     assert word(verdict) == "blocked"
 
 
-def test_a_replace_is_blocked_even_for_a_removable_domain():
-    plan = _plan(_change(f'{SP}["d1"]', "delete", "create"))
+@pytest.mark.parametrize("address", [f'{SP}["d1"]', f'{SCHEMA}["d1/dev/gold"]'])
+def test_a_replace_is_blocked_even_for_a_removable_domain(address):
+    plan = _plan(_change(address, "delete", "create"))
     assert word(classify(plan, ["d1"])) == "blocked"
+
+
+def test_schemas_a_platform_without_schema_names_leaves_out_are_blocked():
+    """An older version of the platform lists the domain, but not its schemas."""
+    schemas = _removal("d1")[4:]
+    assert word(classify(_plan(*schemas))) == "blocked"
 
 
 @pytest.mark.parametrize(
@@ -115,6 +130,8 @@ def test_a_replace_is_blocked_even_for_a_removable_domain():
     [
         'databricks_service_principal.other["d1"]',
         'databricks_schema.domain["d1"]',
+        'databricks_schema.domain["d10/dev/gold"]',
+        'databricks_schema.other["d1/dev/gold"]',
         'module.x.databricks_service_principal.domain["d1"]',
         "databricks_service_principal.domain",
     ],
