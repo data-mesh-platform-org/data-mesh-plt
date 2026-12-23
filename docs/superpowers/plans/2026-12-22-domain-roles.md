@@ -268,6 +268,8 @@ The tasks above are as first written. The code differs in these points:
 - **`?new=1` (Task 6):** the page waits for the caller's domains before it opens the product dialog. Creating now depends on that query, and a page loaded on that address dropped the parameter first.
 - **Profile (Task 6):** one line per domain says what the role in it does, in place of the lists per platform role.
 
+- **After the final review:** a change to the members also reads contracts, products and access requests again, since the API answers them by role. Where a domain has no Owner, the review bar and the access request name a platform admin instead.
+
 ## Rehearsal (Task 7)
 
 - **From scratch:** the 19 migrations apply on an empty `data_mesh_plt`.
@@ -275,3 +277,5 @@ The tasks above are as first written. The code differs in these points:
 - **On the page,** signed in as an Owner, a Steward, a Member and an admin: each saw only what their role allows, and no call answered `403`.
 
 **After the release, an admin names the Owner of every domain that shows "No owner"** on the Domains page. Until then only an admin approves its contracts and changes its members.
+
+**Releasing again after a rollback** takes one more step, written at the end of the migration: its row leaves the revisions table first, or Atlas skips the conversion.

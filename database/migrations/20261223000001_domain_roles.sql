@@ -38,3 +38,9 @@ ALTER TABLE catalog.domain_members
 -- ALTER TABLE catalog.domain_members
 --     ADD CONSTRAINT chk_domain_member_role CHECK (role IN ('maintainer', 'member'));
 -- =============================================================================
+-- Before this version is released again, delete its row from the revisions
+-- (schema ATLAS_REVISIONS_SCHEMA, public by default):
+--     DELETE FROM public.atlas_schema_revisions WHERE version = '20261223000001';
+-- With the row there Atlas skips the conversion, and the API fails on every
+-- 'maintainer' it reads. The conversion then starts over from the platform roles:
+-- whoever was made an Owner or a Steward after the release comes back as a Member.

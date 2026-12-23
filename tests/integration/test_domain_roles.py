@@ -160,6 +160,15 @@ async def test_the_rollback_finds_the_old_roles_only(conn):
         await conn.execute("UPDATE catalog.domain_members SET role = 'owner'")
 
 
+async def test_the_conversion_runs_again_after_a_rollback(conn):
+    await _before(conn)
+    await run_domain_roles(conn)
+    converted = await _roles(conn)
+    await conn.execute(_rollback_sql())
+    await run_domain_roles(conn)
+    assert await _roles(conn) == converted
+
+
 # --- a domain keeps its last Owner, through the API ----------------------------------
 
 ONLY_OWNER = "This is the domain's only Owner. Name another one first."
