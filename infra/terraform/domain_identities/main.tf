@@ -1,5 +1,6 @@
 # One Databricks service principal per platform domain, keyed by the domain's id,
-# for the dev environment. A product repository deploys as its domain's principal:
+# for the dev environment, and the domain's bronze, silver and gold schemas in every
+# catalog. A product repository deploys as its domain's principal:
 # the platform puts the domain's id in the repository's custom property dmplt_domain,
 # GitHub puts it in the Actions OIDC subject, and each principal's federation policy
 # accepts exactly that subject. No secret anywhere.
@@ -8,8 +9,8 @@
 # or cluster policy permissions of data_plane.
 #
 # A domain leaves the stack only when the platform lists it as deleted and its
-# principal owns nothing (removable.py). One that still owns something stays as it
-# is. One that is just missing from the list would be destroyed here, and the
+# principal and schemas hold nothing (removable.py). One that still holds something
+# stays as it is. One that is just missing from the list would be destroyed here, and the
 # workflow refuses that plan (plan_guard.py). prevent_destroy cannot tell these
 # apart: it takes only a literal.
 
@@ -19,6 +20,41 @@ locals {
     for d in jsondecode(data.http.domains.response_body) : d.id => d
     # A platform that does not know deletions yet lists no `removed`.
     if !(try(d.removed, false) && contains(var.removable_domains, d.id))
+  }
+
+  # A catalog per environment (data_plane).
+  catalogs = ["dev", "pre", "pro"]
+  layers = {
+    bronze = {
+      prefix  = "b"
+      comment = "Bronze: data and files as they arrived. For the domain only."
+    }
+    silver = {
+      prefix  = "s"
+      comment = "Silver: working tables of the domain's products. For the domain only."
+    }
+    gold = {
+      prefix  = "g"
+      comment = "Gold: the tables of the domain's data contracts. Read access is asked for in the platform."
+    }
+  }
+  schemas = {
+    for s in flatten([
+      for id, d in local.domains : [
+        for catalog in local.catalogs : [
+          for layer, l in local.layers : {
+            key     = "${id}/${catalog}/${layer}"
+            domain  = id
+            catalog = catalog
+            name    = "${l.prefix}_${d.schema_name}"
+            comment = l.comment
+          }
+        ]
+      ]
+      # Null for a domain deleted before domains had schemas; missing from a platform
+      # that does not know them yet.
+      if try(d.schema_name, null) != null
+    ]) : s.key => s
   }
 }
 
@@ -74,4 +110,24 @@ resource "databricks_mws_permission_assignment" "domain" {
   workspace_id = local.platform.workspace_numeric_id
   principal_id = databricks_service_principal.domain[each.key].id
   permissions  = ["USER"]
+}
+
+# Where the domain's products keep their tables. The principal owns its schemas in dev,
+# so it needs no grant there: databricks_grants would be authoritative and strip the
+# USE_SCHEMA the platform gives approved readers. In pre and pro no domain has a
+# principal yet, so whoever applies owns them.
+resource "databricks_schema" "domain" {
+  provider     = databricks.workspace
+  for_each     = local.schemas
+  catalog_name = each.value.catalog
+  name         = each.value.name
+  comment      = each.value.comment
+  owner        = each.value.catalog == "dev" ? databricks_service_principal.domain[each.value.domain].application_id : null
+
+  # Databricks refuses to delete one that is not empty.
+  force_destroy = false
+
+  # The workspace knows the principal before it owns a schema, and still does while its
+  # schemas are deleted.
+  depends_on = [databricks_mws_permission_assignment.domain]
 }
