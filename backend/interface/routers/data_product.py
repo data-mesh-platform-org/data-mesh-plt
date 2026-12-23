@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
+from backend.domain.domain_access import can_delete_products
 from backend.domain.entities.data_product import (
     PRODUCT_SECTIONS,
     ContractRef,
@@ -47,7 +48,6 @@ from backend.interface.dependencies import (
     get_update_data_product_use_case,
 )
 from backend.interface.permissions import (
-    PRODUCT_DELETERS,
     ensure_may_change_product,
     member_domain_ids,
 )
@@ -440,9 +440,7 @@ async def delete_data_product(
     product = await get_use_case.execute(product_id)
     if not product:
         raise HTTPException(status_code=404, detail="Data product not found")
-    await ensure_may_change_product(
-        user, db, {product.domain_id}, roles=PRODUCT_DELETERS
-    )
+    await ensure_may_change_product(user, db, {product.domain_id}, can_delete_products)
     await end_access_to_product(product, requests, reconcile)
     deleted = await use_case.execute(product_id)
     if not deleted:

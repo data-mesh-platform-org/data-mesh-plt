@@ -1,10 +1,38 @@
-import type { GrantState, UnmanagedGrant } from '../types'
+import { domainAccessOf, governs, writesIn } from './domains'
+import type { AccessRequest, GrantState, UnmanagedGrant, User, UserDomain } from '../types'
 
-// Who approves, rejects and revokes: a producing domain's Data Owner, or an admin.
-const DECIDERS = ['PLATFORM_ADMIN', 'DATA_OWNER']
+type Caller = Pick<User, 'id' | 'role'> | null
 
-export function decides(role: string | undefined): boolean {
-  return !!role && DECIDERS.includes(role)
+/** Whether requests can wait for the user: an Owner of some domain, or an admin. */
+export function decides(user: Caller, domains: UserDomain[]): boolean {
+  return user?.role === 'PLATFORM_ADMIN' || (!!user && domains.some((d) => governs(d.role)))
+}
+
+/**
+ * Who renews approved access or gives it up: the person it was given to, or an
+ * Owner or Steward of the domain it was given to. Its other members only read.
+ */
+export function holdsGrant(
+  grant: Pick<AccessRequest, 'grantee_user_id' | 'grantee_domain_id'>,
+  user: Caller,
+  domains: UserDomain[],
+): boolean {
+  if (grant.grantee_domain_id) return writesIn(domainAccessOf(user, domains, grant.grantee_domain_id))
+  return !!user && grant.grantee_user_id === user.id
+}
+
+/**
+ * Who ends someone's approved access: an Owner of the domain that produces the
+ * port, never on what they asked for themselves, or whoever may give it up.
+ */
+export function revokesGrant(
+  grant: Pick<AccessRequest, 'grantee_user_id' | 'grantee_domain_id' | 'producing_domain_id' | 'requested_by'>,
+  user: Caller,
+  domains: UserDomain[],
+): boolean {
+  if (user?.role === 'PLATFORM_ADMIN' || holdsGrant(grant, user, domains)) return true
+  const owns = !!grant.producing_domain_id && governs(domainAccessOf(user, domains, grant.producing_domain_id))
+  return owns && grant.requested_by !== user?.id
 }
 
 const ENVIRONMENTS = ['dev', 'pre', 'pro']

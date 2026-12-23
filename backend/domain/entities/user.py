@@ -11,7 +11,7 @@ class User:
         name: str,
         email: Email,
         password_hash: str = "",
-        role: UserRole = UserRole.DATA_CONSUMER,
+        role: UserRole = UserRole.USER,
     ):
         self.id = id
         self.name = name

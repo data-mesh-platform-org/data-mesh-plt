@@ -1,9 +1,9 @@
 import { useState, useMemo } from 'react'
 import { useUsers } from '../../hooks/useUsers'
 import { useAddDomainMember } from '../../hooks/useDomainMembers'
-import type { DomainWithMembers } from '../../types'
+import { ACCESS_LABELS, DOMAIN_ROLES } from '../../lib/domains'
+import type { DomainRole, DomainWithMembers } from '../../types'
 import Modal from '../../components/ui/Modal'
-import Badge from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 
@@ -16,13 +16,11 @@ interface AddMemberModalProps {
 export default function AddMemberModal({ domain, open, onClose }: AddMemberModalProps) {
   const [search, setSearch] = useState('')
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
-  const [role, setRole] = useState<'member' | 'maintainer'>('member')
+  const [role, setRole] = useState<DomainRole>('member')
 
   const { data: users = [], isLoading: usersLoading, isError: usersError } = useUsers()
   const addMember = useAddDomainMember(domain.id)
 
-  // The registered owner is offered too: owning a domain does not make them a
-  // member, and only members read its tables.
   const filtered = useMemo(() => {
     const members = new Set(domain.members.map((m) => m.user_id))
     const needle = search.trim().toLowerCase()
@@ -85,10 +83,7 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
                     : 'text-tx2 hover:bg-hover'
                 }`}
               >
-                <span className="flex items-center gap-2">
-                  <span className="truncate">{u.username}</span>
-                  {u.id === domain.owner_id && <Badge>Owner</Badge>}
-                </span>
+                <span className="block truncate">{u.username}</span>
                 <span className={`block truncate text-xs ${selectedUserId === u.id ? '' : 'text-tx3'}`}>{u.email}</span>
               </button>
             ))
@@ -98,7 +93,7 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
         <div>
           <p className="text-xs font-medium text-tx2 mb-1.5">Role</p>
           <div className="flex gap-2">
-            {(['member', 'maintainer'] as const).map((r) => (
+            {DOMAIN_ROLES.map((r) => (
               <button
                 key={r}
                 type="button"
@@ -110,7 +105,7 @@ export default function AddMemberModal({ domain, open, onClose }: AddMemberModal
                     : 'border-line text-tx2 hover:bg-hover'
                 }`}
               >
-                {r.charAt(0).toUpperCase() + r.slice(1)}
+                {ACCESS_LABELS[r]}
               </button>
             ))}
           </div>

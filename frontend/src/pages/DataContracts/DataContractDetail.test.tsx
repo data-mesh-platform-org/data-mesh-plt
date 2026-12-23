@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useDataContracts'
 import type { ContractVersion } from '../../types'
 
+vi.mock('../../hooks/useDomains', () => ({ useAllDomains: () => ({ data: [] }) }))
 vi.mock('../../hooks/useDataContracts', () => ({
   useDataContract: vi.fn(), useDataContractYaml: vi.fn(), useDeleteDataContract: vi.fn(), useUpdateDataContract: vi.fn(),
   useContractVersions: vi.fn(), useContractVersionYaml: vi.fn(), useChangeContractStatus: vi.fn(),

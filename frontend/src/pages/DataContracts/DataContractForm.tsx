@@ -1,11 +1,13 @@
 import { useState, useMemo } from 'react'
 
-function useAccessibleDomains() {
+function useWritableDomains(contract?: DataContract) {
+  const currentId = contract?.domain_id
   const { user } = useAuth()
   const { data: allDomains = [], isLoading } = useAllDomains()
+  const allows = contract && isPublished(contract.status) ? governs : writesIn
   const domains = useMemo(
-    () => allDomains.filter((d) => getDomainAccess(d, user?.id ?? '', user?.role) !== 'none'),
-    [allDomains, user],
+    () => selectableDomains(allDomains, user, currentId, allows),
+    [allDomains, user, currentId, allows],
   )
   return { domains, isLoading }
 }
@@ -27,7 +29,8 @@ import { SLA_KEYS, UNITS, readSlaInputs, slaInputProblem, toServiceLevels } from
 import type { SlaInput, SlaKey } from '../../lib/serviceLevels'
 import { useAllDomains } from '../../hooks/useDomains'
 import { useAuth } from '../../contexts/AuthContext'
-import { getDomainAccess } from '../../lib/domains'
+import { isPublished } from '../../lib/contracts'
+import { governs, selectableDomains, writesIn } from '../../lib/domains'
 import type {
   ContractServer,
   DataContract,
@@ -416,7 +419,7 @@ export default function DataContractForm({
   const [qualityError, setQualityError] = useState<string | null>(null)
   const metadata = useMetadataRows(defaultValues)
 
-  const { domains: accessibleDomains, isLoading: domainsLoading } = useAccessibleDomains()
+  const { domains, isLoading: domainsLoading } = useWritableDomains(defaultValues)
 
   const {
     register,
@@ -493,7 +496,7 @@ export default function DataContractForm({
               <Input label="Version" error={errors.version?.message} {...register('version')} />
               <Input label="Owner" error={errors.owner?.message} {...register('owner')} />
               <DomainSelect
-                domains={accessibleDomains}
+                domains={domains}
                 loading={domainsLoading}
                 register={register}
                 error={errors.domain_id?.message}

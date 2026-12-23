@@ -14,7 +14,7 @@ def _row_to_user(row) -> User:
         name=row["name"],
         email=Email(row["email"]),
         password_hash=row["password_hash"],
-        role=UserRole(row["role"]),
+        role=UserRole.from_stored(row["role"]),
     )
 
 
@@ -101,14 +101,22 @@ class PostgresUserRepository(IUserRepository):
             return result == "DELETE 1"
 
     async def assign_role(self, user_id: uuid.UUID, role: UserRole) -> User | None:
+        # A user is stored as DATA_CONSUMER, the only name the column has for it.
+        # Someone who was no admin keeps what is stored, so that going back to the
+        # version that reads it finds their old role.
         async with self.db.transaction():
             row = await self.db.fetchrow(
                 """
-                UPDATE iam.users SET role = $1
+                UPDATE iam.users
+                SET role = CASE
+                    WHEN $1 THEN 'PLATFORM_ADMIN'
+                    WHEN role = 'PLATFORM_ADMIN' THEN 'DATA_CONSUMER'
+                    ELSE role
+                END
                 WHERE id = $2
                 RETURNING id, name, email, password_hash, role;
                 """,
-                role.value,
+                role is UserRole.PLATFORM_ADMIN,
                 user_id,
             )
             return _row_to_user(row) if row else None

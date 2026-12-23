@@ -12,6 +12,9 @@ import Spinner from '../../components/ui/Spinner'
 import { Avatar, DomainChip, StatusGlyph, TierGlyph } from '../../components/ui/Glyphs'
 import { ContractIcon, NewContractIcon, TrashIcon } from '../../components/icons'
 import { relativeTime } from '../../lib/format'
+import { useAuth } from '../../contexts/AuthContext'
+import { useUserDomains } from '../../hooks/useProfile'
+import { domainAccessOf, governs, writesSomewhere } from '../../lib/domains'
 import type { DataContract } from '../../types'
 
 export default function DataContractsList() {
@@ -20,6 +23,12 @@ export default function DataContractsList() {
 
   const { data: contracts = [], isLoading, error } = useDataContracts()
   const deleteMutation = useDeleteDataContract()
+
+  // The API enforces both; here they only hide what it would refuse.
+  const { user } = useAuth()
+  const { data: mine = [] } = useUserDomains(user?.id)
+  const creates = writesSomewhere(user, mine)
+  const deletes = (contract: DataContract) => governs(domainAccessOf(user, mine, contract.domain_id))
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -82,19 +91,27 @@ export default function DataContractsList() {
     {
       key: 'actions',
       header: '',
-      render: (row: DataContract) => (
-        <button
-          onClick={(e) => { e.stopPropagation(); setDeleteTarget(row) }}
-          className="btn-danger"
-          title="Delete"
-        >
-          <TrashIcon size={13} />
-          Delete
-        </button>
-      ),
+      render: (row: DataContract) =>
+        deletes(row) && (
+          <button
+            onClick={(e) => { e.stopPropagation(); setDeleteTarget(row) }}
+            className="btn-danger"
+            title="Delete"
+          >
+            <TrashIcon size={13} />
+            Delete
+          </button>
+        ),
       className: 'w-24',
     },
   ]
+
+  const newContract = (
+    <Button onClick={() => navigate('/data-contracts/new')}>
+      <NewContractIcon size={15} />
+      New Contract
+    </Button>
+  )
 
   return (
     <div>
@@ -102,12 +119,7 @@ export default function DataContractsList() {
       <PageHeader
         title="Data Contracts"
         subtitle={`${contracts.length} contract${contracts.length !== 1 ? 's' : ''}`}
-        actions={
-          <Button onClick={() => navigate('/data-contracts/new')}>
-            <NewContractIcon size={15} />
-            New Contract
-          </Button>
-        }
+        actions={creates && newContract}
       />
       </div>
 
@@ -123,11 +135,12 @@ export default function DataContractsList() {
             <ContractIcon size={20} />
           </span>
           <p className="mb-1 font-medium text-tx">No data contracts yet</p>
-          <p className="mb-5 text-[13px] text-tx3">Create your first contract to get started.</p>
-          <Button onClick={() => navigate('/data-contracts/new')}>
-            <NewContractIcon size={15} />
-            New Contract
-          </Button>
+          {creates && (
+            <>
+              <p className="mb-5 text-[13px] text-tx3">Create your first contract to get started.</p>
+              {newContract}
+            </>
+          )}
         </div>
       ) : (
         <div className="animate-enter [animation-delay:0.06s]">

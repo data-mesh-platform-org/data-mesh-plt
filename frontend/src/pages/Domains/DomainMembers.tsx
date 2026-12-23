@@ -1,16 +1,12 @@
 import { useState } from 'react'
 import { useRemoveDomainMember, useUpdateDomainMember } from '../../hooks/useDomainMembers'
-import type { DomainMember, DomainWithMembers } from '../../types'
-import Badge from '../../components/ui/Badge'
+import { ACCESS_LABELS, DOMAIN_ROLES } from '../../lib/domains'
+import type { DomainMember, DomainRole, DomainWithMembers } from '../../types'
+import AccessBadge from '../../components/AccessBadge'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { Avatar } from '../../components/ui/Glyphs'
 import { CloseIcon, UserPlusIcon } from '../../components/icons'
 import AddMemberModal from './AddMemberModal'
-
-const ROLES = {
-  maintainer: { label: 'Maintainer', variant: 'yellow' },
-  member: { label: 'Member', variant: 'green' },
-} as const
 
 /** Who belongs to a domain. Those who manage it add, change and remove members here. */
 export default function DomainMembers({ domain, canManage }: { domain: DomainWithMembers; canManage: boolean }) {
@@ -61,13 +57,13 @@ export default function DomainMembers({ domain, canManage }: { domain: DomainWit
                       value={m.role}
                       disabled={updateRole.isPending}
                       onChange={(e) =>
-                        updateRole.mutate({ userId: m.user_id, role: e.target.value as DomainMember['role'] })
+                        updateRole.mutate({ userId: m.user_id, role: e.target.value as DomainRole })
                       }
                       className="h-6 rounded-md border border-line bg-panel px-1 text-[11px] text-tx2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg disabled:opacity-50"
                     >
-                      {Object.entries(ROLES).map(([role, { label }]) => (
+                      {DOMAIN_ROLES.map((role) => (
                         <option key={role} value={role}>
-                          {label}
+                          {ACCESS_LABELS[role]}
                         </option>
                       ))}
                     </select>
@@ -81,9 +77,7 @@ export default function DomainMembers({ domain, canManage }: { domain: DomainWit
                     </button>
                   </>
                 ) : (
-                  <Badge variant={ROLES[m.role].variant} className="text-[9px]">
-                    {ROLES[m.role].label}
-                  </Badge>
+                  <AccessBadge access={m.role} className="text-[9px]" />
                 )}
               </div>
             </li>

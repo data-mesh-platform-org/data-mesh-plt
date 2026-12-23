@@ -6,7 +6,8 @@ import Spinner from '../../components/ui/Spinner'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccessRequests, useDecideAccessRequest } from '../../hooks/useAccess'
 import { useAllDomains } from '../../hooks/useDomains'
-import { decides, stateLines } from '../../lib/access'
+import { useUserDomains } from '../../hooks/useProfile'
+import { decides, holdsGrant, stateLines } from '../../lib/access'
 import { expiresIn, inRenewalWindow } from '../DataProducts/accessDates'
 import RelinquishDialog from '../DataProducts/RelinquishDialog'
 import RequestAccessModal from '../DataProducts/RequestAccessModal'
@@ -49,15 +50,9 @@ function InboxRow({ request, isAdmin }: { request: AccessRequest; isAdmin: boole
   )
 }
 
-function MineActions({
-  request,
-  userId,
-  onRenew,
-}: {
-  request: AccessRequest
-  userId: string | undefined
-  onRenew: () => void
-}) {
+function MineActions({ request, onRenew }: { request: AccessRequest; onRenew: () => void }) {
+  const { user } = useAuth()
+  const { data: domains = [] } = useUserDomains(user?.id)
   const decide = useDecideAccessRequest()
   const [error, setError] = useState<string | null>(null)
   const [relinquishing, setRelinquishing] = useState(false)
@@ -78,8 +73,8 @@ function MineActions({
     setError(null)
   }
 
-  const pending = request.status === 'pending' && request.requested_by === userId
-  const approved = request.status === 'approved'
+  const pending = request.status === 'pending' && request.requested_by === user?.id
+  const held = request.status === 'approved' && holdsGrant(request, user, domains)
   return (
     <div className="flex flex-wrap items-center gap-2">
       {pending && (
@@ -87,12 +82,12 @@ function MineActions({
           Cancel
         </Button>
       )}
-      {approved && inRenewalWindow(request.expires_at) && (
+      {held && inRenewalWindow(request.expires_at) && (
         <Button size="sm" variant="secondary" onClick={onRenew}>
           Renew
         </Button>
       )}
-      {approved && (
+      {held && (
         <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => setRelinquishing(true)}>
           Relinquish
         </Button>
@@ -116,15 +111,7 @@ function MineActions({
   )
 }
 
-function MineRow({
-  request,
-  userId,
-  onRenew,
-}: {
-  request: AccessRequest
-  userId: string | undefined
-  onRenew: () => void
-}) {
+function MineRow({ request, onRenew }: { request: AccessRequest; onRenew: () => void }) {
   return (
     <li className={ROW}>
       <div className="flex flex-wrap items-center gap-2">
@@ -141,7 +128,7 @@ function MineRow({
           ))}
         </ul>
       )}
-      <MineActions request={request} userId={userId} onRenew={onRenew} />
+      <MineActions request={request} onRenew={onRenew} />
     </li>
   )
 }
@@ -155,9 +142,12 @@ function Listing({ loading, empty, children }: { loading: boolean; empty: string
 /** Pending requests to decide on (deciders), and the caller's own requests. */
 export default function AccessRequestsPage() {
   const { user } = useAuth()
-  const decider = decides(user?.role)
+  const roles = useUserDomains(user?.id)
+  const decider = decides(user, roles.data ?? [])
   const isAdmin = user?.role === 'PLATFORM_ADMIN'
-  const [tab, setTab] = useState<Tab>(decider ? 'inbox' : 'mine')
+  const [picked, setPicked] = useState<Tab | null>(null)
+  // Deciders start on the inbox, once their domains tell that they are one.
+  const tab = decider ? (picked ?? 'inbox') : 'mine'
   const [renewing, setRenewing] = useState<AccessRequest | null>(null)
   const inbox = useAccessRequests('inbox', decider)
   const mine = useAccessRequests('mine')
@@ -176,7 +166,7 @@ export default function AccessRequestsPage() {
               type="button"
               role="tab"
               aria-selected={tab === t}
-              onClick={() => setTab(t)}
+              onClick={() => setPicked(t)}
               className={`-mb-px border-b-2 px-3 py-2 text-[13px] ${tab === t ? 'border-accent-fg text-tx' : 'border-transparent text-tx2'}`}
             >
               {t === 'inbox' ? `Inbox${pending.length ? ` ${pending.length}` : ''}` : 'Mine'}
@@ -184,7 +174,9 @@ export default function AccessRequestsPage() {
           ))}
         </div>
       )}
-      {tab === 'inbox' ? (
+      {roles.isLoading && !decider ? (
+        <Spinner />
+      ) : tab === 'inbox' ? (
         <Listing loading={inbox.isLoading} empty="Nothing waits for your decision">
           {pending.map((r) => (
             <InboxRow key={r.id} request={r} isAdmin={isAdmin} />
@@ -193,7 +185,7 @@ export default function AccessRequestsPage() {
       ) : (
         <Listing loading={mine.isLoading} empty="You have no access requests">
           {(mine.data ?? []).map((r) => (
-            <MineRow key={r.id} request={r} userId={user?.id} onRenew={() => setRenewing(r)} />
+            <MineRow key={r.id} request={r} onRenew={() => setRenewing(r)} />
           ))}
         </Listing>
       )}

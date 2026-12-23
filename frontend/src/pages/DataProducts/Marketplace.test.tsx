@@ -8,10 +8,10 @@ import type { DataProductInput } from '../../types'
 
 // Who may change the product; each test that cares narrows it.
 type Judge = (product: { id: string; domain_id: string }) => boolean
-const rights: { creates: boolean; edits: Judge; deletes: Judge } = { creates: true, edits: () => true, deletes: () => true }
+const rights = { isLoading: false, creates: true, edits: (() => true) as Judge, deletes: (() => true) as Judge }
 vi.mock('../../hooks/useProductRights', () => ({ useProductRights: () => rights }))
 
-beforeEach(() => Object.assign(rights, { creates: true, edits: () => true, deletes: () => true }))
+beforeEach(() => Object.assign(rights, { isLoading: false, creates: true, edits: () => true, deletes: () => true }))
 vi.mock('../../hooks/useDataProducts', () => ({
   useDataProducts: vi.fn(),
   useCreateDataProduct: vi.fn(),
@@ -55,13 +55,15 @@ const products = [
   }),
 ]
 
-function renderAt(path = '/data-products') {
-  render(
+function pageAt(path: string) {
+  return (
     <MemoryRouter initialEntries={[path]}>
       <DataProductsList />
-    </MemoryRouter>,
+    </MemoryRouter>
   )
 }
+
+const renderAt = (path = '/data-products') => render(pageAt(path))
 
 const mutation = (over = {}) => ({ mutateAsync: vi.fn(), isPending: false, isError: false, error: null, ...over }) as never
 
@@ -129,6 +131,15 @@ describe('Marketplace', () => {
 
   it('opens the create dialog from ?new=1', () => {
     renderAt('/data-products?new=1')
+    expect(screen.getByRole('dialog')).toHaveTextContent('New Data Product')
+  })
+
+  it("opens it once the caller's rights are known, when the page loads on ?new=1", () => {
+    Object.assign(rights, { isLoading: true, creates: false })
+    const { rerender } = renderAt('/data-products?new=1')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    Object.assign(rights, { isLoading: false, creates: true })
+    rerender(pageAt('/data-products?new=1'))
     expect(screen.getByRole('dialog')).toHaveTextContent('New Data Product')
   })
 

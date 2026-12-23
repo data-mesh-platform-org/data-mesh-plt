@@ -22,7 +22,7 @@ from backend.interface.security import get_current_user
 from backend.main import app
 from backend.use_cases.data_access.reconcile import Scope
 
-ANA = User(uuid.uuid4(), "Ana", Email("ana@example.com"), role=UserRole.DATA_CONSUMER)
+ANA = User(uuid.uuid4(), "Ana", Email("ana@example.com"))
 ADMIN = User(
     uuid.uuid4(), "Root", Email("root@example.com"), role=UserRole.PLATFORM_ADMIN
 )
@@ -89,12 +89,8 @@ def _request(product_id, port, status="approved", grantee=ANA.id):
     )
 
 
-@pytest.mark.parametrize(
-    "role", [UserRole.DATA_CONSUMER, UserRole.DATA_OWNER, UserRole.DATA_STEWARD]
-)
-def test_only_an_admin_edits_someone_else(role):
-    bruno = User(uuid.uuid4(), "Bruno", Email("bruno@example.com"), role=role)
-    ctx = Ctx(bruno)
+def test_only_an_admin_edits_someone_else():
+    ctx = Ctx(User(uuid.uuid4(), "Bruno", Email("bruno@example.com")))
     resp = ctx.put(email="bruno@example.com")
     assert resp.status_code == 403
     assert resp.json()["detail"] == "You can only edit your own account"

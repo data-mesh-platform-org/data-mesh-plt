@@ -1,5 +1,17 @@
 import { toInput } from '../lib/products'
-import type { AccessRequest, DataContract, DataProduct, DataProductInput, DomainWithMembers, InputPort, OutputPort, User } from '../types'
+import type {
+  AccessRequest,
+  DataContract,
+  DataProduct,
+  DataProductInput,
+  DomainMember,
+  DomainRole,
+  DomainWithMembers,
+  InputPort,
+  OutputPort,
+  User,
+  UserDomain,
+} from '../types'
 
 // Small builders for the catalog types; each test overrides only what it cares about.
 
@@ -99,14 +111,22 @@ export function makeProductInput(over: Partial<DataProductInput> = {}): DataProd
   return { ...toInput(makeProduct()), ...over }
 }
 
+/** A member with this role; the username follows the id unless given. */
+export function makeMember(role: DomainRole, user_id = 'u1', username = user_id): DomainMember {
+  return { user_id, username, role }
+}
+
+/** One of the caller's own domains, as `GET /users/{id}/domains` lists it. */
+export function makeUserDomain(role: DomainRole, over: Partial<UserDomain> = {}): UserDomain {
+  return { id: 'd1', name: 'Sales', role, ...over }
+}
+
 export function makeDomain(over: Partial<DomainWithMembers> = {}): DomainWithMembers {
   return {
     id: 'd1',
     name: 'Sales',
     description: 'Sales domain',
-    owner_id: 'u1',
-    owner_username: 'alice',
-    members: [{ user_id: 'u2', username: 'bob', role: 'maintainer' }],
+    members: [makeMember('owner', 'u1', 'alice'), makeMember('steward', 'u2', 'bob')],
     contract_count: 1,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
@@ -117,7 +137,7 @@ export function makeDomain(over: Partial<DomainWithMembers> = {}): DomainWithMem
 }
 
 export function makeUser(over: Partial<User> = {}): User {
-  return { id: 'u1', username: 'alice', email: 'alice@example.com', role: 'admin', ...over }
+  return { id: 'u1', username: 'alice', email: 'alice@example.com', role: 'USER', ...over }
 }
 
 export function makeAccessRequest(over: Partial<AccessRequest> = {}): AccessRequest {

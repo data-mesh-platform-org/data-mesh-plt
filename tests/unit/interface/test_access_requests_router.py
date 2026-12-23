@@ -18,6 +18,7 @@ from backend.domain.entities.data_product import DataProduct, OutputPort
 from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
 from backend.domain.interfaces.access_request_repository import LiveRequestExists
+from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
 from backend.infra.github_oidc import get_oidc_verifier
@@ -43,6 +44,7 @@ CONTRACT_ID = uuid.uuid4()
 REQUEST_ID = uuid.uuid4()
 ANA = uuid.uuid4()
 OLGA = uuid.uuid4()
+OWNER, STEWARD, MEMBER = DomainRole.OWNER, DomainRole.STEWARD, DomainRole.MEMBER
 PORT = f"/api/v1/data-products/{PRODUCT_ID}/output-ports/exposicao"
 TERMS = {"usage": "Credit risk reporting only", "limitations": "No export"}
 
@@ -87,8 +89,9 @@ def _request(**kw) -> AccessRequest:
 
 class Ctx:
     def __init__(self):
-        self.user = User(ANA, "ana", Email("ana@x.io"), role=UserRole.DATA_CONSUMER)
-        self.member_of: list[uuid.UUID] = []
+        self.user = User(ANA, "ana", Email("ana@x.io"))
+        # The caller's role in each of their domains.
+        self.roles: dict[uuid.UUID, DomainRole] = {}
         self.product: DataProduct | None = _product()
         # The other products of the platform.
         self.others: list[DataProduct] = []
@@ -114,19 +117,23 @@ class Ctx:
         self.users = AsyncMock()
         self.users.list.return_value = [
             self.user,
-            User(OLGA, "olga", Email("olga@x.io"), role=UserRole.DATA_OWNER),
+            User(OLGA, "olga", Email("olga@x.io")),
         ]
 
-    def be(self, role, member_of=(), user_id=None):
+    def be(self, roles=None, user_id=None, admin=False):
+        """Someone with these domain roles."""
+        role = UserRole.PLATFORM_ADMIN if admin else UserRole.USER
         self.user = User(user_id or ANA, "ana", Email("ana@x.io"), role=role)
-        self.member_of = list(member_of)
+        self.roles = roles or {}
 
 
 @pytest.fixture
 def ctx():
     ctx = Ctx()
     db = AsyncMock()
-    db.fetch.side_effect = lambda *args: [{"domain_id": d} for d in ctx.member_of]
+    db.fetch.side_effect = lambda *args: [
+        {"domain_id": d, "role": r.value} for d, r in ctx.roles.items()
+    ]
     products = AsyncMock()
     products.execute.side_effect = lambda _id: ctx.product
     every_product = AsyncMock()
@@ -184,15 +191,25 @@ def test_a_person_requests_for_themselves(client, ctx):
 
 
 def test_an_owner_requests_for_their_domain(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [CONSUMER])
+    ctx.be({CONSUMER: OWNER})
     response = _request_access(client, grantee={"domain_id": str(CONSUMER)})
     assert response.status_code == 201
     fields = ctx.requests.create.await_args.kwargs
     assert (fields["grantee_user_id"], fields["grantee_domain_id"]) == (None, CONSUMER)
 
 
-def test_a_consumer_cannot_request_for_a_domain(client, ctx):
-    ctx.be(UserRole.DATA_CONSUMER, [CONSUMER])
+def test_a_steward_of_another_domain_cannot_request_for_this_one(client, ctx):
+    ctx.be({PRODUCER: STEWARD, CONSUMER: MEMBER})
+    response = _request_access(client, grantee={"domain_id": str(CONSUMER)})
+    assert (response.status_code, response.json()["detail"]) == (
+        403,
+        "Only an Owner or Steward of that domain can request for it",
+    )
+    ctx.requests.create.assert_not_awaited()
+
+
+def test_a_member_cannot_request_for_their_domain(client, ctx):
+    ctx.be({CONSUMER: MEMBER})
     response = _request_access(client, grantee={"domain_id": str(CONSUMER)})
     assert response.status_code == 403
 
@@ -271,7 +288,7 @@ def test_a_deprecated_product_warns(client, ctx):
 
 
 def test_a_member_of_the_producing_domain_already_reads(client, ctx):
-    ctx.be(UserRole.DATA_CONSUMER, [PRODUCER])
+    ctx.be({PRODUCER: MEMBER})
     response = _request_access(client)
     assert (response.status_code, response.json()["detail"]) == (
         409,
@@ -441,7 +458,7 @@ def test_a_table_only_an_unapproved_contract_names_is_not_among_them(client, ctx
 
 
 def test_the_inbox_of_an_admin_covers_every_domain(client, ctx):
-    ctx.be(UserRole.PLATFORM_ADMIN)
+    ctx.be(admin=True)
     ctx.requests.list_pending_for_domains.return_value = [_view()]
     response = client.get("/api/v1/access-requests?inbox=true")
     assert response.status_code == 200
@@ -451,7 +468,7 @@ def test_the_inbox_of_an_admin_covers_every_domain(client, ctx):
 
 
 def test_the_inbox_of_an_owner_leaves_out_their_own_requests(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     mine = _view(id=uuid.uuid4(), requested_by=OLGA)
     ctx.requests.list_pending_for_domains.return_value = [_view(), mine]
     body = client.get("/api/v1/access-requests?inbox=true").json()
@@ -459,13 +476,21 @@ def test_the_inbox_of_an_owner_leaves_out_their_own_requests(client, ctx):
     ctx.requests.list_pending_for_domains.assert_awaited_once_with([PRODUCER])
 
 
+def test_an_owner_decides_only_on_the_domains_they_own(client, ctx):
+    ctx.be({PRODUCER: OWNER, CONSUMER: STEWARD}, user_id=OLGA)
+    ctx.requests.list_pending_for_domains.return_value = [_view()]
+    body = client.get("/api/v1/access-requests?inbox=true").json()
+    assert [r["id"] for r in body] == [str(REQUEST_ID)]
+    ctx.requests.list_pending_for_domains.assert_awaited_once_with([PRODUCER])
+
+
 def test_the_inbox_of_a_steward_is_empty(client, ctx):
-    ctx.be(UserRole.DATA_STEWARD, [PRODUCER])
+    ctx.be({PRODUCER: STEWARD})
     assert client.get("/api/v1/access-requests?inbox=true").json() == []
 
 
 def test_mine(client, ctx):
-    ctx.be(UserRole.DATA_STEWARD, [CONSUMER])
+    ctx.be({CONSUMER: STEWARD})
     approved = _view(status="approved")
     ctx.requests.list_for_user.return_value = [approved]
     ctx.requests.states_for_products.return_value = [
@@ -488,44 +513,48 @@ def _decide(client, action, body=None):
     return client.post(f"/api/v1/access-requests/{REQUEST_ID}/{action}", json=body or {})
 
 
+def _in_ninety_days(at):
+    """Counted from now: NOW is when the module was read, long before in a slow run."""
+    return abs(at - datetime.now(UTC) - timedelta(days=90)) < timedelta(minutes=1)
+
+
 def test_an_owner_approves_for_ninety_days(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     response = _decide(client, "approve", {"valid_days": 90})
     assert response.status_code == 200
     args, kwargs = ctx.requests.transition.await_args
     assert args == (REQUEST_ID, "pending", "approved", OLGA)
-    assert abs(kwargs["expires_at"] - (NOW + timedelta(days=90))) < timedelta(minutes=1)
+    assert _in_ninety_days(kwargs["expires_at"])
     ctx.reconcile.run.assert_awaited_once_with(Scope(PRODUCT_ID, "exposicao"))
 
 
 def test_approval_defaults_to_ninety_days(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     assert _decide(client, "approve").status_code == 200
-    expires_at = ctx.requests.transition.await_args.kwargs["expires_at"]
-    assert abs(expires_at - (NOW + timedelta(days=90))) < timedelta(minutes=1)
+    assert _in_ninety_days(ctx.requests.transition.await_args.kwargs["expires_at"])
 
 
 def test_no_expiry_is_for_admins(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     assert _decide(client, "approve", {"valid_days": None}).status_code == 422
-    ctx.be(UserRole.PLATFORM_ADMIN, user_id=OLGA)
+    ctx.be(admin=True, user_id=OLGA)
     assert _decide(client, "approve", {"valid_days": None}).status_code == 200
     assert ctx.requests.transition.await_args.kwargs["expires_at"] is None
 
 
 def test_the_requester_cannot_approve_their_own_request(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER])
+    ctx.be({PRODUCER: OWNER})
     assert _decide(client, "approve").status_code == 403
     ctx.requests.transition.assert_not_awaited()
 
 
 def test_an_owner_of_another_domain_cannot_approve(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [CONSUMER], user_id=OLGA)
+    ctx.be({CONSUMER: OWNER}, user_id=OLGA)
     assert _decide(client, "approve").status_code == 403
 
 
 def test_a_concurrent_decision_answers_409(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     ctx.requests.transition.side_effect = None
     ctx.requests.transition.return_value = None
     assert _decide(client, "approve").status_code == 409
@@ -533,7 +562,7 @@ def test_a_concurrent_decision_answers_409(client, ctx):
 
 
 def test_approving_a_decided_request(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     ctx.requests.get.return_value = _view(status="rejected")
     response = _decide(client, "approve")
     assert (response.status_code, response.json()["detail"]) == (
@@ -548,7 +577,7 @@ def test_an_unknown_request(client, ctx):
 
 
 def test_a_failed_reconcile_still_answers_200(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     ctx.reconcile.run.side_effect = RuntimeError("Databricks is down")
     assert _decide(client, "approve").status_code == 200
     rows = ctx.requests.record_states.await_args.args[0]
@@ -556,7 +585,7 @@ def test_a_failed_reconcile_still_answers_200(client, ctx):
 
 
 def test_reject_needs_a_note(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     assert _decide(client, "reject").status_code == 422
     assert _decide(client, "reject", {"note": "  "}).status_code == 422
     response = _decide(client, "reject", {"note": "No business need"})
@@ -566,7 +595,7 @@ def test_reject_needs_a_note(client, ctx):
 
 
 def test_the_owner_revokes(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     ctx.requests.get.return_value = _view(status="approved")
     assert _decide(client, "revoke").status_code == 200
     args = ctx.requests.transition.await_args.args
@@ -580,7 +609,7 @@ def test_the_grantee_relinquishes(client, ctx):
 
 
 def test_a_stranger_cannot_revoke(client, ctx):
-    ctx.be(UserRole.DATA_CONSUMER, user_id=uuid.uuid4())
+    ctx.be(user_id=uuid.uuid4())
     ctx.requests.get.return_value = _view(status="approved")
     assert _decide(client, "revoke").status_code == 403
 
@@ -593,7 +622,7 @@ def test_the_requester_cancels(client, ctx):
 
 
 def test_someone_else_cannot_cancel(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: OWNER}, user_id=OLGA)
     assert _decide(client, "cancel").status_code == 403
 
 
@@ -635,7 +664,7 @@ def _access_world(ctx):
 
 
 def test_the_producing_domain_sees_every_grant(client, ctx):
-    ctx.be(UserRole.DATA_CONSUMER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: MEMBER}, user_id=OLGA)
     _access_world(ctx)
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert len(body["grants"]) == 3
@@ -647,7 +676,7 @@ def test_outside_the_platform_is_who_else_reaches_the_data(client, ctx, monkeypa
     monkeypatch.setattr(
         "backend.interface.routers.access_requests.AZURE_CLIENT_ID", "backend"
     )
-    ctx.be(UserRole.DATA_CONSUMER, [PRODUCER], user_id=OLGA)
+    ctx.be({PRODUCER: MEMBER}, user_id=OLGA)
     _access_world(ctx)
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert body["outside_platform"] == [
@@ -656,7 +685,7 @@ def test_outside_the_platform_is_who_else_reaches_the_data(client, ctx, monkeypa
 
 
 def test_a_consumer_sees_only_their_own_and_their_domains(client, ctx):
-    ctx.be(UserRole.DATA_STEWARD, [CONSUMER])
+    ctx.be({CONSUMER: STEWARD})
     _access_world(ctx)
     body = client.get(f"/api/v1/data-products/{PRODUCT_ID}/access").json()
     assert {g["grantee_label"] for g in body["grants"]} == {"ana", "Cobranca"}
@@ -698,17 +727,17 @@ def test_the_internal_reconcile_runs_a_full_pass(client, ctx):
 
 
 def test_only_an_admin_reconciles_from_the_ui(client, ctx):
-    ctx.be(UserRole.DATA_OWNER, [PRODUCER])
+    ctx.be({PRODUCER: OWNER})
     response = client.post("/api/v1/admin/access/reconcile?force=true")
     assert response.status_code == 403
-    ctx.be(UserRole.PLATFORM_ADMIN)
+    ctx.be(admin=True)
     response = client.post("/api/v1/admin/access/reconcile?force=true")
     assert response.status_code == 200
     ctx.reconcile.run.assert_awaited_once_with(None, dry_run=False, force=True)
 
 
 def test_the_latest_run(client, ctx):
-    ctx.be(UserRole.PLATFORM_ADMIN)
+    ctx.be(admin=True)
     assert client.get("/api/v1/admin/access/reconcile/latest").json() is None
     ctx.requests.latest_run.return_value = RunSummary(
         started_at=NOW, stopped=True, stop_reason="Would remove 60 of 100"

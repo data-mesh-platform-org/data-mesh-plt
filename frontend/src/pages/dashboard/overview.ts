@@ -1,4 +1,5 @@
 import type { ContractStatus, GlyphStatus } from '../../lib/contracts'
+import { ownersOf } from '../../lib/domains'
 import type { DataContract, DataProduct, DomainWithMembers } from '../../types'
 
 // Pure builders for the Overview page; the data comes from useOverview.
@@ -25,12 +26,8 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
-export function hasMaintainer(domain: DomainWithMembers): boolean {
-  return (domain.members ?? []).some((m) => m.role === 'maintainer')
-}
-
 export interface AttentionItem {
-  key: 'review' | 'repo' | 'quality' | 'maintainer'
+  key: 'review' | 'repo' | 'quality' | 'owner'
   to: string
   warn: boolean
   title: string
@@ -76,15 +73,15 @@ function qualityItem(contracts: DataContract[]): AttentionItem | null {
   }
 }
 
-function maintainerItem(domains: DomainWithMembers[]): AttentionItem | null {
-  const missing = domains.filter((d) => !hasMaintainer(d))
+function ownerItem(domains: DomainWithMembers[]): AttentionItem | null {
+  const missing = domains.filter((d) => ownersOf(d).length === 0)
   if (missing.length === 0) return null
   return {
-    key: 'maintainer',
+    key: 'owner',
     to: '/domains',
     warn: false,
-    title: missing.length === 1 ? `${missing[0].name} has no maintainer` : `${missing.length} domains have no maintainer`,
-    detail: 'Only the owner can approve their contracts',
+    title: missing.length === 1 ? `${missing[0].name} has no owner` : `${missing.length} domains have no owner`,
+    detail: 'Only a platform admin can approve their contracts',
   }
 }
 
@@ -93,7 +90,7 @@ export function buildAttention(
   products: DataProduct[],
   domains: DomainWithMembers[],
 ): AttentionItem[] {
-  return [reviewItem(contracts), repoItem(products), qualityItem(contracts), maintainerItem(domains)].filter(
+  return [reviewItem(contracts), repoItem(products), qualityItem(contracts), ownerItem(domains)].filter(
     (item): item is AttentionItem => item !== null,
   )
 }
@@ -142,7 +139,7 @@ export interface DomainCard {
   products: number
   members: number
   counts: StatusCounts
-  noMaintainer: boolean
+  owners: string[]
 }
 
 export function buildDomainCards(
@@ -156,9 +153,9 @@ export function buildDomainCards(
       domain: d,
       contracts: own.length,
       products: products.filter((p) => p.domain_id === d.id).length,
-      members: (d.members ?? []).length,
+      members: d.members.length,
       counts: countStatuses(own),
-      noMaintainer: !hasMaintainer(d),
+      owners: ownersOf(d).map((m) => m.username),
     }
   })
 }

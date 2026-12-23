@@ -8,6 +8,7 @@ from backend.domain.interfaces.domain_repository import (
     IDomainRepository,
     UnknownUser,
 )
+from backend.domain.value_objects.domain_role import DomainRole
 
 
 class AddDomainMemberUseCase:
@@ -15,7 +16,10 @@ class AddDomainMemberUseCase:
         self.repository = repository
 
     async def execute(
-        self, domain_id: uuid.UUID, user_id: uuid.UUID, role: str = "member"
+        self,
+        domain_id: uuid.UUID,
+        user_id: uuid.UUID,
+        role: DomainRole = DomainRole.MEMBER,
     ) -> DomainMember:
         domain = await self.repository.get_by_id(domain_id)
         if not domain:

@@ -9,18 +9,18 @@ from backend.domain.contract_access import (
     can_edit,
     can_manage_stakeholders,
     can_read,
+    can_receive,
+    can_write,
     check_transition,
 )
-from backend.domain.value_objects.user_role import UserRole
+from backend.domain.value_objects.domain_role import DomainRole
 
-ADMIN = ContractActor(UserRole.PLATFORM_ADMIN, is_member=False)
-OWNER = ContractActor(UserRole.DATA_OWNER, is_member=True)
-OUTSIDE_OWNER = ContractActor(UserRole.DATA_OWNER, is_member=False)
-STEWARD = ContractActor(UserRole.DATA_STEWARD, is_member=True)
-OUTSIDE_STEWARD = ContractActor(UserRole.DATA_STEWARD, is_member=False)
-MEMBER_CONSUMER = ContractActor(UserRole.DATA_CONSUMER, is_member=True)
-CONSUMER = ContractActor(UserRole.DATA_CONSUMER, is_member=False)
-INVITED = ContractActor(UserRole.DATA_CONSUMER, is_member=False, is_stakeholder=True)
+ADMIN = ContractActor(is_admin=True, role=None)
+OWNER = ContractActor(is_admin=False, role=DomainRole.OWNER)
+STEWARD = ContractActor(is_admin=False, role=DomainRole.STEWARD)
+MEMBER = ContractActor(is_admin=False, role=DomainRole.MEMBER)
+OUTSIDER = ContractActor(is_admin=False, role=None)
+INVITED = ContractActor(is_admin=False, role=None, is_stakeholder=True)
 
 ALL_STATUSES = ("draft", "in_review", "active", "deprecated", "retired")
 
@@ -30,7 +30,7 @@ def test_published_statuses():
 
 
 @pytest.mark.parametrize("status", ["active", "deprecated", "retired"])
-@pytest.mark.parametrize("actor", [CONSUMER, OUTSIDE_STEWARD, OUTSIDE_OWNER])
+@pytest.mark.parametrize("actor", [MEMBER, OUTSIDER])
 def test_everyone_reads_published(status, actor):
     assert can_read(status, actor)
 
@@ -42,10 +42,8 @@ def test_everyone_reads_published(status, actor):
         (OWNER, True),
         (STEWARD, True),
         (INVITED, True),
-        (OUTSIDE_STEWARD, False),
-        (OUTSIDE_OWNER, False),
-        (MEMBER_CONSUMER, False),
-        (CONSUMER, False),
+        (MEMBER, False),
+        (OUTSIDER, False),
     ],
 )
 @pytest.mark.parametrize("status", ["draft", "in_review"])
@@ -63,7 +61,7 @@ def test_published_never_goes_back_to_unpublished():
     "status, actor, expected",
     [
         ("draft", STEWARD, ["in_review"]),
-        ("draft", OWNER, []),
+        ("draft", OWNER, ["in_review"]),
         ("draft", ADMIN, ["in_review"]),
         ("in_review", STEWARD, ["draft"]),
         ("in_review", OWNER, ["draft", "active"]),
@@ -74,10 +72,9 @@ def test_published_never_goes_back_to_unpublished():
         ("deprecated", OWNER, ["active", "retired"]),
         ("retired", ADMIN, []),
         ("retired", OWNER, []),
-        ("in_review", OUTSIDE_STEWARD, []),
-        ("in_review", OUTSIDE_OWNER, []),
+        ("in_review", OUTSIDER, []),
         ("in_review", INVITED, []),
-        ("draft", MEMBER_CONSUMER, []),
+        ("draft", MEMBER, []),
     ],
 )
 def test_allowed_transitions(status, actor, expected):
@@ -118,14 +115,14 @@ def test_check_transition_to_the_same_status_is_unknown():
         ("retired", False),
     ],
 )
-@pytest.mark.parametrize("actor", [STEWARD, ADMIN])
+@pytest.mark.parametrize("actor", [STEWARD, OWNER, ADMIN])
 def test_can_edit_by_status(actor, status, expected):
     assert can_edit(status, actor) is expected
 
 
-@pytest.mark.parametrize("actor", [OWNER, OUTSIDE_STEWARD, MEMBER_CONSUMER, INVITED])
+@pytest.mark.parametrize("actor", [OUTSIDER, MEMBER, INVITED])
 @pytest.mark.parametrize("status", ALL_STATUSES)
-def test_only_the_domain_steward_and_admin_edit(actor, status):
+def test_no_one_else_edits(actor, status):
     assert can_edit(status, actor) is False
 
 
@@ -134,13 +131,47 @@ def test_only_the_domain_steward_and_admin_edit(actor, status):
     [
         (ADMIN, True),
         (OWNER, True),
-        (OUTSIDE_OWNER, False),
+        (STEWARD, True),
+        (MEMBER, False),
+        (OUTSIDER, False),
+        (INVITED, False),
+    ],
+)
+def test_can_write(actor, expected):
+    assert can_write(actor) is expected
+
+
+@pytest.mark.parametrize(
+    "actor, expected",
+    [
+        (ADMIN, True),
+        (OWNER, True),
+        (OUTSIDER, False),
         (STEWARD, False),
-        (MEMBER_CONSUMER, False),
+        (MEMBER, False),
     ],
 )
 def test_can_delete(actor, expected):
     assert can_delete(actor) is expected
+
+
+@pytest.mark.parametrize(
+    "actor, draft, published",
+    [
+        (ADMIN, True, True),
+        (OWNER, True, True),
+        (STEWARD, True, False),
+        (MEMBER, False, False),
+        (OUTSIDER, False, False),
+        (INVITED, False, False),
+    ],
+)
+def test_a_published_contract_arrives_only_where_the_caller_approves(
+    actor, draft, published
+):
+    for status in ALL_STATUSES:
+        expected = published if status in PUBLISHED_STATUSES else draft
+        assert can_receive(status, actor) is expected
 
 
 @pytest.mark.parametrize(
@@ -153,8 +184,9 @@ def test_can_delete(actor, expected):
         ("active", STEWARD, False),
         ("deprecated", ADMIN, False),
         ("retired", ADMIN, False),
-        ("draft", OWNER, False),
-        ("draft", OUTSIDE_STEWARD, False),
+        ("draft", OWNER, True),
+        ("draft", MEMBER, False),
+        ("draft", OUTSIDER, False),
         ("draft", INVITED, False),
     ],
 )
