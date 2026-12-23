@@ -161,11 +161,10 @@ def test_revised_keeps_identity_and_read_fields():
         created_at=NOW,
         updated_at=NOW,
     )
-    other_domain = uuid.uuid4()
     revised = product.revised(
         name="Risk 2",
         description={"purpose": "d2"},
-        domain_id=other_domain,
+        domain_id=DOMAIN,
         status="deprecated",
         input_ports=[],
         output_ports=[OutputPort(name="v2")],
@@ -179,7 +178,7 @@ def test_revised_keeps_identity_and_read_fields():
     assert (revised.name, revised.description, revised.domain_id) == (
         "Risk 2",
         {"purpose": "d2"},
-        other_domain,
+        DOMAIN,
     )
     assert revised.status == "deprecated"
     assert revised.output_ports == (OutputPort(name="v2"),)
@@ -208,6 +207,35 @@ def test_a_retired_product_cannot_leave_retired():
             output_ports=[OUT],
         )
     assert e.value.messages == ["A retired data product cannot change status"]
+
+
+REPO = "https://github.com/acme/dp-risco-risk"
+DOMAIN_IS_FIXED = (
+    "The domain can't change once the product has a repository. To move it,"
+    " create a new product in the other domain and deprecate this one."
+)
+
+
+def test_a_product_with_a_repository_cannot_change_domain():
+    with pytest.raises(DataProductRuleError) as e:
+        _product(repo_url=REPO).revised(domain_id=uuid.uuid4())
+    assert e.value.messages == [DOMAIN_IS_FIXED]
+
+
+def test_a_product_without_a_repository_can_change_domain():
+    other = uuid.uuid4()
+    assert _product().revised(domain_id=other).domain_id == other
+
+
+def test_an_edit_that_breaks_two_rules_names_both():
+    with pytest.raises(DataProductRuleError) as e:
+        _product(repo_url=REPO, status="retired").revised(
+            domain_id=uuid.uuid4(), status="active"
+        )
+    assert e.value.messages == [
+        "A retired data product cannot change status",
+        DOMAIN_IS_FIXED,
+    ]
 
 
 def test_a_retired_product_can_still_be_edited():

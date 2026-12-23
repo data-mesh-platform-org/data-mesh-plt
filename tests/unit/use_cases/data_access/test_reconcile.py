@@ -292,6 +292,17 @@ async def test_a_domain_without_a_principal_in_an_environment(world):
     assert world.state("exposicao", "cob-app") == "applied"
 
 
+async def test_a_domain_without_a_principal_waits_where_there_is_no_table(world):
+    """Nothing to read there yet, so the missing principal is not the problem."""
+    world.approve(domain=world.cobranca)
+    summary = await world.reconciler().run()
+    for env in ("pre", "pro"):
+        assert world.state("exposicao", "Cobranca", env=env) == "waiting_for_table"
+    assert world.state("exposicao", "cob-app") == "applied"
+    # 2 tables x (olga and Cobranca) x (pre and pro).
+    assert summary.waiting == 8
+
+
 async def test_a_person_databricks_does_not_know(world):
     world.approve(user=world.ana)
     world.uc.unknown = {"ana@x.io"}

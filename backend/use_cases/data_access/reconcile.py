@@ -417,15 +417,17 @@ class ReconcileAccess:
 
     @staticmethod
     def _result(need: _Need, outcome: dict) -> tuple[str, str]:
-        """What the pass found for one need: (result, detail)."""
+        """What the pass found for one need: (result, detail). The table comes
+        first: where there is none, a missing principal keeps no one from reading,
+        and would show as a problem in every environment not in use yet."""
+        table = Securable("table", need.table)
+        if outcome.get(table) is None:
+            return "waiting_for_table", ""
         if need.principal is None:
             return (
                 "no_databricks_principal",
                 f"{need.label} has no Databricks principal in {need.environment}",
             )
-        table = Securable("table", need.table)
-        if outcome.get(table) is None:
-            return "waiting_for_table", ""
         both = (table, Securable("schema", schema_of(need.table)))
         for securable in both:
             if isinstance(outcome.get(securable), _Failed):

@@ -19,6 +19,11 @@ if TYPE_CHECKING:
 PRODUCT_STATUSES = ("proposed", "draft", "active", "deprecated", "retired")
 RETIRED_PRODUCT = "retired"
 STATUS_RULE = f"Status must be one of: {', '.join(PRODUCT_STATUSES)}"
+# The form shows the same text on hover, over the locked field.
+DOMAIN_RULE = (
+    "The domain can't change once the product has a repository. To move it,"
+    " create a new product in the other domain and deprecate this one."
+)
 
 # The descriptive ODPS sections, stored as the API validated them. The aggregate
 # carries them without reading them: no product rule depends on their content.
@@ -262,9 +267,16 @@ class DataProduct:
         unknown = sorted(set(changes) - set(EDITABLE_FIELDS))
         if unknown:
             raise TypeError(f"Not an editable field: {', '.join(unknown)}")
+        broken = []
         status = changes.get("status", self.status)
         if self.status == RETIRED_PRODUCT and status != RETIRED_PRODUCT:
-            raise DataProductRuleError(["A retired data product cannot change status"])
+            broken.append("A retired data product cannot change status")
+        # The repository deploys as its domain's principal, which owns the tables
+        # and jobs it created: in another domain the next deploy would be refused.
+        if self.repo_url and changes.get("domain_id", self.domain_id) != self.domain_id:
+            broken.append(DOMAIN_RULE)
+        if broken:
+            raise DataProductRuleError(broken)
         values = {name: getattr(self, name) for name in EDITABLE_FIELDS} | changes
         return DataProduct(
             **values,

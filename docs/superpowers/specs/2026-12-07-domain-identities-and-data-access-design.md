@@ -550,7 +550,8 @@ adapter):
 
    Grantees resolve to principals: a person by email, a domain by its client id
    for that environment. A domain with no principal in an environment (today
-   `pre` and `pro`) is skipped there, with the state `no_databricks_principal`.
+   `pre` and `pro`) is skipped there. Its state is `no_databricks_principal` where
+   the table exists; where it does not, `waiting_for_table`, as for anyone else.
 2. **Actual state.** For each of those tables, its schema and its catalog: the
    current grants, filtered to principals the platform manages. Those are emails of
    platform users and client ids of domain principals; anything else is left alone.
@@ -594,6 +595,9 @@ It reads catalogs only to report access outside the platform.
 - **Expiry:** each full pass first moves approved requests past their
   `expires_at` to `expired`, then reconciles.
 - **On domain membership changes:** for that domain's ports.
+- **When a domain's principal is reported for the first time, or changes:** for the
+  ports the domain is approved to read. A request can be approved before the
+  principal exists.
 - **A full pass on schedule:** `.github/workflows/access-reconcile.yml`, daily,
   calls `POST /internal/access/reconcile` with an OIDC token (A4). The Container
   App scales to zero, so the schedule lives in GitHub.

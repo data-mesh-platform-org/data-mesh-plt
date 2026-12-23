@@ -254,6 +254,15 @@ async def test_update_cannot_reactivate_a_retired_product(products, contracts):
     assert e.value.messages == ["A retired data product cannot change status"]
 
 
+async def test_update_stores_nothing_when_a_product_with_a_repository_moves(
+    products, contracts
+):
+    previous = _stored(repo_url="https://github.com/acme/dp")
+    with pytest.raises(DataProductRuleError, match="once the product has a repository"):
+        await _update(products, contracts, previous, domain_id=OTHER_DOMAIN)
+    products.replace.assert_not_awaited()
+
+
 async def test_unknown_contract_is_left_to_the_database(products, contracts):
     unknown = uuid.uuid4()
     saved = await _create(
