@@ -205,6 +205,31 @@ describe('DataProductForm — edit', () => {
     expect(screen.getByLabelText('Domain')).toHaveValue('d2')
   })
 
+  it('locks the domain of a product with a repository, says why, and still sends it', async () => {
+    const { onSubmit } = renderForm({ defaultValues: existing })
+    const domain = screen.getByLabelText('Domain')
+    expect(domain).toBeDisabled()
+    expect(screen.getByText('Locked by its repository')).toBeInTheDocument()
+    expect(domain).toHaveAccessibleDescription(
+      "The domain can't change once the product has a repository. To move it, create a new product in the other domain and deprecate this one.",
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0][0].domain_id).toBe('d2')
+  })
+
+  it('lets a product without a repository change domain', async () => {
+    const { onSubmit } = renderForm({ defaultValues: { ...existing, repo_url: null } })
+    const domain = screen.getByLabelText('Domain')
+    expect(domain).toBeEnabled()
+    expect(domain).not.toHaveAccessibleDescription()
+    expect(screen.queryByText('Locked by its repository')).not.toBeInTheDocument()
+    fireEvent.change(domain, { target: { value: 'd1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0][0].domain_id).toBe('d1')
+  })
+
   it('submits pinned versions and nothing the API computes', async () => {
     const { onSubmit } = renderForm({ defaultValues: existing })
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))

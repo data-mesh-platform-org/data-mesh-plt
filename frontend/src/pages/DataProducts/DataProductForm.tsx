@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Input } from '../../components/ui/Input'
 import Button from '../../components/ui/Button'
+import { LockIcon } from '../../components/icons'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAllDomains } from '../../hooks/useDomains'
 import { useDataContracts } from '../../hooks/useDataContracts'
@@ -122,6 +123,10 @@ function grouped<T extends InputPort | OutputPort>(ports: T[]): T[] {
   )
 }
 
+// The API refuses the change with the same text.
+const DOMAIN_LOCKED =
+  "The domain can't change once the product has a repository. To move it, create a new product in the other domain and deprecate this one."
+
 const EMPTY: DataProductInput = {
   name: '',
   description: { purpose: '', usage: '', limitations: '' },
@@ -185,6 +190,7 @@ export default function DataProductForm({ defaultValues, onSubmit, onCancel, isS
   const products = useDataProducts()
   const own = useSelectableContracts()
 
+  const domainLocked = !!defaultValues?.repo_url
   const domainChoices = useMemo(
     () => selectableDomains(domains.data ?? [], user, defaultValues?.domain_id),
     [domains.data, user, defaultValues?.domain_id],
@@ -229,15 +235,31 @@ export default function DataProductForm({ defaultValues, onSubmit, onCancel, isS
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label htmlFor="product-domain" className="form-label">
-            Domain
-          </label>
+          {/* The reason shares the label's line, so a locked field is no taller. */}
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="product-domain" className="form-label">
+              Domain
+            </label>
+            {domainLocked && (
+              <span title={DOMAIN_LOCKED} className="mb-1.5 inline-flex items-center gap-1 text-xs text-tx3">
+                <LockIcon size={12} />
+                Locked by its repository
+              </span>
+            )}
+          </div>
           {/* Controlled: the domain list may arrive after the form opens. */}
           <Controller
             name="domain_id"
             control={control}
             render={({ field }) => (
-              <select id="product-domain" className={`form-input ${errors.domain_id ? 'error' : ''}`} {...field}>
+              // Disabled here only: a field disabled in the form is not submitted.
+              <select
+                id="product-domain"
+                className={`form-input disabled:cursor-not-allowed disabled:opacity-50 ${errors.domain_id ? 'error' : ''}`}
+                disabled={domainLocked}
+                title={domainLocked ? DOMAIN_LOCKED : undefined}
+                {...field}
+              >
                 <option value="">Select…</option>
                 {domainChoices.map((d) => (
                   <option key={d.id} value={d.id}>
