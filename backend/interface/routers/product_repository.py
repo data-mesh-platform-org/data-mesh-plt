@@ -52,8 +52,12 @@ from backend.interface.schemas.data_product import (
     RepositoryRequestModel,
 )
 from backend.interface.security import get_current_user
+from backend.use_cases.data_access.port_snapshots import output_snapshots
 from backend.use_cases.data_product.get import GetDataProductUseCase
-from backend.use_cases.data_product.locations import existing_repo
+from backend.use_cases.data_product.locations import (
+    existing_repo,
+    written_by_another,
+)
 from backend.use_cases.data_product.scaffold import (
     ScaffoldPlan,
     ScaffoldSettings,
@@ -200,6 +204,25 @@ def _implementation(
         ) from None
 
 
+async def _refuse_a_table_already_written(
+    product: DataProduct,
+    snapshots: dict,
+    products: IDataProductRepository,
+    contracts: IDataContractRepository,
+) -> None:
+    """A domain's products share its schemas, so two could overwrite one table."""
+    others = [p for p in await products.list() if p.repo_url and p.id != product.id]
+    if not others:
+        return
+    known = {**await output_snapshots(others, contracts), **snapshots}
+    found = written_by_another(product, others, known)
+    if found:
+        location, name = found
+        raise HTTPException(
+            status_code=409, detail=f"{location} is already written by {name}"
+        )
+
+
 async def _render(renderer: ScaffoldRenderer, plan: ScaffoldPlan) -> dict[str, bytes]:
     try:
         return await renderer.render(plan.template_dir, plan.context)
@@ -260,6 +283,7 @@ async def create_repository(
     if not _identity_ready(domain):
         raise HTTPException(status_code=409, detail=_WAITING)
     snapshots, tiers = await load_contract_state(product, contracts)
+    await _refuse_a_table_already_written(product, snapshots, products, contracts)
 
     def plan_for(name: str | None) -> ScaffoldPlan:
         return build_scaffold_plan(

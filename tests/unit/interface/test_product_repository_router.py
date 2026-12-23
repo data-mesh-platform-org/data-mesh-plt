@@ -85,6 +85,7 @@ def env():
     renderer.ref = "v2.0.0"
     renderer.render.return_value = dict(RENDERED)
     products = AsyncMock()
+    products.list.return_value = []
     contracts = AsyncMock()
     contracts.get_version_yamls.return_value = {}
     contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=2)]
@@ -203,6 +204,38 @@ def test_contract_state_costs_two_queries(env):
     assert resp.status_code == 201, resp.text
     env.contracts.get_version_yamls.assert_awaited_once_with([(CONTRACT_ID, "1.0.0")])
     env.contracts.list_by_ids.assert_awaited_once_with([CONTRACT_ID])
+
+
+def _writes_orders(**kw) -> DataProduct:
+    """Another product of the domain, publishing a contract of the same table."""
+    fields = {"id": uuid.uuid4(), "name": "Sales", "repo_url": f"{URL}-sales"}
+    return _product(**{**fields, **kw})
+
+
+def test_a_table_another_product_writes_is_409_and_nothing_is_created(env):
+    env.products.list.return_value = [_product(), _writes_orders()]
+    resp = _create(env)
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409,
+        "dev.g_marketing.orders is already written by Sales",
+    )
+    env.renderer.render.assert_not_awaited()
+    env.github.create_product_repo.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        # Applying the scaffold to its own bare repository.
+        {"id": PRODUCT_ID, "name": "Orders Product", "repo_url": URL},
+        {"repo_url": None},
+        {"domain_schema": "sales"},
+    ],
+    ids=["itself", "a product without a repository", "another domain's"],
+)
+def test_a_table_no_other_product_writes_is_free(env, other):
+    env.products.list.return_value = [_writes_orders(**other)]
+    assert _create(env).status_code == 201
 
 
 def test_a_taken_name_falls_back_and_renders_with_the_new_name(env):
