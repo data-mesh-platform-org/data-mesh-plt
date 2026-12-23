@@ -1,7 +1,7 @@
 # Bronze, Silver and Gold Schemas per Domain Design
 
 **Date:** 2026-12-23
-**Status:** Approved by the owner on 2026-12-23. The layout (one schema per domain and layer, three layers) the names `b_`, `s_` and `g_`, and table names without the product were chosen by the owner on 2026-12-23.
+**Status:** Approved by the owner on 2026-12-23. The layout (one schema per domain and layer, three layers), the names `b_`, `s_` and `g_`, and table names without the product were chosen by the owner on 2026-12-23.
 
 ## Why
 
