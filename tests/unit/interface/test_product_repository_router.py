@@ -56,6 +56,7 @@ def _product(**kw) -> DataProduct:
         "name": "Orders Product",
         "domain_id": DOMAIN_ID,
         "domain": "Marketing",
+        "domain_schema": "marketing",
         "status": "active",
         "output_ports": [OutputPort("orders", CONTRACT_ID, "1.0.0", id=uuid.uuid4())],
         "created_at": NOW,
@@ -327,7 +328,7 @@ def test_preview_shows_the_name_tier_ports_and_conventions(env):
         "outputs": 1,
         "inputs": 0,
         "conventions": [
-            {"port": "orders", "location": "dev.marketing_orders_product.orders"}
+            {"port": "orders", "location": "dev.g_marketing.orders"}
         ],
         "identity_ready": True,
     }

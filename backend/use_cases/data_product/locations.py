@@ -2,21 +2,22 @@
 
 Pure, no I/O. Each port's tables and columns come from its contract's ODCS
 `schema`, at the port's pinned version, and each table's location per target from
-the contract's Databricks `servers`. Where a contract says nothing, a convention
-places the table at `<target>.<domain>_<product>.<table>`: for an output, the
-product's own schema (named after its repository); for an input, the producing
-product's.
+the contract's Databricks `servers`. Where a contract says nothing, its table is
+in the gold schema of the domain whose product writes it: this product's for an
+output, the producing one's for an input. An output without a contract is a working
+table, in silver.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from backend.domain.layers import GOLD, SILVER, layer_schema
 from backend.domain.naming import slugify, snake
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from backend.domain.entities.data_product import (
         DataProduct,
@@ -41,17 +42,9 @@ class TableLocation(NamedTuple):
     locations: dict[str, str]
 
 
-def schema_name(domain: str, name: str) -> str:
-    return f"{snake(domain)}_{snake(name)}"
-
-
 def repo_name(product: DataProduct) -> str:
     """The name the platform gives a product's repository."""
     return f"dp-{slugify(product.domain)}-{slugify(product.name)}"
-
-
-def _schema_of_repo(name: str) -> str:
-    return snake(name.removeprefix("dp-"))
 
 
 def existing_repo(product: DataProduct) -> str | None:
@@ -60,9 +53,10 @@ def existing_repo(product: DataProduct) -> str | None:
 
 
 def own_schema(product: DataProduct) -> str:
-    """The schema the product's repository writes to, by convention. GitHub keeps
-    a repository's name unique, so once there is one no other product has it."""
-    return _schema_of_repo(existing_repo(product) or repo_name(product))
+    """The schema a product had to itself before domains had theirs. GitHub keeps a
+    repository's name unique, so once there is one no other product has it."""
+    name = existing_repo(product) or repo_name(product)
+    return snake(name.removeprefix("dp-"))
 
 
 def server(snapshot: dict[str, Any], target: str) -> dict[str, Any] | None:
@@ -174,18 +168,37 @@ def _port_tables(
 
 
 def output_tables(
-    product: DataProduct, snapshots: Snapshots, repo: str | None = None
+    product: DataProduct, snapshots: Snapshots
 ) -> dict[str, list[TableLocation]]:
-    """Port name to the tables each output writes. `repo` is the name of the
-    product's repository when it differs from the platform's: the repository's
-    name, not the product's, names the convention schema, so a same-name
-    product's suffixed repository writes none of the other's tables."""
-    schema = _schema_of_repo(repo or repo_name(product))
+    """Port name to the tables each output writes."""
     keys, taken = _Keys(), set[str]()
+
+    def schema(port: OutputPort) -> str:
+        layer = SILVER if port.contract_id is None else GOLD
+        return layer_schema(layer, product.domain_schema)
+
     return {
-        p.name: _port_tables(p.name, snapshot(p, snapshots), schema, keys, taken)
+        p.name: _port_tables(p.name, snapshot(p, snapshots), schema(p), keys, taken)
         for p in product.output_ports
     }
+
+
+def written_by_another(
+    product: DataProduct, others: Iterable[DataProduct], snapshots: Snapshots
+) -> tuple[str, str] | None:
+    """The first table of `product`'s outputs that one of `others` writes too, and
+    that product's name."""
+
+    def written(p: DataProduct) -> list[str]:
+        tables = [t for port in output_tables(p, snapshots).values() for t in port]
+        return [loc for t in tables for loc in t.locations.values() if loc]
+
+    # Unity Catalog ignores case.
+    taken = {loc.casefold(): other.name for other in others for loc in written(other)}
+    for loc in written(product):
+        if loc.casefold() in taken:
+            return loc, taken[loc.casefold()]
+    return None
 
 
 def input_tables(
@@ -201,8 +214,8 @@ def input_tables(
         if port.contract_id is None:
             found[port.name] = []
             continue
-        producer = next((r for r in port.produced_by if r.domain), None)
-        fallback = schema_name(producer.domain, producer.name) if producer else None
+        producer = next((r for r in port.produced_by if r.domain_schema), None)
+        fallback = layer_schema(GOLD, producer.domain_schema) if producer else None
         found[port.name] = _port_tables(
             port.name, snapshot(port, snapshots), fallback, keys
         )
