@@ -46,6 +46,7 @@ def _product(outputs=None, inputs=(), **kw) -> DataProduct:
         "name": "Exposição Crédito",
         "domain_id": uuid.uuid4(),
         "domain": "Riscos",
+        "domain_schema": "riscos",
         "description": {"purpose": "Exposure", "usage": "", "limitations": ""},
         "output_ports": outputs or [OutputPort("exposicao-credito", C1, "1.0.0")],
         "input_ports": list(inputs),
@@ -70,7 +71,7 @@ def test_location_comes_from_the_databricks_server_of_the_target():
     )
     table = plan.context["ports"]["outputs"][0]["tables"][0]
     assert table["locations"]["dev"] == "dev.risco_core.exposicao"
-    assert table["locations"]["pre"] == "pre.riscos_exposicao_credito.exposicao"
+    assert table["locations"]["pre"] == "pre.g_riscos.exposicao"
     assert plan.conventions == ()
 
 
@@ -78,9 +79,7 @@ def test_output_without_a_dev_server_is_listed_with_its_convention_location():
     plan = build_scaffold_plan(
         _product(), PY, {(C1, "1.0.0"): {"schema": [EXPOSICAO]}}, {C1: 2}, SETTINGS
     )
-    assert plan.conventions == (
-        ("exposicao-credito", "dev.riscos_exposicao_credito.exposicao"),
-    )
+    assert plan.conventions == (("exposicao-credito", "dev.g_riscos.exposicao"),)
 
 
 def test_columns_carry_the_odcs_logical_type_and_required():
@@ -107,7 +106,7 @@ def test_output_without_contract_is_one_table_named_after_the_port():
                     "name": "alerta_limite",
                     "columns": [],
                     "locations": {
-                        t: f"{t}.riscos_exposicao_credito.alerta_limite"
+                        t: f"{t}.s_riscos.alerta_limite"
                         for t in ("dev", "pre", "pro")
                     },
                 }
@@ -121,18 +120,20 @@ def test_missing_snapshot_falls_back_to_the_convention():
     plan = build_scaffold_plan(_product(), PY, {}, {C1: 3}, SETTINGS)
     table = plan.context["ports"]["outputs"][0]["tables"][0]
     assert (table["name"], table["columns"]) == ("exposicao_credito", [])
-    assert table["locations"]["dev"] == "dev.riscos_exposicao_credito.exposicao_credito"
+    assert table["locations"]["dev"] == "dev.g_riscos.exposicao_credito"
 
 
-def test_input_convention_uses_the_producing_product():
-    producer = ProductRef(uuid.uuid4(), "Cadastro PF", "active", "Clientes")
+def test_input_convention_uses_the_producing_products_domain():
+    producer = ProductRef(
+        uuid.uuid4(), "Cadastro PF", "active", "Clientes", domain_schema="clientes"
+    )
     port = InputPort("cadastro", C2, "2.1.0", produced_by=(producer,))
     snapshot = {"schema": [{"name": "clientes"}]}
     plan = build_scaffold_plan(
         _product(inputs=[port]), PY, {(C2, "2.1.0"): snapshot}, {}, SETTINGS
     )
     table = plan.context["ports"]["inputs"][0]["tables"][0]
-    assert table["locations"]["dev"] == "dev.clientes_cadastro_pf.clientes"
+    assert table["locations"]["dev"] == "dev.g_clientes.clientes"
     assert plan.context["ports"]["inputs"][0]["external"] is False
 
 
@@ -274,23 +275,20 @@ def test_platform_yaml_names_the_domain_principal_when_given_one():
     assert "identity" not in platform["implementation"]
 
 
-def test_a_suffixed_repository_gets_its_own_convention_schema():
-    """Two products with the same name share neither schema nor tables."""
-    plan = build_scaffold_plan(
-        _product(), PY, {}, {}, SETTINGS, repo="dp-riscos-exposicao-credito-1a2b3c4d"
-    )
-    table = plan.context["ports"]["outputs"][0]["tables"][0]
-    assert table["locations"]["dev"] == (
-        "dev.riscos_exposicao_credito_1a2b3c4d.exposicao_credito"
-    )
+def test_the_repository_learns_where_the_domains_working_data_goes():
+    ports = build_scaffold_plan(_product(), PY, {}, {}, SETTINGS).context["ports"]
+    assert ports["product_id"] == str(PID)
+    assert ports["schemas"] == {
+        "bronze": {t: f"{t}.b_riscos" for t in ("dev", "pre", "pro")},
+        "silver": {t: f"{t}.s_riscos" for t in ("dev", "pre", "pro")},
+    }
 
 
 def test_outputs_never_share_a_location():
-    outputs = [OutputPort("eventos"), OutputPort("b", C1, "1.0.0")]
-    snapshot = {"schema": [{"name": "eventos"}]}
-    plan = build_scaffold_plan(
-        _product(outputs=outputs), PY, {(C1, "1.0.0"): snapshot}, {}, SETTINGS
-    )
+    outputs = [OutputPort("a", C3, "1.0.0"), OutputPort("b", C1, "1.0.0")]
+    same = {"schema": [{"name": "eventos"}]}
+    snapshots = {(C3, "1.0.0"): same, (C1, "1.0.0"): same}
+    plan = build_scaffold_plan(_product(outputs=outputs), PY, snapshots, {}, SETTINGS)
     tables = [t for p in plan.context["ports"]["outputs"] for t in p["tables"]]
     assert [t["name"] for t in tables] == ["eventos", "b_eventos"]
     dev = [t["locations"]["dev"] for t in tables]

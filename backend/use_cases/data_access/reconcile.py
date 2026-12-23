@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from backend.domain.entities.access_request import GrantState, RunSummary
 from backend.infra.databricks_client import DatabricksError
 from backend.infra.unity_catalog_grants import UnknownPrincipal
-from backend.use_cases.data_access.port_tables import output_snapshots, port_tables
+from backend.use_cases.data_access.port_snapshots import output_snapshots
 from backend.use_cases.data_access.principals import (
     databricks_principal,
     domain_principal,
@@ -40,7 +40,11 @@ from backend.use_cases.data_access.reconcile_core import (
     stop_reason,
 )
 from backend.use_cases.data_access.table_trust import NO_REPOSITORY, TableTrust
-from backend.use_cases.data_product.locations import TARGETS, snapshot
+from backend.use_cases.data_product.locations import (
+    TARGETS,
+    output_tables,
+    snapshot,
+)
 
 if TYPE_CHECKING:
     import uuid
@@ -255,7 +259,11 @@ class ReconcileAccess:
         approved = await self._requests.approved()
         snapshots = await output_snapshots(products, self._contracts)
         published = await self._contracts.published_versions(list(snapshots))
-        trust = TableTrust(products, published)
+        trust = TableTrust(
+            products,
+            published,
+            [*domains.values(), *await self._domains.list_removed()],
+        )
         managed = {databricks_principal(u) for u in users.values()} | {
             principal
             for d in domains.values()
@@ -288,7 +296,7 @@ class ReconcileAccess:
     ) -> Iterable[_Need | GrantState]:
         producing = domains.get(product.domain_id)
         members = [users[m.user_id] for m in (producing.members if producing else [])]
-        tables = port_tables(product, snapshots)
+        tables = output_tables(product, snapshots)
         for port in product.output_ports:
             if port.contract_id is None:
                 continue

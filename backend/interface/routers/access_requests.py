@@ -67,7 +67,7 @@ from backend.interface.schemas.access_request import (
     TermsModel,
 )
 from backend.interface.security import get_current_user
-from backend.use_cases.data_access.port_tables import output_snapshots, port_tables
+from backend.use_cases.data_access.port_snapshots import output_snapshots
 from backend.use_cases.data_access.principals import (
     databricks_principal,
     domain_principal,
@@ -79,6 +79,7 @@ from backend.use_cases.data_product.locations import (
     TARGETS,
     declared_platforms,
     only_elsewhere,
+    output_tables,
 )
 
 logger = logging.getLogger(__name__)
@@ -182,6 +183,7 @@ async def get_access_terms(
     products=Depends(get_get_data_product_use_case),
     contracts=Depends(get_data_contract_repository),
     every_product: IDataProductRepository = Depends(get_data_product_repository),
+    domains=Depends(get_domain_repository),
     _: User = Depends(get_current_user),
 ):
     """The contract's roles (requestable or not) and terms of use, at the port's
@@ -191,7 +193,9 @@ async def get_access_terms(
     snapshots = await output_snapshots([product], contracts)
     snapshot = snapshots.get((port.contract_id, port.version or ""), {})
     trust = TableTrust(
-        await every_product.list(), await contracts.published_versions(list(snapshots))
+        await every_product.list(),
+        await contracts.published_versions(list(snapshots)),
+        [*await domains.list(), *await domains.list_removed()],
     )
     stated = terms(snapshot)
     return AccessTermsModel(
@@ -205,7 +209,7 @@ async def get_access_terms(
         else None,
         tables=[
             location
-            for table in port_tables(product, snapshots)[port.name]
+            for table in output_tables(product, snapshots)[port.name]
             for target in TARGETS
             if (location := table.locations[target])
             # Without a repository there is no table yet, as with any other table

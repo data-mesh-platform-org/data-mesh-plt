@@ -65,7 +65,7 @@ from backend.interface.schemas.data_product import (
     PortUsageResponseModel,
 )
 from backend.interface.security import get_current_user
-from backend.use_cases.data_access.port_tables import Snapshots, port_snapshots
+from backend.use_cases.data_access.port_snapshots import Snapshots, port_snapshots
 from backend.use_cases.data_access.reconcile import ReconcileAccess
 from backend.use_cases.data_product.contract_ports import ListContractPortsUseCase
 from backend.use_cases.data_product.delete import DeleteDataProductUseCase

@@ -133,6 +133,7 @@ class ContractSummary:
     status: str
     version: str
     domain: str
+    domain_id: uuid.UUID | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,8 @@ class ProductRef:
     name: str
     status: str
     domain: str = ""
+    # What names its domain's schemas in Unity Catalog.
+    domain_schema: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -226,6 +229,7 @@ class DataProduct:
         management_ports: Iterable[ManagementPort] = (),
         id: uuid.UUID | None = None,
         domain: str = "",
+        domain_schema: str = "",
         repo_url: str | None = None,
         implementation: Implementation | None = None,
         created_at: datetime | None = None,
@@ -242,6 +246,7 @@ class DataProduct:
         )
         self.domain_id = domain_id
         self.domain = domain
+        self.domain_schema = domain_schema
         self.status = status
         for section in PRODUCT_SECTIONS:
             value = sections.get(section)

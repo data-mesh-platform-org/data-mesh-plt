@@ -13,6 +13,11 @@ export function schemaNameFor(domainName: string): string {
   return slugify(domainName).replace(/-/g, '_')
 }
 
+/** Where the tables of the domain's contracts are. */
+export function goldSchema(schemaName: string): string {
+  return `g_${schemaName}`
+}
+
 /** The domain's schemas, the same in every catalog. */
 export function layerSchemas(schemaName: string): { layer: string; schema: string }[] {
   return LAYERS.map(({ layer, prefix }) => ({ layer, schema: `${prefix}_${schemaName}` }))
