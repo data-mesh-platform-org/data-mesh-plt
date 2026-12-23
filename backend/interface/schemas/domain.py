@@ -35,6 +35,8 @@ class DomainWithMembersResponse(BaseModel):
     # The domain's Databricks principal: ready, pending, failed or none.
     identity_status: str = "none"
     databricks_client_id: str | None = None
+    # Its schemas are b_, s_ and g_ plus this, in each catalog.
+    schema_name: str
 
 
 class DomainAddMemberModel(BaseModel):
@@ -69,6 +71,9 @@ class RoleAssignModel(BaseModel):
 class InternalDomainResponse(BaseModel):
     id: str
     slug: str
+    # Its schemas are b_, s_ and g_ plus this; None for a domain deleted before
+    # domains had them.
+    schema_name: str | None
     # Deleted in the platform, its principal still to be removed.
     removed: bool
 

@@ -38,6 +38,7 @@ def _domain(**kw) -> Domain:
     return Domain(
         id=kw.get("id", DOMAIN_ID),
         name=kw.get("name", "Commerce"),
+        schema_name=kw.get("schema_name", "commerce"),
         description=kw.get("description", ""),
         members=kw.get("members", []),
         contract_count=kw.get("contract_count", 0),
@@ -77,7 +78,7 @@ def test_list_domains(admin_client):
     assert resp.status_code == 200
     data = resp.json()
     assert len(data) == 1
-    assert data[0]["name"] == "Commerce"
+    assert (data[0]["name"], data[0]["schema_name"]) == ("Commerce", "commerce")
 
 
 def test_list_domains_empty(admin_client):
