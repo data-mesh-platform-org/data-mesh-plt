@@ -34,6 +34,7 @@ from tests.integration.odps_schema import (
     PEOPLE_DDL,
     migrated,
     requires_database,
+    run_domain_schemas,
     run_removed_domains,
 )
 
@@ -345,6 +346,7 @@ async def test_domain_delete_mentions_products(db, repo):
     await db.execute(PEOPLE_DDL)
     await run_removed_domains(db)
     domain_id = await _domain(db, "Lonely")
+    await run_domain_schemas(db)
     await repo.add(_product(domain_id))
     with pytest.raises(ValueError, match="data contracts or data products"):
         await PostgresDomainRepository(db).delete(domain_id, uuid.uuid4())

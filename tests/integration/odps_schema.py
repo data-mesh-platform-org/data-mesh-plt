@@ -25,6 +25,7 @@ ACCESS_REQUESTS_SQL = MIGRATIONS / "20261208000001_access_requests.sql"
 PUBLISHED_VERSIONS_SQL = MIGRATIONS / "20261222000001_published_contract_versions.sql"
 REMOVED_DOMAINS_SQL = MIGRATIONS / "20261222000002_removed_domains.sql"
 DOMAIN_ROLES_SQL = MIGRATIONS / "20261223000001_domain_roles.sql"
+DOMAIN_SCHEMAS_SQL = MIGRATIONS / "20261223000002_domain_schema_names.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
 BASE_DDL = """
@@ -202,6 +203,18 @@ async def with_people(conn) -> None:
     domain."""
     await before_domain_roles(conn)
     await run_domain_roles(conn)
+
+
+async def run_domain_schemas(conn) -> None:
+    await conn.execute(DOMAIN_SCHEMAS_SQL.read_text(encoding="utf-8"))
+
+
+async def with_domains(conn) -> None:
+    """The schema the domain repository reads: `with_people`, then the record of the
+    deleted domains and the name of each domain's schemas."""
+    await with_people(conn)
+    await run_removed_domains(conn)
+    await run_domain_schemas(conn)
 
 
 async def with_access_requests(conn) -> None:

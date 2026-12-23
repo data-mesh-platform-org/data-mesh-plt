@@ -31,6 +31,7 @@ def _row(**overrides) -> dict:
         "updated_at": NOW,
         "databricks_identity": None,
         "identity_requested_at": None,
+        "schema_name": "risco",
     }
     row.update(overrides)
     return row

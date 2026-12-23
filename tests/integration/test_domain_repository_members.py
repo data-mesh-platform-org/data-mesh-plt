@@ -9,7 +9,7 @@ import pytest
 from backend.domain.interfaces.domain_repository import AlreadyMember, UnknownUser
 from backend.domain.value_objects.domain_role import DomainRole
 from backend.infra.repositories.domain_repository import PostgresDomainRepository
-from tests.integration.odps_schema import DATABASE_URL, requires_database, with_people
+from tests.integration.odps_schema import DATABASE_URL, requires_database, with_domains
 
 pytestmark = requires_database
 
@@ -20,7 +20,7 @@ async def repo():
     tx = conn.transaction()
     await tx.start()
     try:
-        await with_people(conn)
+        await with_domains(conn)
         yield PostgresDomainRepository(conn)
     finally:
         await tx.rollback()

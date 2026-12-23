@@ -194,7 +194,7 @@ def test_verifier_raising_401(client, verifier, repo):
 
 
 def test_deleted_domains_are_listed_as_removed(client, repo):
-    repo.list_removed.return_value = [RemovedDomain(GONE, "Meu Coração")]
+    repo.list_removed.return_value = [RemovedDomain(GONE, "Meu Coração", "meu_coracao")]
     listed = client.get("/api/v1/internal/domains", headers=BEARER).json()
     assert listed[-1] == {"id": str(GONE), "slug": "meu-coracao", "removed": True}
     assert [d["removed"] for d in listed] == [False, False, True]

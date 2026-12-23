@@ -12,6 +12,7 @@ from backend.domain.interfaces.domain_repository import (
     IDomainRepository,
     UnknownUser,
 )
+from backend.domain.naming import snake
 from backend.domain.value_objects.domain_role import DomainRole
 
 if TYPE_CHECKING:
@@ -29,6 +30,7 @@ _RICH_SELECT = """
         d.updated_at,
         d.databricks_identity,
         d.identity_requested_at,
+        d.schema_name,
         (
             SELECT COUNT(*)::int
             FROM catalog.data_contracts dc
@@ -75,6 +77,7 @@ def _row_to_domain(row) -> Domain:
         updated_at=row["updated_at"],
         databricks_identity=_json_or_none(row["databricks_identity"]),
         identity_requested_at=row["identity_requested_at"],
+        schema_name=row["schema_name"],
     )
 
 
@@ -115,12 +118,13 @@ class PostgresDomainRepository(IDomainRepository):
         async with self.db.transaction():
             row = await self.db.fetchrow(
                 """
-                INSERT INTO catalog.domains (name, description)
-                VALUES ($1, $2)
+                INSERT INTO catalog.domains (name, description, schema_name)
+                VALUES ($1, $2, $3)
                 RETURNING id;
                 """,
                 name,
                 description,
+                snake(name),
             )
             if owner_id is not None:
                 await self.add_member(row["id"], owner_id, DomainRole.OWNER)
@@ -177,10 +181,12 @@ class PostgresDomainRepository(IDomainRepository):
             result = await self.db.execute(
                 """
                 WITH gone AS (
-                    DELETE FROM catalog.domains WHERE id = $1 RETURNING id, name
+                    DELETE FROM catalog.domains WHERE id = $1
+                    RETURNING id, name, schema_name
                 )
-                INSERT INTO catalog.removed_domains (id, name, removed_by)
-                SELECT id, name, $2 FROM gone;
+                INSERT INTO catalog.removed_domains
+                    (id, name, schema_name, removed_by)
+                SELECT id, name, schema_name, $2 FROM gone;
                 """,
                 domain_id,
                 removed_by,
@@ -194,10 +200,10 @@ class PostgresDomainRepository(IDomainRepository):
 
     async def list_removed(self) -> list[RemovedDomain]:
         rows = await self.db.fetch(
-            "SELECT id, name FROM catalog.removed_domains"
+            "SELECT id, name, schema_name FROM catalog.removed_domains"
             " WHERE cleared_at IS NULL ORDER BY removed_at, id;"
         )
-        return [RemovedDomain(id=r["id"], name=r["name"]) for r in rows]
+        return [RemovedDomain(r["id"], r["name"], r["schema_name"]) for r in rows]
 
     async def record_removal(
         self, domain_id: uuid.UUID, cleared: bool, holds: list[str]
