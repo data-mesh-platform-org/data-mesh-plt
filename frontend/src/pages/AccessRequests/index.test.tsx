@@ -100,6 +100,15 @@ describe('Access requests — inbox', () => {
     expect(screen.getByText('Exposicao · exposicao')).toBeInTheDocument()
   })
 
+  it('leaves the inbox when the caller stops deciding', () => {
+    const { rerender } = setup({ inbox: [makeAccessRequest({ id: 'r1' })] })
+    fireEvent.click(screen.getByRole('tab', { name: /Inbox/ }))
+    vi.mocked(useUserDomains).mockReturnValue({ data: [makeUserDomain('member')], isLoading: false } as never)
+    rerender(page())
+    expect(screen.queryByText('decide r1')).not.toBeInTheDocument()
+    expect(screen.getByText('You have no access requests')).toBeInTheDocument()
+  })
+
   it('opens on the inbox for a platform admin with no domain', () => {
     setup({ role: 'PLATFORM_ADMIN', domains: [] })
     expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')

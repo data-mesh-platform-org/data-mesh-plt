@@ -7,8 +7,12 @@ const KEYS = {
   one: (id: string) => ['domains', id] as const,
 }
 
-/** Reads the domains again, and with them each person's role in theirs. */
+// What the API answers from the caller's role: a contract's permissions, a port's access, the inbox.
+const ANSWERED_BY_ROLE = [['data-contracts'], ['data-products'], ['access-requests']]
+
+/** Reads the domains again, each person's role in theirs, and what depends on it. */
 export function refreshDomains(qc: QueryClient) {
+  for (const queryKey of ANSWERED_BY_ROLE) void qc.invalidateQueries({ queryKey })
   void qc.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === 'users' && queryKey[2] === 'domains' })
   return qc.invalidateQueries({ queryKey: KEYS.all })
 }

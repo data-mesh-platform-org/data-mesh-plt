@@ -4,8 +4,11 @@ import RequestAccessModal from './RequestAccessModal'
 import { useAccessTerms, useRequestAccess } from '../../hooks/useAccess'
 import { useUserDomains } from '../../hooks/useProfile'
 import { useAuth } from '../../contexts/AuthContext'
-import { makeAccessRequest, makeUser, makeUserDomain } from '../../test/fixtures'
-import type { AccessTerms, User } from '../../types'
+import { makeAccessRequest, makeDomain, makeMember, makeUser, makeUserDomain } from '../../test/fixtures'
+import type { AccessTerms, DomainWithMembers, User } from '../../types'
+
+let catalog: DomainWithMembers[] = []
+vi.mock('../../hooks/useDomains', () => ({ useAllDomains: () => ({ data: catalog }) }))
 
 vi.mock('../../hooks/useAccess', () => ({ useAccessTerms: vi.fn(), useRequestAccess: vi.fn() }))
 vi.mock('../../hooks/useProfile', () => ({ useUserDomains: vi.fn() }))
@@ -65,7 +68,10 @@ function setup({
 
 const request = () => screen.getByRole('button', { name: 'Request' })
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  catalog = [makeDomain({ name: 'Risco', members: [makeMember('owner', 'u5')] })]
+})
 
 describe('RequestAccessModal', () => {
   it('names the port and the product', () => {
@@ -101,6 +107,12 @@ describe('RequestAccessModal', () => {
   it('names the approver and the approvers the contract lists', () => {
     setup()
     expect(screen.getByText('Approver: owner of Risco · contract lists "CRO"')).toBeInTheDocument()
+  })
+
+  it('names a platform admin as the approver when the domain has no Owner', () => {
+    catalog = [makeDomain({ name: 'Risco', members: [] })]
+    setup()
+    expect(screen.getByText('Approver: a platform admin, since Risco has no owner · contract lists "CRO"')).toBeInTheDocument()
   })
 
   it('needs the terms accepted before it requests', async () => {

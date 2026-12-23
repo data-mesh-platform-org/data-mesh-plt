@@ -22,7 +22,8 @@ vi.mock('../hooks/useDataContracts', () => ({ useDataContracts: () => ({ data: [
 vi.mock('../hooks/useDomains', () => ({ useAllDomains: () => ({ data: [makeDomain()] }) }))
 vi.mock('../hooks/useUsers', () => ({ useUsers: () => ({ data: undefined }) }))
 vi.mock('../hooks/useProfile', () => ({ useUserDomains: () => ({ data: mine }) }))
-const useAccessRequests = vi.fn((_kind: string, enabled: boolean) => ({ data: enabled ? [{ id: 'r1' }, { id: 'r2' }] : undefined }))
+// A disabled query keeps what it read before, as when the user has just stopped deciding.
+const useAccessRequests = vi.fn<(kind: string, enabled: boolean) => object>(() => ({ data: [{ id: 'r1' }, { id: 'r2' }] }))
 vi.mock('../hooks/useAccess', () => ({ useAccessRequests: (kind: string, enabled: boolean) => useAccessRequests(kind, enabled) }))
 
 function Where() {

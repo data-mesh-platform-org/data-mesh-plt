@@ -141,8 +141,10 @@ function NewMenu() {
 /** How many access requests wait for the user's decision; nothing when none do. */
 function useWaitingRequests(user: User | null): number | undefined {
   const { data: domains = [] } = useUserDomains(user?.id)
-  const { data: inbox } = useAccessRequests('inbox', decides(user, domains))
-  return inbox?.length || undefined
+  const decider = decides(user, domains)
+  const { data: inbox } = useAccessRequests('inbox', decider)
+  // Someone who has just stopped deciding still has the inbox they read before.
+  return (decider && inbox?.length) || undefined
 }
 
 function ProfileLink({ user }: { user: User }) {

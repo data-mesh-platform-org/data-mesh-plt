@@ -6,6 +6,7 @@ import { DatabricksIcon } from '../../components/icons'
 import { ROW_INPUT_CLASS } from '../../components/rows/EditableRows'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccessTerms, useRequestAccess } from '../../hooks/useAccess'
+import { useHasOwner } from '../../hooks/useHasOwner'
 import { useUserDomains } from '../../hooks/useProfile'
 import { tablesByName } from '../../lib/access'
 import { domainAccessOf, writesIn } from '../../lib/domains'
@@ -112,7 +113,10 @@ function Tables({ tables }: { tables: string[] }) {
 
 function Approver({ producingDomain, approvers }: { producingDomain: string; approvers: string }) {
   const listed = approvers ? ` · contract lists "${approvers}"` : ''
-  return <p className="text-tx2">{`Approver: owner of ${producingDomain}${listed}`}</p>
+  const approver = useHasOwner(producingDomain)
+    ? `owner of ${producingDomain}`
+    : `a platform admin, since ${producingDomain} has no owner`
+  return <p className="text-tx2">{`Approver: ${approver}${listed}`}</p>
 }
 
 function Terms({

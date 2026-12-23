@@ -13,10 +13,11 @@ function setup() {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   )
-  return renderHook(
+  const hook = renderHook(
     () => ({ mine: useUserDomains('u1'), change: useUpdateDomainMember('d1'), remove: useRemoveDomainMember('d1') }),
     { wrapper },
   )
+  return { client, ...hook }
 }
 
 const roleOf = (role: string) => [{ id: 'd1', name: 'Sales', role }]
@@ -33,6 +34,18 @@ describe('changing the members of a domain', () => {
     result.current.change.mutate({ userId: 'u1', role: 'member' })
     await waitFor(() => expect(result.current.mine.data).toEqual(roleOf('member')))
   })
+
+  it.each([['data-contracts', 'c1'], ['data-products', 'p1'], ['access-requests', 'inbox']])(
+    'reads again what the API answered for the old role (%s)',
+    async (...key) => {
+      vi.mocked(get).mockResolvedValue(roleOf('owner'))
+      vi.mocked(patch).mockResolvedValue({})
+      const { client, result } = setup()
+      client.setQueryData(key, {})
+      result.current.change.mutate({ userId: 'u1', role: 'member' })
+      await waitFor(() => expect(client.getQueryState(key)?.isInvalidated).toBe(true))
+    },
+  )
 
   it('does so when the change is refused too: someone else may have come first', async () => {
     vi.mocked(get).mockResolvedValueOnce(roleOf('owner')).mockResolvedValue(roleOf('steward'))

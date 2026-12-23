@@ -147,7 +147,7 @@ export default function AccessRequestsPage() {
   const isAdmin = user?.role === 'PLATFORM_ADMIN'
   const [picked, setPicked] = useState<Tab | null>(null)
   // Deciders start on the inbox, once their domains tell that they are one.
-  const tab = picked ?? (decider ? 'inbox' : 'mine')
+  const tab = decider ? (picked ?? 'inbox') : 'mine'
   const [renewing, setRenewing] = useState<AccessRequest | null>(null)
   const inbox = useAccessRequests('inbox', decider)
   const mine = useAccessRequests('mine')
