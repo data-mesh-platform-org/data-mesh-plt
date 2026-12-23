@@ -1,3 +1,4 @@
+import { goldSchema } from '../../lib/layers'
 import type { ContractServer, ServerType, SupportChannel, TeamMember } from '../../types'
 
 export type ServerKey =
@@ -45,6 +46,19 @@ export const emptyServer = (): ContractServer => ({
   format: '',
   path: '',
 })
+
+// Each environment is a catalog of its own, and lowercase is how the platform reads it.
+const ENVIRONMENTS = ['dev', 'pre', 'pro']
+
+/** Where the platform puts the table of a domain's contract, in each environment. */
+export const goldServers = (domainSchema: string): ContractServer[] =>
+  ENVIRONMENTS.map((env) => ({
+    ...emptyServer(),
+    server: env,
+    environment: env,
+    catalog: env,
+    schema_name: goldSchema(domainSchema),
+  }))
 
 const isBlank = (value: string | number | null): boolean =>
   value === null || String(value).trim() === ''

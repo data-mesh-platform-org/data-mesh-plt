@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { emptyServer, metadataError, safeUrl, serverLocation, withServerType } from './contractMetadata'
+import { emptyServer, goldServers, metadataError, safeUrl, serverLocation, withServerType } from './contractMetadata'
 
 describe('withServerType', () => {
   it('clears keys the new type does not take and keeps shared ones', () => {
@@ -7,6 +7,19 @@ describe('withServerType', () => {
     expect(withServerType(server, 'azure')).toMatchObject({ type: 'azure', server: 'prod', host: '', catalog: '', schema_name: '' })
     expect(withServerType(server, 'postgres')).toMatchObject({ host: 'h', schema_name: 's', catalog: '' })
     expect(withServerType({ ...server, type: 'postgres', port: 5432 }, 'local').port).toBeNull()
+  })
+})
+
+describe('goldServers', () => {
+  it('puts each environment in its own catalog, in the gold schema of the domain', () => {
+    const servers = goldServers('gestao_de_risco')
+    expect(servers.map((s) => [s.server, s.environment, s.catalog, s.schema_name])).toEqual([
+      ['dev', 'dev', 'dev', 'g_gestao_de_risco'],
+      ['pre', 'pre', 'pre', 'g_gestao_de_risco'],
+      ['pro', 'pro', 'pro', 'g_gestao_de_risco'],
+    ])
+    expect(servers.every((s) => s.type === 'databricks')).toBe(true)
+    expect(metadataError([], [], servers)).toBeNull()
   })
 })
 

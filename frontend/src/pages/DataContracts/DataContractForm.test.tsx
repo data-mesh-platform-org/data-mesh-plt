@@ -61,6 +61,62 @@ describe('DataContractForm metadata', () => {
   })
 })
 
+describe('DataContractForm servers of a new contract', () => {
+  const sales = makeDomain({ id: 'd2', name: 'Sales & Co', schema_name: 'sales' })
+  const goldOf = (schema: string) =>
+    ['dev', 'pre', 'pro'].map((env) => ({
+      ...emptyServer(), server: env, environment: env, catalog: env, schema_name: schema,
+    }))
+
+  const schemas = () => screen.queryAllByPlaceholderText('Schema').map((i) => (i as HTMLInputElement).value)
+
+  function newContract() {
+    domains = [{ ...COMMERCE, schema_name: 'commerce' }, sales]
+    const onSubmit = vi.fn()
+    render(<DataContractForm onSubmit={onSubmit} onCancel={vi.fn()} isSubmitting={false} />)
+    return onSubmit
+  }
+  const pick = (id: string) => change(screen.getByRole('combobox', { name: 'Domain' }), id)
+
+  afterEach(() => { domains = [COMMERCE] })
+
+  it('are the gold schema of the chosen domain, in each environment', async () => {
+    const onSubmit = newContract()
+    expect(schemas()).toEqual([])
+    pick('d1')
+    expect(schemas()).toEqual(['g_commerce', 'g_commerce', 'g_commerce'])
+    pick('d2')
+    change(screen.getByLabelText('Title'), 'Orders')
+    change(screen.getByLabelText('Owner'), 'alice')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Contract' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0][0].servers).toEqual(goldOf('g_sales'))
+  })
+
+  it('stay as the person left them when the domain changes', () => {
+    newContract()
+    pick('d1')
+    change(screen.getAllByPlaceholderText('Schema')[0], 'legacy')
+    pick('d2')
+    expect(schemas()).toEqual(['legacy', 'g_commerce', 'g_commerce'])
+  })
+
+  it('do not come back once removed', () => {
+    newContract()
+    pick('d1')
+    for (let left = 3; left > 0; left--) fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+    pick('d2')
+    expect(schemas()).toEqual([])
+  })
+
+  it('are never filled in a contract that exists', () => {
+    domains = [{ ...COMMERCE, schema_name: 'commerce' }, sales]
+    renderForm({ ...contract, servers: [] })
+    pick('d2')
+    expect(schemas()).toEqual([])
+  })
+})
+
 describe('DataContractForm quality rules', () => {
   it('blocks saving a rule whose column was removed', async () => {
     const email = {
