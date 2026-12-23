@@ -8,7 +8,11 @@ import pytest
 import yaml
 
 from backend.domain.entities.access_request import AccessRequest, GrantState
-from backend.domain.entities.data_product import DataProduct, OutputPort
+from backend.domain.entities.data_product import (
+    ContractSummary,
+    DataProduct,
+    OutputPort,
+)
 from backend.domain.entities.domain import Domain, DomainMember
 from backend.domain.entities.user import User
 from backend.domain.value_objects.domain_role import DomainRole
@@ -20,16 +24,16 @@ from backend.use_cases.data_access.reconcile_core import Securable
 
 NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
 CONTRACT = uuid.uuid4()
-DEV = "dev.risco_exposicao"
+DEV = "dev.g_risco"
 REPO = "https://github.com/org/dp-risco-exposicao"
 
 
 def _table(name, env="dev"):
-    return Securable("table", f"{env}.risco_exposicao.{name}")
+    return Securable("table", f"{env}.g_risco.{name}")
 
 
 def _schema(env="dev"):
-    return Securable("schema", f"{env}.risco_exposicao")
+    return Securable("schema", f"{env}.g_risco")
 
 
 # --- fakes ---------------------------------------------------------------------
@@ -80,6 +84,9 @@ class _Listing:
 
     async def list(self):
         return list(self.items)
+
+    async def list_removed(self):
+        return []
 
 
 class FakeContracts:
@@ -139,11 +146,15 @@ class World:
         self.risco = Domain(
             uuid.uuid4(),
             "Risco",
+            schema_name="risco",
             members=[DomainMember(self.olga.id, "olga", DomainRole.MEMBER)],
             databricks_identity={"dev": {"client_id": "risco-app"}},
         )
         self.cobranca = Domain(
-            uuid.uuid4(), "Cobranca", databricks_identity={"dev": {"client_id": "cob-app"}}
+            uuid.uuid4(),
+            "Cobranca",
+            schema_name="cobranca",
+            databricks_identity={"dev": {"client_id": "cob-app"}},
         )
         self.contracts = FakeContracts(
             {
@@ -160,13 +171,19 @@ class World:
         )
         self.max_ratio, self.max_count = max_ratio, max_count
 
+    def port(self, name, version="1.0.0", contract_id=CONTRACT):
+        """An output port whose contract is Risco's."""
+        summary = ContractSummary(name, "active", version, "Risco", self.risco.id)
+        return OutputPort(name, contract_id, version, contract=summary)
+
     def _product(self, version, ports=("exposicao",)):
         return DataProduct(
             id=getattr(self, "product", None) and self.product.id or uuid.uuid4(),
             name="Exposicao",
             domain_id=self.risco.id,
             domain="Risco",
-            output_ports=[OutputPort(p, CONTRACT, version) for p in ports],
+            domain_schema="risco",
+            output_ports=[self.port(p, version) for p in ports],
             repo_url=REPO,
         )
 
@@ -192,6 +209,7 @@ class World:
                 name=name,
                 domain_id=domain.id,
                 domain=domain.name,
+                domain_schema=domain.schema_name,
                 output_ports=[OutputPort("saida")],
                 repo_url=f"https://github.com/org/dp-{domain.name.lower()}-{name.lower()}",
             )
@@ -225,7 +243,7 @@ class World:
 
     def state(self, table, principal, env="dev"):
         found = self.requests.states.get(
-            (self.product.id, "exposicao", env, f"{env}.risco_exposicao.{table}", principal)
+            (self.product.id, "exposicao", env, f"{env}.g_risco.{table}", principal)
         )
         return found.result if found else None
 
@@ -435,7 +453,7 @@ async def test_a_table_dropped_by_a_new_contract_version(world):
 
 
 async def test_a_scoped_pass_keeps_the_schema_another_port_needs(world):
-    """Both ports write to the product's schema; ana reads only `alerta`."""
+    """Both ports write to the domain's gold; ana reads only `alerta`."""
     world.contracts.versions[(CONTRACT, "1.0.0")] = {"schema": [{"name": "exposicao"}]}
     other = uuid.uuid4()
     world.contracts.versions[(other, "1.0.0")] = {"schema": [{"name": "alerta"}]}
@@ -444,10 +462,8 @@ async def test_a_scoped_pass_keeps_the_schema_another_port_needs(world):
         name="Exposicao",
         domain_id=world.risco.id,
         domain="Risco",
-        output_ports=[
-            OutputPort("exposicao", CONTRACT, "1.0.0"),
-            OutputPort("alerta", other, "1.0.0"),
-        ],
+        domain_schema="risco",
+        output_ports=[world.port("exposicao"), world.port("alerta", contract_id=other)],
         repo_url=REPO,
     )
     world.uc.grants[_table("alerta")] = {("ana@x.io", "SELECT")}
@@ -622,8 +638,7 @@ def _another_domains_product(world):
         ),
         (
             _another_domains_product,
-            "The port's contract names the schema of another domain's product,"
-            " so it gives no access",
+            "The port's contract names another domain's schema, so it gives no access",
         ),
     ],
 )
@@ -690,15 +705,17 @@ async def test_an_approved_contract_opens_a_sibling_products_schema(world):
 
 
 @pytest.mark.parametrize("names_it", [True, False])
-async def test_a_product_opens_its_own_schema_before_the_approval(world, names_it):
+async def test_a_product_opens_what_it_writes_before_the_approval(world, names_it):
     """What the product's own repository writes is the domain's, whatever the
-    state of the contract."""
+    state of the contract: in the domain's gold, or in the schema the product had to
+    itself before domains had theirs."""
+    table = _table("exposicao")
     if names_it:
         world.write_to("risco_exposicao")
-        world.uc.grants[_table("salarios")] = set()
+        table = Securable("table", "dev.risco_exposicao.salarios")
+        world.uc.grants |= {table: set(), Securable("schema", "dev.risco_exposicao"): set()}
     _unapproved(world)
     await world.reconciler().run()
-    table = _table("salarios" if names_it else "exposicao")
     assert ("olga@x.io", "SELECT") in world.uc.grants[table]
 
 

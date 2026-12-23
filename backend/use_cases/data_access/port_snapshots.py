@@ -1,16 +1,10 @@
-"""The Unity Catalog tables each output port gives access to.
-
-One source for both sides: what the reconciler grants on, and what a person is
-shown before they ask, so the two cannot differ.
-"""
+"""The contracts behind each port, at the versions the ports are pinned to."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
 import yaml
-
-from backend.use_cases.data_product.locations import existing_repo, output_tables
 
 if TYPE_CHECKING:
     import uuid
@@ -24,7 +18,6 @@ if TYPE_CHECKING:
     from backend.domain.interfaces.data_contract_repository import (
         IDataContractRepository,
     )
-    from backend.use_cases.data_product.locations import TableLocation
 
 Snapshots = dict[tuple["uuid.UUID", str], dict[str, Any]]
 
@@ -51,11 +44,3 @@ async def output_snapshots(
     return await port_snapshots(
         (p for d in products for p in d.output_ports), contracts
     )
-
-
-def port_tables(
-    product: DataProduct, snapshots: Snapshots
-) -> dict[str, list[TableLocation]]:
-    """Port name to its tables. The product's repository names its convention
-    schema."""
-    return output_tables(product, snapshots, existing_repo(product))

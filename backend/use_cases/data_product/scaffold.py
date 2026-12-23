@@ -4,8 +4,7 @@ product's repository, and the two files the platform owns in it.
 Pure, no I/O. The context carries the variables the scaffolds' templates read. Each
 port's tables and columns come from its contract's ODCS `schema`, at the port's
 pinned version, and each table's Unity Catalog location per target from the
-contract's Databricks `servers`. Where a contract says nothing, a convention
-places the table at `<target>.<domain>_<product>.<table>`.
+contract's Databricks `servers`, or else from its domain's gold schema.
 """
 
 from __future__ import annotations
@@ -17,8 +16,10 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from backend.domain.layers import BRONZE, SILVER, layer_schema
 from backend.domain.naming import slugify
 from backend.use_cases.data_product.locations import (
+    TARGETS,
     TableLocation,
     input_tables,
     output_tables,
@@ -109,6 +110,14 @@ def _input(port: InputPort, tables: list[TableLocation]) -> dict[str, Any]:
     }
 
 
+def _working_schemas(product: DataProduct) -> dict[str, dict[str, str]]:
+    """Where the product's code writes what no contract describes, per target."""
+    return {
+        layer: {t: f"{t}.{layer_schema(layer, product.domain_schema)}" for t in TARGETS}
+        for layer in (BRONZE, SILVER)
+    }
+
+
 def _owner_email(team: dict[str, Any]) -> str:
     """The username of the first ODPS team member whose role is owner, when it is
     a plain email address (ODPS has no email field)."""
@@ -148,7 +157,7 @@ def build_scaffold_plan(
     `repo` the name of the product's existing repository, if any.
     """
     name = repo or repo_name(product)
-    out_tables = output_tables(product, snapshots, name)
+    out_tables = output_tables(product, snapshots)
     in_tables = input_tables(product, snapshots, out_tables)
     outputs = [_output(p, out_tables[p.name]) for p in product.output_ports]
     inputs = [_input(p, in_tables[p.name]) for p in product.input_ports]
@@ -164,7 +173,13 @@ def build_scaffold_plan(
         "tier": str(tier),
         "databricks_host": settings.databricks_host,
         "ci_workflows_repo": settings.ci_workflows_repo,
-        "ports": {"outputs": outputs, "inputs": inputs},
+        "ports": {
+            "outputs": outputs,
+            "inputs": inputs,
+            # Recorded on every table the code writes, so another product's never is.
+            "product_id": str(product.id),
+            "schemas": _working_schemas(product),
+        },
     }
     if implementation.language == "python":
         # cookiecutter reserves `template`, hence `product_template`.

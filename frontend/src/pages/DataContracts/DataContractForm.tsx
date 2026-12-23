@@ -23,7 +23,7 @@ import QualityRules from './QualityRules'
 import TeamMembers from '../../components/rows/TeamMembers'
 import SupportChannels from '../../components/rows/SupportChannels'
 import ContractServers from './ContractServers'
-import { metadataError } from './contractMetadata'
+import { goldServers, metadataError } from './contractMetadata'
 import { qualityProblem } from '../../lib/qualityRules'
 import { SLA_KEYS, UNITS, readSlaInputs, slaInputProblem, toServiceLevels } from '../../lib/serviceLevels'
 import type { SlaInput, SlaKey } from '../../lib/serviceLevels'
@@ -316,10 +316,12 @@ function QualitySection({
   )
 }
 
-function useMetadataRows(v?: DataContract) {
+/** The servers of a new contract follow the domain chosen until the person edits them. */
+function useMetadataRows(v?: DataContract, domain?: { schema_name: string }) {
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(v?.team_members ?? [])
   const [support, setSupport] = useState<SupportChannel[]>(v?.support ?? [])
-  const [servers, setServers] = useState<ContractServer[]>(v?.servers ?? [])
+  const [editedServers, setServers] = useState<ContractServer[] | null>(v ? v.servers ?? [] : null)
+  const servers = editedServers ?? (domain ? goldServers(domain.schema_name) : [])
   const [error, setError] = useState<string | null>(null)
   const validate = (): boolean => {
     const problem = metadataError(teamMembers, support, servers)
@@ -355,7 +357,8 @@ function MetadataSections({
       <div className="space-y-3">
         <SectionHeader label="Servers" optional />
         <p className="text-xs text-tx3">
-          Where the data lives. Coordinates only: never a password, token or connection string.
+          Where the data lives. A new contract starts in its domain's gold schema; change it if the
+          data is elsewhere. Coordinates only: never a password, token or connection string.
         </p>
         <ContractServers rows={metadata.servers} onChange={metadata.setServers} />
       </div>
@@ -387,10 +390,11 @@ function DomainSelect({
 }) {
   return (
     <div>
-      <label className="form-label">
+      <label className="form-label" htmlFor="contract-domain">
         Domain
       </label>
       <select
+        id="contract-domain"
         className="form-input disabled:opacity-50"
         disabled={loading}
         {...register('domain_id')}
@@ -417,8 +421,6 @@ export default function DataContractForm({
   const [quality, setQuality] = useState<QualityRule[]>(getInitialQuality(defaultValues))
   const [fieldsError, setFieldsError] = useState<string | null>(null)
   const [qualityError, setQualityError] = useState<string | null>(null)
-  const metadata = useMetadataRows(defaultValues)
-
   const { domains, isLoading: domainsLoading } = useWritableDomains(defaultValues)
 
   const {
@@ -432,6 +434,8 @@ export default function DataContractForm({
     defaultValues: normalizeDefaults(defaultValues),
   })
 
+  const domainId = watch('domain_id')
+  const metadata = useMetadataRows(defaultValues, domains.find((d) => d.id === domainId))
   const tier = watch('tier')
   const currentUnits = Object.fromEntries(
     SLA_KEYS.map((key) => [key, watch(unitKey(key))]),

@@ -16,7 +16,6 @@ from backend.domain.entities.user import User
 from backend.domain.value_objects.domain_role import DomainRole
 from backend.domain.value_objects.email import Email
 from backend.domain.value_objects.user_role import UserRole
-from backend.infra.databricks_client import DatabricksError, DatabricksNotFound
 from backend.infra.github_client import (
     CustomPropertyUndefined,
     MissingRepositoryPermission,
@@ -29,7 +28,6 @@ from backend.infra.scaffold_renderer import ScaffoldError
 from backend.interface.dependencies import (
     get_data_contract_repository,
     get_data_product_repository,
-    get_databricks_client,
     get_domain_repository,
     get_get_data_product_use_case,
     get_github_client,
@@ -58,6 +56,7 @@ def _product(**kw) -> DataProduct:
         "name": "Orders Product",
         "domain_id": DOMAIN_ID,
         "domain": "Marketing",
+        "domain_schema": "marketing",
         "status": "active",
         "output_ports": [OutputPort("orders", CONTRACT_ID, "1.0.0", id=uuid.uuid4())],
         "created_at": NOW,
@@ -86,6 +85,7 @@ def env():
     renderer.ref = "v2.0.0"
     renderer.render.return_value = dict(RENDERED)
     products = AsyncMock()
+    products.list.return_value = []
     contracts = AsyncMock()
     contracts.get_version_yamls.return_value = {}
     contracts.list_by_ids.return_value = [SimpleNamespace(id=CONTRACT_ID, tier=2)]
@@ -204,6 +204,38 @@ def test_contract_state_costs_two_queries(env):
     assert resp.status_code == 201, resp.text
     env.contracts.get_version_yamls.assert_awaited_once_with([(CONTRACT_ID, "1.0.0")])
     env.contracts.list_by_ids.assert_awaited_once_with([CONTRACT_ID])
+
+
+def _writes_orders(**kw) -> DataProduct:
+    """Another product of the domain, publishing a contract of the same table."""
+    fields = {"id": uuid.uuid4(), "name": "Sales", "repo_url": f"{URL}-sales"}
+    return _product(**{**fields, **kw})
+
+
+def test_a_table_another_product_writes_is_409_and_nothing_is_created(env):
+    env.products.list.return_value = [_product(), _writes_orders()]
+    resp = _create(env)
+    assert (resp.status_code, resp.json()["detail"]) == (
+        409,
+        "dev.g_marketing.orders is already written by Sales",
+    )
+    env.renderer.render.assert_not_awaited()
+    env.github.create_product_repo.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        # Applying the scaffold to its own bare repository.
+        {"id": PRODUCT_ID, "name": "Orders Product", "repo_url": URL},
+        {"repo_url": None},
+        {"domain_schema": "sales"},
+    ],
+    ids=["itself", "a product without a repository", "another domain's"],
+)
+def test_a_table_no_other_product_writes_is_free(env, other):
+    env.products.list.return_value = [_writes_orders(**other)]
+    assert _create(env).status_code == 201
 
 
 def test_a_taken_name_falls_back_and_renders_with_the_new_name(env):
@@ -329,7 +361,7 @@ def test_preview_shows_the_name_tier_ports_and_conventions(env):
         "outputs": 1,
         "inputs": 0,
         "conventions": [
-            {"port": "orders", "location": "dev.marketing_orders_product.orders"}
+            {"port": "orders", "location": "dev.g_marketing.orders"}
         ],
         "identity_ready": True,
     }
@@ -433,182 +465,3 @@ def test_preview_reports_identity_ready(env):
     env.domains.get_by_id.return_value = _domain(ready=False)
     resp = env.client.get(f"/api/v1/data-products/{PRODUCT_ID}/repository/preview")
     assert resp.json()["identity_ready"] is False
-
-
-# --- Move a repository from the organization's principal to its domain's ------
-
-SCHEMA = "dev.marketing_orders_product"
-
-
-class FakeDatabricks:
-    """Records Unity Catalog calls in the shared order list."""
-
-    def __init__(self, order, tables=("orders", "history")):
-        self.order = order
-        self.calls = []
-        self.tables = tables
-        self.fail_on = None
-        self.missing = set()
-
-    async def patch(self, path, body):
-        self.calls.append(("PATCH", path, body))
-        self.order.append(f"patch {path.rsplit('/', 1)[1]}")
-        if self.fail_on and self.fail_on in path:
-            raise DatabricksError(403, "PERMISSION_DENIED: User does not have MANAGE")
-        if any(path.endswith(m) for m in self.missing):
-            raise DatabricksNotFound(404, "SCHEMA_DOES_NOT_EXIST: no schema")
-        return {"owner": body["owner"]}
-
-    async def get(self, path, params=None):
-        self.calls.append(("GET", path, params))
-        return {"tables": [{"full_name": f"{SCHEMA}.{t}"} for t in self.tables]}
-
-
-def _organization_product(**kw):
-    impl = Implementation("python", "pyspark", "pipeline", "v2.0.0")
-    return _product(repo_url=URL, implementation=impl, **kw)
-
-
-@pytest.fixture
-def move(env):
-    order = []
-    databricks = FakeDatabricks(order)
-    app.dependency_overrides[get_databricks_client] = lambda: databricks
-    env.get.execute.return_value = _organization_product()
-    env.products.list.return_value = [_organization_product()]
-    env.contracts.published_versions.return_value = {}
-    env.github.set_custom_property.side_effect = lambda *a: order.append("property")
-    env.github.opt_in_oidc_template.side_effect = lambda *a: order.append("opt-in")
-    env.github.commit_files.side_effect = lambda *a, **k: order.append("refresh")
-    env.products.set_implementation.side_effect = lambda *a: order.append("record")
-    env.order, env.databricks = order, databricks
-    return env
-
-
-def _move(env):
-    return env.client.post(
-        f"/api/v1/data-products/{PRODUCT_ID}/repository/domain-identity"
-    )
-
-
-def test_move_sets_property_opts_in_transfers_and_refreshes(move):
-    resp = _move(move)
-    assert resp.status_code == 200, resp.text
-    assert move.order == [
-        "property",
-        "opt-in",
-        f"patch {SCHEMA}",
-        f"patch {SCHEMA}.orders",
-        f"patch {SCHEMA}.history",
-        "refresh",
-        "record",
-    ]
-    owner = {"owner": CLIENT_ID}
-    assert move.databricks.calls == [
-        ("PATCH", f"/api/2.1/unity-catalog/schemas/{SCHEMA}", owner),
-        (
-            "GET",
-            "/api/2.1/unity-catalog/tables",
-            {"catalog_name": "dev", "schema_name": "marketing_orders_product"},
-        ),
-        ("PATCH", f"/api/2.1/unity-catalog/tables/{SCHEMA}.orders", owner),
-        ("PATCH", f"/api/2.1/unity-catalog/tables/{SCHEMA}.history", owner),
-    ]
-    move.github.set_custom_property.assert_awaited_once_with(
-        f"acme/{NAME}", "dmplt_domain", str(DOMAIN_ID)
-    )
-    files = move.github.commit_files.await_args.args[1]
-    assert yaml.safe_load(files[".dmplt/platform.yaml"])["databricks"] == {
-        "dev": {"client_id": CLIENT_ID}
-    }
-    assert move.github.commit_files.await_args.kwargs == {"replace": False}
-    recorded = move.products.set_implementation.await_args.args[1]
-    assert recorded.identity == "domain"
-
-
-def test_move_takes_no_schema_the_port_may_not_open(move):
-    """The contract is a draft that names another domain's schema: moving would
-    make this domain its owner."""
-    move.contracts.get_version_yamls.return_value = {
-        (CONTRACT_ID, "1.0.0"): yaml.safe_dump(
-            {
-                "servers": [
-                    {
-                        "server": "d",
-                        "type": "databricks",
-                        "environment": "dev",
-                        "catalog": "dev",
-                        "schema": "folha_salarios",
-                    }
-                ]
-            }
-        )
-    }
-    resp = _move(move)
-    assert (resp.status_code, resp.json()["detail"]) == (
-        409,
-        "The port's contract version is not approved, so it gives no access:"
-        " dev.folha_salarios",
-    )
-    assert (move.order, move.databricks.calls) == ([], [])
-
-
-def test_move_skips_missing_schema(move):
-    move.databricks.missing = {SCHEMA}
-    resp = _move(move)
-    assert resp.status_code == 200
-    assert [c[0] for c in move.databricks.calls] == ["PATCH"]
-    assert move.order[-2:] == ["refresh", "record"]
-
-
-def test_move_requires_admin(move):
-    app.dependency_overrides[get_current_user] = lambda: User(
-        id=uuid.uuid4(),
-        name="Owner",
-        email=Email("owner@example.com"),
-    )
-    assert _move(move).status_code == 403
-    assert move.order == []
-
-
-def test_move_twice_409(move):
-    impl = Implementation("python", "pyspark", "pipeline", "v2.0.0", "domain")
-    move.get.execute.return_value = _product(repo_url=URL, implementation=impl)
-    resp = _move(move)
-    assert resp.status_code == 409
-    assert resp.json()["detail"] == "This repository already deploys as its domain"
-    assert move.order == []
-
-
-def test_move_without_implementation_409(move):
-    move.get.execute.return_value = _product(repo_url=URL)
-    assert _move(move).status_code == 409
-    assert move.order == []
-
-
-def test_move_waits_for_the_domain_identity_409(move):
-    move.domains.get_by_id.return_value = _domain(ready=False)
-    resp = _move(move)
-    assert resp.status_code == 409
-    assert resp.json()["detail"] == "Waiting for the domain's Databricks identity"
-    assert move.order == []
-
-
-def test_move_databricks_failure_502_names_step(move):
-    move.databricks.fail_on = "tables/"
-    resp = _move(move)
-    assert resp.status_code == 502
-    detail = resp.json()["detail"]
-    assert detail.startswith(f"Could not transfer ownership of {SCHEMA}.orders:")
-    assert "User does not have MANAGE" in detail
-    assert detail.endswith(
-        "Already done: set the repository's domain, opted in to the domain's OIDC"
-        f" subject, transferred {SCHEMA}."
-    )
-    move.products.set_implementation.assert_not_awaited()
-
-
-def test_move_without_databricks_503(move):
-    app.dependency_overrides[get_databricks_client] = lambda: None
-    assert _move(move).status_code == 503
-    assert move.order == []

@@ -1,6 +1,6 @@
 # A Product's Domain Is Fixed Once It Has a Repository
 
-**Status:** Approved by the owner on 2026-12-22 and implemented; in review (#90).
+**Status:** Approved by the owner on 2026-12-22 and implemented; released in v0.7.1 (#90).
 
 ## Why
 

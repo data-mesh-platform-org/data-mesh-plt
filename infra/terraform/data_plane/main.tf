@@ -55,8 +55,8 @@ resource "databricks_mws_permission_assignment" "domain_principals_dev" {
 }
 
 # The backend's managed identity, as a Databricks principal. MANAGE on every
-# catalog lets it apply approved access requests and transfer schema ownership
-# through the Unity Catalog REST API, with no account-admin right.
+# catalog lets it apply approved access requests through the Unity Catalog REST
+# API, with no account-admin right.
 resource "databricks_service_principal" "backend" {
   provider       = databricks.account
   application_id = local.platform.backend_identity_client_id

@@ -70,8 +70,8 @@ _PRODUCT_COLUMNS = ", ".join(f"p.{c}" for c in _ROW_COLUMNS if c != "domain_id")
 # the contract it references and, through the same contract version, the
 # products on the other side: producers for an input, consumers for an output.
 _SELECT = f"""
-    SELECT p.id, p.domain_id, d.name AS domain, p.repo_url, p.implementation,
-           p.created_at,
+    SELECT p.id, p.domain_id, d.name AS domain, d.schema_name AS domain_schema,
+           p.repo_url, p.implementation, p.created_at,
            p.updated_at, {_PRODUCT_COLUMNS},
            COALESCE(ports.items, '[]') AS ports,
            COALESCE(management.items, '[]') AS management_ports
@@ -88,7 +88,7 @@ _SELECT = f"""
             'context', pt.context, 'sbom', pt.sbom,
             'contract', CASE WHEN dc.id IS NOT NULL THEN json_build_object(
                 'title', dc.title, 'status', dc.status, 'version', dc.version,
-                'domain', cd.name) END,
+                'domain', cd.name, 'domain_id', cd.id) END,
             'counterparts', COALESCE(other.items, '[]')
         ) ORDER BY pt.role, pt.name, pt.created_at DESC) AS items
         FROM catalog.data_product_ports pt
@@ -97,7 +97,7 @@ _SELECT = f"""
         LEFT JOIN LATERAL (
             SELECT json_agg(DISTINCT jsonb_build_object(
                 'id', op.id, 'name', op.name, 'status', op.status,
-                'domain', opd.name)) AS items
+                'domain', opd.name, 'domain_schema', opd.schema_name)) AS items
             FROM catalog.data_product_ports o
             JOIN catalog.data_products op ON op.id = o.data_product_id
             JOIN catalog.domains opd ON opd.id = op.domain_id
@@ -310,12 +310,16 @@ def _uuid(value: str | None) -> uuid.UUID | None:
 
 
 def _summary(value: dict[str, str] | None) -> ContractSummary | None:
-    return ContractSummary(**value) if value is not None else None
+    if value is None:
+        return None
+    return ContractSummary(**{**value, "domain_id": uuid.UUID(value["domain_id"])})
 
 
 def _refs(values: list[dict[str, str]]) -> tuple[ProductRef, ...]:
     refs = (
-        ProductRef(uuid.UUID(v["id"]), v["name"], v["status"], v["domain"])
+        ProductRef(
+            uuid.UUID(v["id"]), v["name"], v["status"], v["domain"], v["domain_schema"]
+        )
         for v in values
     )
     return tuple(sorted(refs, key=lambda r: r.name))
@@ -389,6 +393,7 @@ def _row_to_entity(row: Any) -> DataProduct:
         description=json.loads(row["description"]),
         domain_id=row["domain_id"],
         domain=row["domain"],
+        domain_schema=row["domain_schema"],
         status=row["status"],
         input_ports=[_input(p) for p in ports if p["role"] == "input"],
         output_ports=[_output(p) for p in ports if p["role"] == "output"],

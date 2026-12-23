@@ -31,11 +31,8 @@ from backend.infra.repositories.data_product_repository import (
 from backend.infra.repositories.domain_repository import PostgresDomainRepository
 from tests.integration.odps_schema import (
     DATABASE_URL,
-    PEOPLE_DDL,
-    migrated,
     requires_database,
-    run_domain_schemas,
-    run_removed_domains,
+    with_domains,
 )
 
 pytestmark = requires_database
@@ -47,7 +44,7 @@ async def db():
     tx = conn.transaction()
     await tx.start()
     try:
-        await migrated(conn)
+        await with_domains(conn)
         yield conn
     finally:
         await tx.rollback()
@@ -60,8 +57,11 @@ def repo(db):
 
 
 async def _domain(db, name="Risco"):
+    """Its schemas are not named after its present name, as when it was renamed."""
     return await db.fetchval(
-        "INSERT INTO catalog.domains (name) VALUES ($1) RETURNING id", name
+        "INSERT INTO catalog.domains (name, schema_name) VALUES ($1, $2) RETURNING id",
+        name,
+        f"{name.lower()}_1",
     )
 
 
@@ -130,6 +130,7 @@ async def test_add_then_get_round_trips_every_port_field(db, repo):
     assert all(p.id is not None for p in got.input_ports + got.output_ports)
     assert (got.name, got.status) == ("Risk", "active")
     assert (got.domain_id, got.domain) == (domain_id, "Risco")
+    assert got.domain_schema == "risco_1"
     assert got.created_at is not None and got.repo_url is None
 
 
@@ -141,6 +142,7 @@ async def test_read_carries_the_contract_summary(db, repo):
     )
     by_name = {p.name: p for p in saved.output_ports}
     assert by_name["out"].contract == ContractSummary("Orders", "active", "1.1.0", "Risco")
+    assert by_name["out"].contract.domain_id == domain_id
     assert by_name["free"].contract is None
 
 
@@ -166,6 +168,7 @@ async def test_lineage_runs_through_the_same_contract_version(db, repo):
     assert consumer.input_ports[0].produced_by == (
         ProductRef(producer.id, "Producer", "active", "Risco"),
     )
+    assert consumer.input_ports[0].produced_by[0].domain_schema == "risco_1"
     assert producer.output_ports[0].consumed_by == (
         ProductRef(consumer.id, "Consumer", "draft", "Risco"),
     )
@@ -343,10 +346,7 @@ async def test_list_by_ids_reads_only_the_asked_contracts(db):
 
 
 async def test_domain_delete_mentions_products(db, repo):
-    await db.execute(PEOPLE_DDL)
-    await run_removed_domains(db)
     domain_id = await _domain(db, "Lonely")
-    await run_domain_schemas(db)
     await repo.add(_product(domain_id))
     with pytest.raises(ValueError, match="data contracts or data products"):
         await PostgresDomainRepository(db).delete(domain_id, uuid.uuid4())

@@ -14,7 +14,11 @@ from backend.domain.entities.access_request import (
     GrantState,
     RunSummary,
 )
-from backend.domain.entities.data_product import DataProduct, OutputPort
+from backend.domain.entities.data_product import (
+    ContractSummary,
+    DataProduct,
+    OutputPort,
+)
 from backend.domain.entities.domain import Domain
 from backend.domain.entities.user import User
 from backend.domain.interfaces.access_request_repository import LiveRequestExists
@@ -49,14 +53,21 @@ PORT = f"/api/v1/data-products/{PRODUCT_ID}/output-ports/exposicao"
 TERMS = {"usage": "Credit risk reporting only", "limitations": "No export"}
 
 
+def _port(name, contract=CONTRACT_ID, version="1.2.0") -> OutputPort:
+    """An output port; its contract, when it has one, is the producing domain's."""
+    summary = ContractSummary("Exposicao", "active", "1.2.0", "Risco", PRODUCER)
+    return OutputPort(name, contract, version, contract=contract and summary)
+
+
 def _product(status="active", contract=CONTRACT_ID) -> DataProduct:
     return DataProduct(
         id=PRODUCT_ID,
         name="Exposicao",
         domain_id=PRODUCER,
         domain="Risco",
+        domain_schema="risco",
         status=status,
-        output_ports=[OutputPort("exposicao", contract, "1.2.0" if contract else None)],
+        output_ports=[_port("exposicao", contract, "1.2.0" if contract else None)],
         created_at=NOW,
         updated_at=NOW,
     )
@@ -111,9 +122,20 @@ class Ctx:
         self.reconcile.run.return_value = RunSummary(started_at=NOW, finished_at=NOW)
         self.domains = AsyncMock()
         self.domains.list.return_value = [
-            Domain(PRODUCER, "Risco", databricks_identity={"dev": {"client_id": "r"}}),
-            Domain(CONSUMER, "Cobranca", databricks_identity={"dev": {"client_id": "c"}}),
+            Domain(
+                PRODUCER,
+                "Risco",
+                schema_name="risco",
+                databricks_identity={"dev": {"client_id": "r"}},
+            ),
+            Domain(
+                CONSUMER,
+                "Cobranca",
+                schema_name="cobranca",
+                databricks_identity={"dev": {"client_id": "c"}},
+            ),
         ]
+        self.domains.list_removed.return_value = []
         self.users = AsyncMock()
         self.users.list.return_value = [
             self.user,
@@ -370,9 +392,9 @@ def test_the_terms_and_roles_of_a_port(client, ctx):
             "version": "1.2.0",
         },
         "tables": [
-            "dev.risco_exposicao.exposicao",
-            "pre.risco_exposicao.exposicao",
-            "pro.risco_exposicao.exposicao",
+            "dev.g_risco.exposicao",
+            "pre.g_risco.exposicao",
+            "pro.g_risco.exposicao",
         ],
     }
 
@@ -390,16 +412,16 @@ def test_a_port_without_roles_or_terms(client, ctx):
         ],
         "terms": None,
         "tables": [
-            "dev.risco_exposicao.exposicao",
-            "pre.risco_exposicao.exposicao",
-            "pro.risco_exposicao.exposicao",
+            "dev.g_risco.exposicao",
+            "pre.g_risco.exposicao",
+            "pro.g_risco.exposicao",
         ],
     }
 
 
 def test_the_tables_a_request_gives_are_the_requested_ports_only(client, ctx):
     """Where the contract says they are, else by the platform's convention."""
-    ctx.product.output_ports += (OutputPort("limites", CONTRACT_ID, "2.0.0"),)
+    ctx.product.output_ports += (_port("limites", version="2.0.0"),)
     ctx.snapshot = {
         "schema": [{"name": "saldo"}, {"name": "atraso"}],
         "servers": [
@@ -413,11 +435,11 @@ def test_the_tables_a_request_gives_are_the_requested_ports_only(client, ctx):
     }
     body = client.get(f"{PORT}/access-terms").json()
     assert body["tables"] == [
-        "dev.risco_exposicao.saldo",
-        "pre.risco_exposicao.saldo",
+        "dev.g_risco.saldo",
+        "pre.g_risco.saldo",
         "risco_pro.credito.saldo",
-        "dev.risco_exposicao.atraso",
-        "pre.risco_exposicao.atraso",
+        "dev.g_risco.atraso",
+        "pre.g_risco.atraso",
         "risco_pro.credito.atraso",
     ]
 
@@ -435,7 +457,7 @@ def _in_pro(schema):
     }
 
 
-CONVENTION = ["dev.risco_exposicao.exposicao", "pre.risco_exposicao.exposicao"]
+CONVENTION = ["dev.g_risco.exposicao", "pre.g_risco.exposicao"]
 
 
 def test_a_table_of_another_domains_product_is_not_among_them(client, ctx):
@@ -446,6 +468,12 @@ def test_a_table_of_another_domains_product_is_not_among_them(client, ctx):
     ctx.others = [other]
     ctx.snapshot = _in_pro("cobranca_fila")
     assert client.get(f"{PORT}/access-terms").json()["tables"] == CONVENTION
+
+
+def test_a_working_schema_of_any_domain_is_not_among_them(client, ctx):
+    for schema in ("s_risco", "b_cobranca"):
+        ctx.snapshot = _in_pro(schema)
+        assert client.get(f"{PORT}/access-terms").json()["tables"] == CONVENTION
 
 
 def test_a_table_only_an_unapproved_contract_names_is_not_among_them(client, ctx):

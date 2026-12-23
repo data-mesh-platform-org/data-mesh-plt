@@ -1,9 +1,7 @@
 import { useState } from 'react'
 import Button from '../../components/ui/Button'
-import Modal from '../../components/ui/Modal'
 import { ArrowUpRightIcon } from '../../components/icons'
 import { useAuth } from '../../contexts/AuthContext'
-import { useMoveToDomainIdentity } from '../../hooks/useDataProducts'
 import { useAllDomains } from '../../hooks/useDomains'
 import { canManageRepository, slugify } from '../../lib/products'
 import CreateRepositoryModal from './CreateRepositoryModal'
@@ -36,46 +34,6 @@ export function domainPrincipal(domain: Pick<DomainWithMembers, 'name'>): string
   return `dmplt-${slugify(domain.name)}-dev`
 }
 
-/** Admins move a repository scaffolded before domain identities to its domain. */
-function MoveToDomainIdentity({ product, principal }: { product: DataProduct; principal: string }) {
-  const move = useMoveToDomainIdentity()
-  const [open, setOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function confirm() {
-    setError(null)
-    try {
-      await move.mutateAsync(product.id)
-      setOpen(false)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    }
-  }
-
-  return (
-    <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>
-        Move to domain identity
-      </Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Move to domain identity">
-        <div className="flex flex-col gap-3 text-[13px]">
-          <p className="text-tx">{`The repository will deploy as ${principal}.`}</p>
-          <p className="text-tx2">Transfers its dev schemas to the domain principal</p>
-          {error && (
-            <p role="alert" className="rounded-md border border-bad/30 bg-bad/10 px-2.5 py-1.5 text-bad">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={confirm} loading={move.isPending}>Move</Button>
-          </div>
-        </div>
-      </Modal>
-    </>
-  )
-}
-
 function RepositoryLink({ url }: { url: string | null | undefined }) {
   if (!url) return <span className="text-tx2">No repository yet.</span>
   return (
@@ -101,18 +59,6 @@ function ImplementationLines({ impl, domain }: { impl: Implementation; domain?: 
         <span className="font-mono text-[11.5px] text-tx2">{`Deploys as ${domainPrincipal(domain)}`}</span>
       )}
     </>
-  )
-}
-
-/** Only admins move a repository, and only once its domain has a principal. */
-function canMoveToDomain(product: DataProduct, domain: DomainWithMembers | undefined, role?: string): boolean {
-  const impl = product.implementation
-  return (
-    !!impl &&
-    impl.identity !== 'domain' &&
-    !!product.repo_url &&
-    domain?.identity_status === 'ready' &&
-    role === 'PLATFORM_ADMIN'
   )
 }
 
@@ -150,9 +96,6 @@ export default function RepositoryPanel({ product }: { product: DataProduct }) {
           </Button>
           {!identityReady && <span className="text-tx3">{WAITING}</span>}
         </>
-      )}
-      {domain && canMoveToDomain(product, domain, user?.role) && (
-        <MoveToDomainIdentity product={product} principal={domainPrincipal(domain)} />
       )}
       {mode && <CreateRepositoryModal product={product} mode={mode} open onClose={() => setMode(null)} />}
     </div>
