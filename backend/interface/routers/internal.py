@@ -14,6 +14,7 @@ from backend.interface.dependencies import get_domain_repository, get_reconcile_
 from backend.interface.schemas.access_request import RunSummaryModel
 from backend.interface.schemas.domain import (
     DomainIdentityModel,
+    DomainRemovalModel,
     InternalDomainResponse,
 )
 from backend.use_cases.data_access.reconcile import ReconcileAccess
@@ -30,10 +31,14 @@ async def list_domains_for_identities(
     _claims: dict = Depends(domain_identities_caller),
     repo=Depends(get_domain_repository),
 ):
-    """The domains the identity stack keeps a Databricks principal for."""
+    """The domains the identity stack keeps a Databricks principal for, then the
+    deleted ones whose principal is still to be removed: a domain merely missing
+    from this list keeps its principal."""
+    live, gone = await repo.list(), await repo.list_removed()
     return [
-        InternalDomainResponse(id=str(d.id), slug=slugify(d.name))
-        for d in await repo.list()
+        InternalDomainResponse(id=str(d.id), slug=slugify(d.name), removed=removed)
+        for domains, removed in ((live, False), (gone, True))
+        for d in domains
     ]
 
 
@@ -47,6 +52,21 @@ async def report_domain_identity(
     """The identity workflow reports the client id of a domain's principal."""
     if not await repo.set_identity(domain_id, body.model_dump()):
         raise HTTPException(status_code=404, detail="Domain not found")
+
+
+@router.put("/internal/domains/{domain_id}/removal", status_code=204)
+async def report_domain_removal(
+    domain_id: uuid.UUID,
+    body: DomainRemovalModel,
+    _claims: dict = Depends(domain_identities_caller),
+    repo=Depends(get_domain_repository),
+):
+    """The identity workflow reports that a deleted domain's principal is gone, or
+    what it still owns."""
+    if not await repo.record_removal(domain_id, body.cleared, body.holds):
+        raise HTTPException(
+            status_code=404, detail="No deletion of this domain is recorded"
+        )
 
 
 @router.post("/internal/access/reconcile", response_model=RunSummaryModel)

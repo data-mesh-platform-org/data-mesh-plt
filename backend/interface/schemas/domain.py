@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from backend.domain.value_objects.domain_role import DomainRole
 
@@ -68,6 +69,8 @@ class RoleAssignModel(BaseModel):
 class InternalDomainResponse(BaseModel):
     id: str
     slug: str
+    # Deleted in the platform, its principal still to be removed.
+    removed: bool
 
 
 class EnvironmentIdentity(BaseModel):
@@ -76,3 +79,16 @@ class EnvironmentIdentity(BaseModel):
 
 class DomainIdentityModel(BaseModel):
     dev: EnvironmentIdentity
+
+
+class DomainRemovalModel(BaseModel):
+    """Whether a deleted domain's principal is gone, or what keeps it."""
+
+    cleared: bool
+    holds: list[str] = []
+
+    @model_validator(mode="after")
+    def _cleared_or_held(self) -> Self:
+        if self.cleared == bool(self.holds):
+            raise ValueError("A removal is either cleared or held by something")
+        return self

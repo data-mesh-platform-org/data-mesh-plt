@@ -23,6 +23,7 @@ IMPLEMENTATION_SQL = MIGRATIONS / "20261205000001_data_products_implementation.s
 DOMAIN_IDENTITY_SQL = MIGRATIONS / "20261207000001_domain_identity.sql"
 ACCESS_REQUESTS_SQL = MIGRATIONS / "20261208000001_access_requests.sql"
 PUBLISHED_VERSIONS_SQL = MIGRATIONS / "20261222000001_published_contract_versions.sql"
+REMOVED_DOMAINS_SQL = MIGRATIONS / "20261222000002_removed_domains.sql"
 DOMAIN_ROLES_SQL = MIGRATIONS / "20261223000001_domain_roles.sql"
 _HISTORY_SQL = MIGRATIONS / "20261101000005_contract_versions.sql"
 
@@ -190,6 +191,10 @@ async def run_domain_roles(conn) -> None:
 
 async def run_access_requests(conn) -> None:
     await conn.execute(ACCESS_REQUESTS_SQL.read_text(encoding="utf-8"))
+
+
+async def run_removed_domains(conn) -> None:
+    await conn.execute(REMOVED_DOMAINS_SQL.read_text(encoding="utf-8"))
 
 
 async def with_people(conn) -> None:

@@ -34,7 +34,8 @@ Last checked on 2026-12-15 against `develop` at `bf85ee2`. The latest release is
 | 2026-12-07 | [Domain identities and data access](specs/2026-12-07-domain-identities-and-data-access-design.md) | [1](plans/2026-12-07-data-access-1-domain-identities.md), [2](plans/2026-12-07-data-access-2-access-requests.md) | Part A implemented; **Part B in review** | #71; #72 open | not released |
 | 2026-12-07 | [Entra ID sign-in](specs/2026-12-07-entra-id-sign-in-design.md) | none yet | **Draft** for the owner's review | — | — |
 | 2026-12-22 | none (the plan carries the design) | [plan](plans/2026-12-22-domain-membership.md) | Domain membership: **in review** | #78 open | — |
-| 2026-12-22 | [Domain roles and join requests](specs/2026-12-22-domain-roles-and-join-requests-design.md) | [roles](plans/2026-12-22-domain-roles.md); the others follow | Approved; Part A implemented; **Part B on `feat/domain-roles`, not merged**; Parts C, D and E have no plan yet | #83 | v0.6.2 (Part A) |
+| 2026-12-22 | [Domain roles and join requests](specs/2026-12-22-domain-roles-and-join-requests-design.md) | [roles](plans/2026-12-22-domain-roles.md); the others follow | Approved; Part A implemented; **Part B in review**; Parts C, D and E have no plan yet | #83; #87 open | v0.6.2 (Part A) |
+| 2026-12-22 | [Keeping the platform and Databricks in step](specs/2026-12-22-databricks-drift-design.md) | [1](plans/2026-12-22-removed-domains.md) | Delivery 1 implemented; deliveries 2 and 3 have no plan yet | #85 | v0.6.3 |
 
 ## Open Work
 

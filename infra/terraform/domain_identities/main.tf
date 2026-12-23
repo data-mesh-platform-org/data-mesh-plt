@@ -4,15 +4,22 @@
 # GitHub puts it in the Actions OIDC subject, and each principal's federation policy
 # accepts exactly that subject. No secret anywhere.
 #
-# This stack only adds. Its rights come from a group, so it never writes the
-# authoritative catalog grants or cluster policy permissions of data_plane. The
-# workflow refuses any plan that deletes or replaces (plan_guard.py), and the
-# principals and policies also refuse to be destroyed here: removing a deleted
-# domain's principal is a manual step (README, section 6).
+# Its rights come from a group, so it never writes the authoritative catalog grants
+# or cluster policy permissions of data_plane.
+#
+# A domain leaves the stack only when the platform lists it as deleted and its
+# principal owns nothing (removable.py). One that still owns something stays as it
+# is. One that is just missing from the list would be destroyed here, and the
+# workflow refuses that plan (plan_guard.py). prevent_destroy cannot tell these
+# apart: it takes only a literal.
 
 locals {
   platform = data.terraform_remote_state.platform.outputs
-  domains  = { for d in jsondecode(data.http.domains.response_body) : d.id => d }
+  domains = {
+    for d in jsondecode(data.http.domains.response_body) : d.id => d
+    # A platform that does not know deletions yet lists no `removed`.
+    if !(try(d.removed, false) && contains(var.removable_domains, d.id))
+  }
 }
 
 data "http" "domains" {
@@ -36,10 +43,6 @@ resource "databricks_service_principal" "domain" {
   provider     = databricks.account
   for_each     = local.domains
   display_name = "dmplt-${each.value.slug}-dev"
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 resource "databricks_service_principal_federation_policy" "domain" {
@@ -53,10 +56,6 @@ resource "databricks_service_principal_federation_policy" "domain" {
     audiences     = [var.token_audience]
     subject_claim = "sub"
     subject       = "repository_owner_id:${var.github_owner_id}:repo_property_dmplt_domain:${each.key}:environment:dev"
-  }
-
-  lifecycle {
-    prevent_destroy = true
   }
 }
 

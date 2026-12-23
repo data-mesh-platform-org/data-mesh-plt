@@ -173,6 +173,13 @@ def test_delete_domain(admin_client):
     assert resp.status_code == 204
 
 
+def test_deleting_a_domain_names_who_deleted_it(admin_client):
+    use_case = AsyncMock()
+    app.dependency_overrides[get_delete_domain_use_case] = lambda: use_case
+    admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}")
+    use_case.execute.assert_awaited_once_with(DOMAIN_ID, USER_ID)
+
+
 def test_delete_domain_not_found(admin_client):
     mock_uc = AsyncMock()
     mock_uc.execute.return_value = False
@@ -474,6 +481,46 @@ def test_a_failed_reconcile_does_not_block_deleting_a_domain(admin_client):
     _deletable(spies)
     assert admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}").status_code == 204
     assert spies.names() == ["revoke", "reconcile", "delete"]
+
+
+def test_deleting_a_domain_starts_the_identity_workflow(admin_client):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    spies = AccessSpies().install()
+    _deletable(spies)
+    github = _github()
+    github.dispatch_workflow.side_effect = spies.record("dispatch", None)
+    app.dependency_overrides[get_github_client] = lambda: github
+    assert admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}").status_code == 204
+    # Once the deletion is recorded: the run reads it from the platform.
+    assert spies.names() == ["revoke", "delete", "dispatch"]
+    github.dispatch_workflow.assert_awaited_once_with(
+        PLATFORM_REPO, "domain-identities.yml"
+    )
+
+
+@pytest.mark.parametrize(
+    ("result", "status"), [(False, 404), (ValueError("Still in use"), 409)]
+)
+def test_a_domain_not_deleted_starts_no_workflow(admin_client, result, status):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    _deletable(AccessSpies().install(), result=result)
+    github = _github()
+    app.dependency_overrides[get_github_client] = lambda: github
+    assert admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}").status_code == status
+    github.dispatch_workflow.assert_not_awaited()
+
+
+def test_a_failed_dispatch_does_not_undo_deleting_a_domain(admin_client, caplog):
+    from tests.unit.interface.access_spies import AccessSpies
+
+    _deletable(AccessSpies().install())
+    app.dependency_overrides[get_github_client] = lambda: _github(RuntimeError("down"))
+    with caplog.at_level(logging.WARNING):
+        resp = admin_client.delete(f"/api/v1/domains/{DOMAIN_ID}")
+    assert resp.status_code == 204
+    assert "identity workflow" in caplog.text
 
 
 @pytest.mark.parametrize("change", ["add", "remove"])

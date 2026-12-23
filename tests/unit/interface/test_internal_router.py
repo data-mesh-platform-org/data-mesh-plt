@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.domain.entities.domain import Domain
+from backend.domain.entities.domain import Domain, RemovedDomain
 from backend.infra.github_oidc import InvalidOidcToken, get_oidc_verifier
 from backend.infra.postgres import get_db_connection
 from backend.interface.dependencies import get_domain_repository
@@ -16,6 +16,7 @@ from backend.main import app
 NOW = datetime.now(tz=UTC)
 RISCO = uuid.uuid4()
 COBRANCA = uuid.uuid4()
+GONE = uuid.uuid4()
 BEARER = {"Authorization": "Bearer a-github-actions-token"}
 
 
@@ -39,7 +40,9 @@ def _domain(domain_id, name) -> Domain:
 def repo():
     repo = AsyncMock()
     repo.list.return_value = [_domain(RISCO, "Risco"), _domain(COBRANCA, "Cobrança")]
+    repo.list_removed.return_value = []
     repo.set_identity.return_value = True
+    repo.record_removal.return_value = True
     return repo
 
 
@@ -61,8 +64,8 @@ def test_list_domains_returns_ids_and_slugs(client, verifier):
     response = client.get("/api/v1/internal/domains", headers=BEARER)
     assert response.status_code == 200
     assert response.json() == [
-        {"id": str(RISCO), "slug": "risco"},
-        {"id": str(COBRANCA), "slug": "cobranca"},
+        {"id": str(RISCO), "slug": "risco", "removed": False},
+        {"id": str(COBRANCA), "slug": "cobranca", "removed": False},
     ]
     assert verifier.calls == [("a-github-actions-token", "domain-identities.yml")]
 
@@ -113,3 +116,52 @@ def test_verifier_raising_401(client, verifier, repo):
     verifier.error = InvalidOidcToken("not from domain-identities.yml on main")
     assert client.get("/api/v1/internal/domains", headers=BEARER).status_code == 401
     repo.list.assert_not_awaited()
+    assert _report(client, {"cleared": True}).status_code == 401
+    repo.record_removal.assert_not_awaited()
+
+
+def test_deleted_domains_are_listed_as_removed(client, repo):
+    repo.list_removed.return_value = [RemovedDomain(GONE, "Meu Coração")]
+    listed = client.get("/api/v1/internal/domains", headers=BEARER).json()
+    assert listed[-1] == {"id": str(GONE), "slug": "meu-coracao", "removed": True}
+    assert [d["removed"] for d in listed] == [False, False, True]
+
+
+def _report(client, body, headers=BEARER):
+    return client.put(
+        f"/api/v1/internal/domains/{GONE}/removal", headers=headers, json=body
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "stored"),
+    [
+        ({"cleared": True}, (True, [])),
+        ({"cleared": False, "holds": ["schema dev.x"]}, (False, ["schema dev.x"])),
+    ],
+)
+def test_a_removal_is_stored_as_reported(client, repo, verifier, body, stored):
+    assert _report(client, body).status_code == 204
+    repo.record_removal.assert_awaited_once_with(GONE, *stored)
+    assert verifier.calls == [("a-github-actions-token", "domain-identities.yml")]
+
+
+def test_the_removal_of_a_domain_never_deleted_is_404(client, repo):
+    repo.record_removal.return_value = False
+    response = _report(client, {"cleared": True})
+    assert response.status_code == 404
+    assert response.json()["detail"] == "No deletion of this domain is recorded"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"cleared": True, "holds": ["schema dev.x"]}, {"cleared": False, "holds": []}],
+)
+def test_a_removal_is_either_cleared_or_held(client, repo, body):
+    assert _report(client, body).status_code == 422
+    repo.record_removal.assert_not_awaited()
+
+
+def test_a_removal_without_a_token_is_401(client, repo):
+    assert _report(client, {"cleared": True}, headers={}).status_code == 401
+    repo.record_removal.assert_not_awaited()

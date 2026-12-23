@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import asyncpg
 
-from backend.domain.entities.domain import Domain, DomainMember
+from backend.domain.entities.domain import Domain, DomainMember, RemovedDomain
 from backend.domain.interfaces.domain_repository import (
     AlreadyMember,
     IDomainRepository,
@@ -170,18 +170,50 @@ class PostgresDomainRepository(IDomainRepository):
             )
         return await self._get_rich(domain_id)
 
-    async def delete(self, domain_id: uuid.UUID) -> bool:
+    async def delete(self, domain_id: uuid.UUID, removed_by: uuid.UUID) -> bool:
+        # One statement: a deletion nothing recorded would leave the domain's
+        # principal in Databricks and block the identity workflow.
         try:
             result = await self.db.execute(
-                "DELETE FROM catalog.domains WHERE id = $1;",
+                """
+                WITH gone AS (
+                    DELETE FROM catalog.domains WHERE id = $1 RETURNING id, name
+                )
+                INSERT INTO catalog.removed_domains (id, name, removed_by)
+                SELECT id, name, $2 FROM gone;
+                """,
                 domain_id,
+                removed_by,
             )
-            return result != "DELETE 0"
+            return result != "INSERT 0 0"
         except asyncpg.ForeignKeyViolationError:
             raise ValueError(
                 "Cannot delete this domain because data contracts or data"
                 " products still use it. Move or remove them first."
             ) from None
+
+    async def list_removed(self) -> list[RemovedDomain]:
+        rows = await self.db.fetch(
+            "SELECT id, name FROM catalog.removed_domains"
+            " WHERE cleared_at IS NULL ORDER BY removed_at, id;"
+        )
+        return [RemovedDomain(id=r["id"], name=r["name"]) for r in rows]
+
+    async def record_removal(
+        self, domain_id: uuid.UUID, cleared: bool, holds: list[str]
+    ) -> bool:
+        result = await self.db.execute(
+            """
+            UPDATE catalog.removed_domains
+            SET holds = $2::jsonb,
+                cleared_at = CASE WHEN $3 THEN COALESCE(cleared_at, now()) END
+            WHERE id = $1;
+            """,
+            domain_id,
+            json.dumps(holds),
+            cleared,
+        )
+        return result != "UPDATE 0"
 
     async def add_member(
         self, domain_id: uuid.UUID, user_id: uuid.UUID, role: DomainRole

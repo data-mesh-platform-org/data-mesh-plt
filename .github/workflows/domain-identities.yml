@@ -2,11 +2,13 @@ name: Domain identities
 
 # One Databricks service principal per platform domain (stack
 # infra/terraform/domain_identities), then each client id reported to the platform.
-# The platform dispatches it when a domain is created; the daily run reconciles.
+# The platform dispatches it when a domain is created or deleted; the daily run
+# reconciles.
 #
-# Plans that only create apply on their own. Plans that change an existing
+# Plans that create, or that remove a domain deleted in the platform whose principal
+# owns nothing (removable.py), apply on their own. Plans that change an existing
 # principal wait for a reviewer (environment domain-identities-review). Plans that
-# delete or replace anything fail (plan_guard.py). Both jobs sign in to Azure as
+# delete or replace anything else fail (plan_guard.py). Both jobs sign in to Azure as
 # dmplt-admin through a federated credential on their environment: no secret.
 
 on:
@@ -40,7 +42,7 @@ env:
 
 jobs:
   plan:
-    name: Plan, guard, apply new domains
+    name: Plan, guard, apply new and deleted domains
     runs-on: ubuntu-latest
     environment: domain-identities
     permissions:
@@ -73,15 +75,20 @@ jobs:
 
       - run: terraform init -input=false
 
+      - name: Check what deleted domains still own
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+        run: bash check_removed.sh
+
       - run: terraform plan -input=false -no-color -out tfplan
 
       - run: terraform show -json tfplan > plan.json
 
       - name: Guard
         id: guard
-        run: python plan_guard.py plan.json
+        run: python plan_guard.py plan.json "$TF_VAR_removable_domains"
 
-      - name: Apply new domains
+      - name: Apply new and deleted domains
         if: steps.guard.outputs.verdict == 'auto'
         run: terraform apply -input=false -no-color tfplan
 
@@ -126,14 +133,19 @@ jobs:
 
       - run: terraform init -input=false
 
+      - name: Check what deleted domains still own
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+        run: bash check_removed.sh
+
       # Planned again: the reviewed plan's token has expired. The guard still
-      # refuses any delete or replace.
+      # refuses to delete any other domain, or to replace anything.
       - run: terraform plan -input=false -no-color -out tfplan
 
       - run: terraform show -json tfplan > plan.json
 
       - name: Guard
-        run: python plan_guard.py plan.json
+        run: python plan_guard.py plan.json "$TF_VAR_removable_domains"
 
       - run: terraform apply -input=false -no-color tfplan
 

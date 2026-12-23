@@ -303,7 +303,9 @@ Otherwise it uses `dmplt-admin`, as above, and the spec records why.
 - "Failed" if nothing is reported within an hour of a dispatch, with a retry
   action for admins.
 
-**Domain deletion** leaves the principal in place.
+**Domain deletion** leaves the principal in place. *(Superseded on 2026-12-22 by
+[keeping the platform and Databricks in step](2026-12-22-databricks-drift-design.md):
+a recorded deletion removes a principal that owns nothing.)*
 - A domain that still has products cannot be deleted:
   `catalog.data_products.domain_id` is `ON DELETE RESTRICT`.
 - So a deleted domain's principal owns only schemas of products already deleted.

@@ -1,11 +1,15 @@
-import uuid
-from abc import ABC, abstractmethod
-from contextlib import AbstractAsyncContextManager
-from datetime import datetime
-from typing import Any
+from __future__ import annotations
 
-from backend.domain.entities.domain import Domain, DomainMember
-from backend.domain.value_objects.domain_role import DomainRole
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import uuid
+    from contextlib import AbstractAsyncContextManager
+    from datetime import datetime
+
+    from backend.domain.entities.domain import Domain, DomainMember, RemovedDomain
+    from backend.domain.value_objects.domain_role import DomainRole
 
 
 class AlreadyMember(Exception):
@@ -53,7 +57,20 @@ class IDomainRepository(ABC):
     ) -> Domain | None: ...
 
     @abstractmethod
-    async def delete(self, domain_id: uuid.UUID) -> bool: ...
+    async def delete(self, domain_id: uuid.UUID, removed_by: uuid.UUID) -> bool:
+        """Delete the domain and record its deletion; False when it is unknown,
+        ValueError when contracts or products still use it."""
+
+    @abstractmethod
+    async def list_removed(self) -> list[RemovedDomain]:
+        """The deleted domains whose principal is still there, oldest first."""
+
+    @abstractmethod
+    async def record_removal(
+        self, domain_id: uuid.UUID, cleared: bool, holds: list[str]
+    ) -> bool:
+        """Store whether the deleted domain's principal is gone, or what keeps it;
+        False when no such deletion is recorded."""
 
     @abstractmethod
     async def add_member(
