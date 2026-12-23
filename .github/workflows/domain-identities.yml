@@ -1,12 +1,13 @@
 name: Domain identities
 
-# One Databricks service principal per platform domain (stack
-# infra/terraform/domain_identities), then each client id reported to the platform.
+# One Databricks service principal per platform domain, and its bronze, silver and gold
+# schemas (stack infra/terraform/domain_identities), then each client id reported to the
+# platform.
 # The platform dispatches it when a domain is created or deleted; the daily run
 # reconciles.
 #
-# Plans that create, or that remove a domain deleted in the platform whose principal
-# owns nothing (removable.py), apply on their own. Plans that change an existing
+# Plans that create, or that remove a domain deleted in the platform that holds
+# nothing (removable.py), apply on their own. Plans that change an existing
 # principal wait for a reviewer (environment domain-identities-review). Plans that
 # delete or replace anything else fail (plan_guard.py). Both jobs sign in to Azure as
 # dmplt-admin through a federated credential on their environment: no secret.
@@ -75,7 +76,7 @@ jobs:
 
       - run: terraform init -input=false
 
-      - name: Check what deleted domains still own
+      - name: Check what deleted domains still hold
         env:
           DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
         run: bash check_removed.sh
@@ -133,7 +134,7 @@ jobs:
 
       - run: terraform init -input=false
 
-      - name: Check what deleted domains still own
+      - name: Check what deleted domains still hold
         env:
           DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
         run: bash check_removed.sh
