@@ -1,6 +1,6 @@
 # Domain Layer Schemas, Delivery 2: Implementation Plan
 
-**Status:** Implemented on `feat/products-write-by-layer`, in review as #94; the templates are in `dmplt-tech-scaffolds#5`, and the products in `dp-riscos-scr-credito#3` and `dp-cartoes-exposicao-cartoes#2`. Not verified yet: everything that needs Databricks (see Rollout).
+**Status:** Implemented (#94) and live since v0.9.0 (2026-12-23); the templates are in `dmplt-tech-scaffolds#5`, and the products in `dp-riscos-scr-credito#3` and `dp-cartoes-exposicao-cartoes#2`. Each product's job ran once: both tables are in their domain's gold schema, and Cartoes reads the one of Riscos. The removal limit stopped the access reconciliation, as expected, and the pass went through after a review. Not verified yet: that `dmplt.product` stays on a table after a second run on Databricks, and that another domain's reader cannot open a silver table.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
