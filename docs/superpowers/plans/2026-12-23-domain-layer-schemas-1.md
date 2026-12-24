@@ -1,6 +1,6 @@
 # Domain Layer Schemas, Delivery 1: Implementation Plan
 
-**Status:** Implemented (#92) and live since v0.8.0 (2026-12-23). The first run created the schemas of the existing domains, and a second one changed nothing. Not verified yet: creating and deleting a domain on the platform (see Rollout).
+**Status:** Implemented (#92) and live since v0.8.0 (2026-12-23). The first run created the schemas of the existing domains, and a second one changed nothing. A domain created later the same day got its nine schemas and its principal. Not verified yet: deleting a domain on the platform (see Rollout).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
