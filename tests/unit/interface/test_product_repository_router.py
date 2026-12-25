@@ -44,6 +44,7 @@ DOMAIN_ID = uuid.uuid4()
 CLIENT_ID = "0b6c1d6e-domain-principal"
 CONTRACT_ID = uuid.uuid4()
 NAME = "dp-marketing-orders-product"
+SUFFIXED = f"{NAME}-{PRODUCT_ID.hex[:8]}"
 URL = f"https://github.com/acme/{NAME}"
 PYTHON = {"language": "python", "engine": "pyspark", "template": "pipeline"}
 BARE = ["README.md", "pipeline/.gitkeep", "tests/.gitkeep", "infrastructure/.gitkeep"]
@@ -65,6 +66,15 @@ def _product(**kw) -> DataProduct:
     return DataProduct(**{**fields, **kw})
 
 
+def _repo(name: str = NAME, *, adopted: bool = False) -> dict:
+    """What the GitHub client answers when asked to create `name`."""
+    return {
+        "html_url": f"https://github.com/acme/{name}",
+        "full_name": f"acme/{name}",
+        "adopted": adopted,
+    }
+
+
 @pytest.fixture
 def env():
     """Every dependency of the routes, as mocks the test can read back."""
@@ -76,10 +86,7 @@ def env():
     )
     app.dependency_overrides[get_db_connection] = lambda: AsyncMock()
     github = AsyncMock()
-    github.create_product_repo.return_value = {
-        "html_url": URL,
-        "full_name": f"acme/{NAME}",
-    }
+    github.create_product_repo.return_value = _repo()
     github.commit_files.return_value = "COMMIT"
     renderer = AsyncMock()
     renderer.ref = "v2.0.0"
@@ -239,18 +246,135 @@ def test_a_table_no_other_product_writes_is_free(env, other):
 
 
 def test_a_taken_name_falls_back_and_renders_with_the_new_name(env):
-    suffixed = f"{NAME}-{PRODUCT_ID.hex[:8]}"
     env.github.create_product_repo.side_effect = [
         RepoNameUnavailable("archived"),
-        {
-            "html_url": f"https://github.com/acme/{suffixed}",
-            "full_name": f"acme/{suffixed}",
-        },
+        _repo(SUFFIXED),
     ]
     assert _create(env).status_code == 201
     contexts = [c.args[1] for c in env.renderer.render.await_args_list]
-    assert [c["repo_name"] for c in contexts] == [NAME, suffixed]
-    assert env.github.commit_files.await_args.args[0] == f"acme/{suffixed}"
+    assert [c["repo_name"] for c in contexts] == [NAME, SUFFIXED]
+    assert env.github.commit_files.await_args.args[0] == f"acme/{SUFFIXED}"
+
+
+# --- A repository that already exists under the product's name ---------------
+
+
+def _same_name(**kw) -> DataProduct:
+    """Another product of the domain with the same name, writing another table."""
+    ports = [OutputPort("returns", id=uuid.uuid4())]
+    return _product(**{"id": uuid.uuid4(), "output_ports": ports, **kw})
+
+
+def _trees(env, **files_by_name):
+    trees = {f"acme/{name}": files for name, files in files_by_name.items()}
+    env.github.tree_paths.side_effect = lambda full_name: trees[full_name]
+
+
+def _assert_only_touched(env, name):
+    """The product points at `name`, and nothing else on GitHub was written."""
+    env.products.update_repo_url.assert_awaited_once_with(
+        PRODUCT_ID, f"https://github.com/acme/{name}"
+    )
+    for write in (
+        env.github.set_custom_property,
+        env.github.opt_in_oidc_template,
+        env.github.commit_files,
+    ):
+        assert [c.args[0] for c in write.await_args_list] == [f"acme/{name}"]
+
+
+def test_an_existing_repository_with_code_is_left_alone(env):
+    env.github.create_product_repo.side_effect = [_repo(adopted=True), _repo(SUFFIXED)]
+    _trees(env, **{NAME: [*BARE, "src/job.py"]})
+    assert _create(env).status_code == 201
+    _assert_only_touched(env, SUFFIXED)
+
+
+@pytest.mark.parametrize(
+    "repo_url",
+    [URL, f"{URL}/", URL.replace("acme", "Acme").replace("orders", "Orders")],
+    ids=["same", "trailing slash", "another case"],
+)
+def test_a_bare_repository_another_product_points_at_is_not_taken(env, repo_url):
+    """Its first commit may have failed, and it will retry."""
+    env.products.list.return_value = [_product(), _same_name(repo_url=repo_url)]
+    env.github.create_product_repo.side_effect = [_repo(adopted=True), _repo(SUFFIXED)]
+    _trees(env, **{NAME: BARE})
+    assert _create(env).status_code == 201
+    _assert_only_touched(env, SUFFIXED)
+
+
+@pytest.mark.parametrize("files", [BARE, ["README.md"]], ids=["gitkeeps", "readme"])
+def test_a_bare_repository_nobody_points_at_is_adopted(env, files):
+    """What a creation that failed before saving the URL leaves behind."""
+    env.products.list.return_value = [
+        _product(),
+        _same_name(repo_url=None),
+        _same_name(repo_url=f"{URL}-2"),
+    ]
+    env.github.create_product_repo.return_value = _repo(adopted=True)
+    _trees(env, **{NAME: files})
+    assert _create(env).status_code == 201
+    env.github.create_product_repo.assert_awaited_once_with(NAME, "")
+    env.github.tree_paths.assert_awaited_once_with(f"acme/{NAME}")
+    _assert_only_touched(env, NAME)
+
+
+def test_a_retry_adopts_its_own_bare_suffixed_repository(env):
+    env.github.create_product_repo.side_effect = [
+        RepoNameUnavailable("archived"),
+        _repo(SUFFIXED, adopted=True),
+    ]
+    _trees(env, **{SUFFIXED: BARE})
+    assert _create(env).status_code == 201
+    env.github.tree_paths.assert_awaited_once_with(f"acme/{SUFFIXED}")
+    _assert_only_touched(env, SUFFIXED)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "files", "claimed"),
+    [
+        (RepoNameUnavailable("x"), RepoNameUnavailable("y"), BARE, False),
+        (_repo(adopted=True), RepoNameUnavailable("y"), BARE, False),
+        (_repo(adopted=True), _repo(SUFFIXED, adopted=True), ["src/job.py"], False),
+        (_repo(adopted=True), _repo(SUFFIXED, adopted=True), BARE, True),
+    ],
+    ids=["both archived", "archived", "with code", "another product's"],
+)
+def test_with_both_names_taken_it_is_409_and_nothing_is_written(
+    env, first, second, files, claimed
+):
+    if claimed:
+        url = f"https://github.com/acme/{SUFFIXED}"
+        env.products.list.return_value = [_same_name(repo_url=url)]
+    env.github.create_product_repo.side_effect = [first, second]
+    _trees(env, **{NAME: ["src/job.py"], SUFFIXED: files})
+    resp = _create(env)
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        f"The repository names {NAME} and {SUFFIXED} are both taken: rename the "
+        "product, or free one of them on GitHub, then try again"
+    )
+    env.products.update_repo_url.assert_not_awaited()
+    env.products.set_implementation.assert_not_awaited()
+    env.github.set_custom_property.assert_not_awaited()
+    env.github.opt_in_oidc_template.assert_not_awaited()
+    env.github.commit_files.assert_not_awaited()
+
+
+def test_an_existing_repository_that_cannot_be_read_is_502_and_untouched(env):
+    env.github.create_product_repo.return_value = _repo(adopted=True)
+    env.github.tree_paths.side_effect = RuntimeError("GitHub API 500: boom")
+    resp = _create(env)
+    assert resp.status_code == 502
+    assert resp.json()["detail"] == "GitHub refused: GitHub API 500: boom"
+    env.products.update_repo_url.assert_not_awaited()
+    env.github.commit_files.assert_not_awaited()
+
+
+def test_a_repository_just_created_is_not_read_back(env):
+    assert _create(env).status_code == 201
+    env.github.tree_paths.assert_not_awaited()
 
 
 def test_apply_scaffold_commits_on_top_of_a_bare_repository(env):

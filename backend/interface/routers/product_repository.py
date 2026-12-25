@@ -112,21 +112,56 @@ async def load_contract_state(
     return snapshots, tiers
 
 
+async def _is_bare(github: GitHubClient, full_name: str) -> bool:
+    """Whether the repository holds no code yet, so a scaffold replaces nothing."""
+    return set(await _github(github.tree_paths, full_name)) <= BARE_FILES
+
+
+async def _may_adopt(
+    github: GitHubClient,
+    products: IDataProductRepository,
+    product: DataProduct,
+    full_name: str,
+) -> bool:
+    """Whether an existing repository is what an earlier attempt for this product
+    left behind. One that another product points at is not, even while bare: that
+    product may still retry its first commit."""
+    # GitHub ignores case.
+    in_use = {
+        repo_full_name(p.repo_url).casefold()
+        for p in await products.list()
+        if p.repo_url and p.id != product.id
+    }
+    return full_name.casefold() not in in_use and await _is_bare(github, full_name)
+
+
 async def _create_repo_with_fallback(
-    github: GitHubClient, product: DataProduct, name: str
+    github: GitHubClient,
+    products: IDataProductRepository,
+    product: DataProduct,
+    name: str,
 ) -> dict:
     """Create the product repo, falling back to a product-unique name when the
-    preferred one is held by a repo we must not touch (archived or foreign)."""
+    preferred one is held by a repo we must not touch (archived, foreign, another
+    product's or with code)."""
     purpose = product.description.get("purpose", "")
-    try:
-        return await github.create_product_repo(name, purpose)
-    except RepoNameUnavailable:
-        logger.info(
-            "Repo name %s unavailable for product %s; using suffixed name",
-            name,
-            product.id,
-        )
-        return await github.create_product_repo(f"{name}-{product.id.hex[:8]}", purpose)
+    suffixed = f"{name}-{product.id.hex[:8]}"
+    for candidate in (name, suffixed):
+        try:
+            repo = await _github(github.create_product_repo, candidate, purpose)
+        except RepoNameUnavailable:
+            pass
+        else:
+            if not repo["adopted"] or await _may_adopt(
+                github, products, product, repo["full_name"]
+            ):
+                return repo
+        logger.info("Repo name %s unavailable for product %s", candidate, product.id)
+    raise HTTPException(
+        status_code=409,
+        detail=f"The repository names {name} and {suffixed} are both taken: rename"
+        " the product, or free one of them on GitHub, then try again",
+    )
 
 
 async def _found(product_id: uuid.UUID, use_case: GetDataProductUseCase) -> DataProduct:
@@ -231,7 +266,8 @@ async def _render(renderer: ScaffoldRenderer, plan: ScaffoldPlan) -> dict[str, b
 
 
 async def _github(call, *args: Any, **kwargs: Any) -> Any:
-    """A GitHub call of the explicit action: refusals become HTTP errors."""
+    """A GitHub call of the explicit action: refusals become HTTP errors, except a
+    taken name, which has a fallback."""
     try:
         return await call(*args, **kwargs)
     except MissingWorkflowsPermission:
@@ -243,7 +279,7 @@ async def _github(call, *args: Any, **kwargs: Any) -> Any:
             status_code=409,
             detail=f"{e}: unarchive it on GitHub or apply the scaffold by hand",
         ) from None
-    except HTTPException:
+    except (HTTPException, RepoNameUnavailable):
         raise
     except Exception as e:
         logger.warning(
@@ -295,12 +331,11 @@ async def create_repository(
 
     if product.repo_url:
         full_name = repo_full_name(product.repo_url)
-        paths = await _github(github.tree_paths, full_name)
-        if not set(paths) <= BARE_FILES:
+        if not await _is_bare(github, full_name):
             raise HTTPException(status_code=409, detail=_HAS_CODE)
     else:
-        created = await _github(
-            _create_repo_with_fallback, github, product, plan.repo_name
+        created = await _create_repo_with_fallback(
+            github, products, product, plan.repo_name
         )
         # Saved before the commit: a failed commit leaves a repository the
         # product points at, and Apply scaffold retries.

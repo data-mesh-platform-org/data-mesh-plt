@@ -199,6 +199,9 @@ class GitHubClient:
         return self._owner_type
 
     async def create_product_repo(self, name: str, description: str) -> dict:
+        """Create the repository, or return the platform's own one of that name.
+        `adopted` tells them apart: an existing one may be in use, and only the
+        caller knows by whom."""
         async with self._http(15.0) as client:
             owner_type = await self._get_owner_type(client)
             url = (
@@ -232,6 +235,7 @@ class GitHubClient:
                 return {
                     "html_url": data["html_url"],
                     "full_name": data["full_name"],
+                    "adopted": True,
                 }
             self._raise_for_status(r)
             data = r.json()
@@ -239,6 +243,7 @@ class GitHubClient:
             return {
                 "html_url": data["html_url"],
                 "full_name": data["full_name"],
+                "adopted": False,
             }
 
     async def _tag_platform_repo(
