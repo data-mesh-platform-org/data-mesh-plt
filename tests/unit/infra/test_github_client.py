@@ -61,8 +61,11 @@ async def test_create_product_repo_user_owner_posts_to_user_repos(client):
         return_value=_async_client_ctx(mock_http),
     ):
         result = await client.create_product_repo("dp-x", "desc")
-    assert result["html_url"] == "https://github.com/acme/dp-x"
-    assert result["full_name"] == "acme/dp-x"
+    assert result == {
+        "html_url": "https://github.com/acme/dp-x",
+        "full_name": "acme/dp-x",
+        "adopted": False,
+    }
     mock_http.post.assert_awaited_once()
     posted_url = mock_http.post.await_args.args[0]
     assert posted_url.endswith("/user/repos")
@@ -138,7 +141,11 @@ async def test_create_product_repo_adopts_existing_platform_repo_on_422(client):
         return_value=_async_client_ctx(mock_http),
     ):
         result = await client.create_product_repo("dp-x", "desc")
-    assert result["full_name"] == "acme/dp-x"
+    assert result == {
+        "html_url": "https://github.com/acme/dp-x",
+        "full_name": "acme/dp-x",
+        "adopted": True,
+    }
 
 
 async def test_create_product_repo_refuses_to_adopt_archived_repo(client):
