@@ -170,6 +170,23 @@ class PostgresAccessRequestRepository(IAccessRequestRepository):
         )
         return [_request(r) for r in rows]
 
+    async def ended(self) -> list[AccessRequest]:
+        rows = await self.db.fetch(
+            """
+            SELECT * FROM catalog.access_requests r
+            WHERE r.status IN ('expired', 'revoked')
+              AND NOT EXISTS (
+                SELECT 1 FROM catalog.access_requests a
+                WHERE a.status = 'approved'
+                  AND a.product_id = r.product_id AND a.port_name = r.port_name
+                  AND a.grantee_user_id IS NOT DISTINCT FROM r.grantee_user_id
+                  AND a.grantee_domain_id IS NOT DISTINCT FROM r.grantee_domain_id
+              )
+            ORDER BY r.created_at;
+            """
+        )
+        return [_request(r) for r in rows]
+
     async def transition(
         self,
         id: uuid.UUID,

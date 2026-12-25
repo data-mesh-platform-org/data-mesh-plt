@@ -54,6 +54,17 @@ class FakeRequests:
             and (product_ids is None or r.product_id in product_ids)
         ]
 
+    async def ended(self):
+        def key(r):
+            return (r.product_id, r.port_name, r.grantee_user_id, r.grantee_domain_id)
+
+        live = {key(r) for r in self.requests if r.status == "approved"}
+        return [
+            r
+            for r in self.requests
+            if r.status in ("expired", "revoked") and key(r) not in live
+        ]
+
     async def expire_due(self, now):
         self.expired_at.append(now)
         pairs = []
@@ -382,6 +393,92 @@ async def test_a_pass_scoped_to_one_port_is_exempt_from_the_limit(world):
     assert world.requests.runs == []
 
 
+def _move(world, request, **changes):
+    """Changes a request behind the reconciler's back, as a decision does."""
+    moved = dataclasses.replace(request, **changes)
+    world.requests.requests[world.requests.requests.index(request)] = moved
+    return moved
+
+
+def _due(world, request):
+    return _move(world, request, expires_at=NOW - timedelta(minutes=1))
+
+
+def _add_alerta(world):
+    """A second port, `alerta`, whose table is in the same schema."""
+    world.contracts.versions[(CONTRACT, "1.0.0")] = {"schema": [{"name": "exposicao"}]}
+    other = uuid.uuid4()
+    world.contracts.versions[(other, "1.0.0")] = {"schema": [{"name": "alerta"}]}
+    world.contracts.published[(other, "1.0.0")] = world.risco.id
+    world.product = DataProduct(
+        id=world.product.id,
+        name="Exposicao",
+        domain_id=world.risco.id,
+        domain="Risco",
+        domain_schema="risco",
+        output_ports=[world.port("exposicao"), world.port("alerta", contract_id=other)],
+        repo_url=REPO,
+    )
+
+
+async def test_an_expiry_goes_whatever_part_of_the_grants_it_is(world):
+    """Half of the grants are ana's: no sign of a bug, her access was until now."""
+    request = world.approve(user=world.ana, expires_at=NOW + timedelta(days=1))
+    await world.reconciler().run()
+    _due(world, request)
+    summary = await world.reconciler().run()
+    assert (summary.stopped, summary.removed) == (False, 3)
+    assert not any(p == "ana@x.io" for g in world.uc.grants.values() for p, _ in g)
+    assert ("olga@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+    assert world.state("exposicao", "ana@x.io") is None
+
+
+async def test_a_domains_expiry_goes_too(world):
+    request = world.approve(domain=world.cobranca, expires_at=NOW + timedelta(days=1))
+    await world.reconciler().run()
+    _due(world, request)
+    summary = await world.reconciler().run()
+    assert (summary.stopped, summary.removed) == (False, 3)
+    assert ("cob-app", "SELECT") not in world.uc.grants[_table("exposicao")]
+
+
+@pytest.mark.parametrize("status", ["expired", "revoked"])
+async def test_an_access_that_ended_before_goes_in_the_next_pass(world, status):
+    """The pass that should have removed it stopped, or Databricks was down."""
+    request = world.approve(user=world.ana)
+    await world.reconciler().run()
+    _move(world, request, status=status)
+    summary = await world.reconciler().run()
+    assert (summary.stopped, summary.removed) == (False, 3)
+    assert ("ana@x.io", "SELECT") not in world.uc.grants[_table("exposicao")]
+
+
+async def test_an_expiry_does_not_make_room_for_other_removals(world):
+    request = world.approve(user=world.ana, expires_at=NOW + timedelta(days=1))
+    await world.reconciler().run()
+    users = _stale(world, 2)
+    _due(world, request)
+    summary = await _with_users(world, users).run()
+    # Of the twelve, ana's three count neither as removed nor as found.
+    assert summary.stop_reason == "Would remove 6 of 9 managed grants"
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("exposicao")]
+
+
+async def test_an_expiry_explains_no_removal_on_another_port(world):
+    """Ana's request for `alerta` vanished: that one does look like a bug."""
+    _add_alerta(world)
+    world.uc.grants[_table("alerta")] = set()
+    request = world.approve(user=world.ana, expires_at=NOW + timedelta(days=1))
+    lost = world.approve(user=world.ana, port="alerta")
+    await world.reconciler().run()
+    assert ("ana@x.io", "SELECT") in world.uc.grants[_table("alerta")]
+    _due(world, request)
+    world.requests.requests.remove(lost)
+    summary = await world.reconciler().run()
+    # Her SELECT on alerta, among it and olga's three.
+    assert summary.stop_reason == "Would remove 1 of 4 managed grants"
+
+
 async def test_a_dry_run_lists_changes_and_applies_nothing(world):
     world.approve(user=world.ana, expires_at=NOW - timedelta(days=1))
     world.approve(user=world.bob)
@@ -454,18 +551,7 @@ async def test_a_table_dropped_by_a_new_contract_version(world):
 
 async def test_a_scoped_pass_keeps_the_schema_another_port_needs(world):
     """Both ports write to the domain's gold; ana reads only `alerta`."""
-    world.contracts.versions[(CONTRACT, "1.0.0")] = {"schema": [{"name": "exposicao"}]}
-    other = uuid.uuid4()
-    world.contracts.versions[(other, "1.0.0")] = {"schema": [{"name": "alerta"}]}
-    world.product = DataProduct(
-        id=world.product.id,
-        name="Exposicao",
-        domain_id=world.risco.id,
-        domain="Risco",
-        domain_schema="risco",
-        output_ports=[world.port("exposicao"), world.port("alerta", contract_id=other)],
-        repo_url=REPO,
-    )
+    _add_alerta(world)
     world.uc.grants[_table("alerta")] = {("ana@x.io", "SELECT")}
     world.uc.grants[_schema()] = {("ana@x.io", "USE_SCHEMA")}
     world.approve(user=world.ana, port="alerta")

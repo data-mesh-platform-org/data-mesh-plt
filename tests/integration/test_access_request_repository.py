@@ -183,6 +183,45 @@ async def test_expire_due_returns_the_ports_it_expired(repo, world):
     assert (await repo.get(later.id)).status == "approved"
 
 
+async def test_ended_is_what_was_approved_and_is_no_longer(repo, world):
+    async def request(*statuses, **fields):
+        made = await repo.create(**world.fields(**fields))
+        for frm, to in zip(("pending", *statuses), statuses):
+            await repo.transition(made.id, frm, to, world.owner)
+        return made.id
+
+    expired = await request("approved", "expired")
+    revoked = await request("approved", "revoked", port_name="alerta")
+    await request("rejected", port_name="limites")
+    await request("cancelled", port_name="limites")
+    await request("approved", grantee_user_id=None, grantee_domain_id=world.cobranca)
+    assert {r.id for r in await repo.ended()} == {expired, revoked}
+    # Asking again does not bring the access back.
+    await request()
+    assert {r.id for r in await repo.ended()} == {expired, revoked}
+
+
+async def test_an_access_approved_again_has_not_ended(repo, world):
+    """Its renewal, or a new request, of the same grantee for the same port."""
+    first = await repo.create(**world.fields())
+    await repo.transition(first.id, "pending", "approved", world.owner)
+    renewal = await repo.create(**world.fields(renews_id=first.id))
+    await repo.transition(renewal.id, "pending", "approved", world.owner)
+    assert (await repo.get(first.id)).status == "expired"
+    assert await repo.ended() == []
+
+
+async def test_an_access_ended_for_a_domain_whatever_a_person_still_has(repo, world):
+    domain = await repo.create(
+        **world.fields(grantee_user_id=None, grantee_domain_id=world.cobranca)
+    )
+    await repo.transition(domain.id, "pending", "approved", world.owner)
+    await repo.transition(domain.id, "approved", "revoked", world.owner)
+    person = await repo.create(**world.fields())
+    await repo.transition(person.id, "pending", "approved", world.owner)
+    assert [r.id for r in await repo.ended()] == [domain.id]
+
+
 async def test_revoke_for_a_user_cancels_pending_and_revokes_approved(repo, world):
     approved = await repo.create(**world.fields())
     await repo.transition(approved.id, "pending", "approved", world.owner)

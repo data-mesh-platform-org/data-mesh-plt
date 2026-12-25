@@ -378,9 +378,11 @@ and silver schemas open to nobody this way, and its gold only to its own contrac
   expires due requests, then adds and removes grants. A run fails when the pass
   stopped.
 - **Removal limit:** a full pass that would remove more than 20% of the managed
-  grants it found, or more than 50, applies nothing. Change the limits with the
-  backend settings `ACCESS_MAX_REMOVAL_RATIO` and `ACCESS_MAX_REMOVALS`. A Platform
-  Admin reviews a dry run on the **Access reconciliation** page and forces it there.
+  grants it found, or more than 50, applies nothing. What a request gave until it
+  expired or was revoked counts neither as removed nor as found. Change the limits
+  with the backend settings `ACCESS_MAX_REMOVAL_RATIO` and `ACCESS_MAX_REMOVALS`. A
+  Platform Admin reviews a dry run on the **Access reconciliation** page and forces
+  it there.
 - **Catalog Explorer:** `modules/unity_catalog` sets each catalog's access-request
   destination to `<platform>/data-products` (`databricks_rfa_access_request_destinations`),
   from the `platform` stack's `frontend_url` output. Until `platform` is applied

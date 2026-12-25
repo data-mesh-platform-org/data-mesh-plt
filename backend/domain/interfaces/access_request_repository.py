@@ -54,6 +54,11 @@ class IAccessRequestRepository(ABC):
     ) -> list[AccessRequest]: ...
 
     @abstractmethod
+    async def ended(self) -> list[AccessRequest]:
+        """Requests that were approved and expired or were revoked, unless another
+        approved one gives the same grantee the same port."""
+
+    @abstractmethod
     async def transition(
         self,
         id: uuid.UUID,
