@@ -10,8 +10,9 @@ what it found.
 
 A full pass first expires approved requests past their expiry, and stops without
 applying anything when it would remove more than its limits allow: a bug that
-empties the desired state must not revoke everyone. A pass scoped to one product
-or port (a decision) is exempt: its removals are the decision itself.
+empties the desired state must not revoke everyone. What a request gave until it
+expired or was revoked does not count: that removal was decided. A pass scoped to
+one product or port (a decision) is exempt: its removals are the decision itself.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from backend.domain.entities.access_request import GrantState, RunSummary
@@ -34,6 +35,7 @@ from backend.use_cases.data_access.reconcile_core import (
     Changes,
     Grant,
     Securable,
+    desired_grants,
     diff,
     managed_grants,
     schema_of,
@@ -214,9 +216,10 @@ class ReconcileAccess:
         }
         changes = diff(desired, found, managed)
         if full and not force:
+            decided = changes.remove & await self._ended_grants(previous)
             reason = stop_reason(
-                changes,
-                len(managed_grants(found, managed)),
+                replace(changes, remove=changes.remove - decided),
+                len(managed_grants(found, managed) - decided),
                 self._max_ratio,
                 self._max_count,
             )
@@ -329,6 +332,31 @@ class ReconcileAccess:
                             yield _withheld(
                                 product.id, port.name, env, principal or label, detail
                             )
+
+    async def _ended_grants(self, previous: Iterable[GrantState]) -> set[Grant]:
+        """What earlier passes granted through requests that have ended since. Read
+        from the requests, not from what this pass expired: a removal that failed,
+        or a pass that stopped, is still a decision on the next one."""
+        users = {u.id: u for u in await self._users.list()}
+        domains = {d.id: d for d in await self._domains.list()}
+        ended = set()
+        for request in await self._requests.ended():
+            user = users.get(request.grantee_user_id)
+            domain = domains.get(request.grantee_domain_id)
+            for env in TARGETS:
+                if user:
+                    principal = databricks_principal(user)
+                elif domain:
+                    principal = domain_principal(domain, env)
+                else:
+                    continue
+                ended.add((request.product_id, request.port_name, env, principal))
+        return {
+            grant
+            for s in previous
+            if (s.product_id, s.port_name, s.environment, s.principal) in ended
+            for grant in desired_grants([s.securable], [s.principal])
+        }
 
     @staticmethod
     def _desired_on(needs: list[_Need], actual: dict) -> set[Grant]:
